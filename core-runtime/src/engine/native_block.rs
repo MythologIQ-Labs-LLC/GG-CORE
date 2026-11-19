@@ -14,27 +14,23 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use tokio::runtime::Handle;
 
-use super::InferenceError;
-
 /// The runtime this native thread was started from. Errors, instead of
 /// panicking, when called outside any Tokio runtime context.
-pub(crate) fn current() -> Result<Handle, InferenceError> {
-    Handle::try_current().map_err(|e| {
-        InferenceError::ExecutionFailed(format!("native work has no async runtime: {e}"))
-    })
+pub(crate) fn current() -> Result<Handle, String> {
+    Handle::try_current().map_err(|e| format!("native work has no async runtime: {e}"))
 }
 
 /// Drive `future` to completion from a native blocking thread. A panic while
 /// driving it (including Tokio's shut-down-runtime timer panic) becomes an
 /// explicit error; the future and its borrows are dropped before returning.
-pub(crate) fn block_on<F: Future>(rt: &Handle, future: F) -> Result<F::Output, InferenceError> {
+pub(crate) fn block_on<F: Future>(rt: &Handle, future: F) -> Result<F::Output, String> {
     catch_unwind(AssertUnwindSafe(|| rt.block_on(future))).map_err(|panic| {
         let reason = panic
             .downcast_ref::<&str>()
             .map(|s| (*s).to_string())
             .or_else(|| panic.downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "non-string panic".into());
-        InferenceError::ExecutionFailed(format!("async bridge failed in native work: {reason}"))
+        format!("async bridge failed in native work: {reason}")
     })
 }
 

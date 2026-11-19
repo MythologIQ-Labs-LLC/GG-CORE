@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{meta, setup, Weights};
+use super::{setup, Weights};
 use crate::engine::Model;
 use crate::memory::{ResourceLimits, ResourceLimitsConfig};
 use crate::models::{

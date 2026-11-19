@@ -4,9 +4,22 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::super::test_models::{cancel_while_pending, wait_for_memory};
 use super::{meta, setup, Weights};
 use crate::engine::Model;
 use crate::models::{register_prepared, LifecycleError, ModelOpError, PreparedModel};
+
+/// Registry, engine and lifecycle index agree on whether `id` is published.
+async fn assert_published(lc: &super::super::ModelLifecycle, id: &str, published: bool) {
+    let in_registry = lc.registry.list_models().await.iter().any(|m| m.name == id);
+    assert_eq!(in_registry, published, "registry disagrees for {id}");
+    assert_eq!(lc.engine.has_model(id).await, published, "engine disagrees");
+    assert_eq!(
+        lc.is_loaded(id).await,
+        published,
+        "lifecycle index disagrees"
+    );
+}
 
 /// Unload must not detach resident bookkeeping before its awaited engine
 /// writer is available. A cancelled old unload left a loaded model with no
@@ -25,22 +38,16 @@ async fn cancelled_unload_waiting_on_engine_writer_keeps_registered_residency() 
     assert_eq!(limits.current_memory(), 600);
 
     let engine_writer = lc.engine.registration_writer().await;
-    {
-        let mut unloading = Box::pin(lc.unload("cancel-unload"));
-        let waker = futures::task::noop_waker();
-        let mut cx = std::task::Context::from_waker(&waker);
-        assert!(
-            std::future::Future::poll(unloading.as_mut(), &mut cx).is_pending(),
-            "unload must wait for the engine writer"
-        );
-        // The aborted operation must not have removed its resident, registry
-        // entry, engine model or index mapping while waiting for the writer.
-    }
+    // The aborted operation must not have removed its resident, registry
+    // entry, engine model or index mapping while waiting for the writer.
+    cancel_while_pending(
+        lc.unload("cancel-unload"),
+        "unload must wait for the engine writer",
+    );
     drop(engine_writer);
 
     assert!(lc.registry.contains(handle).await);
-    assert!(lc.engine.has_model("cancel-unload").await);
-    assert!(lc.is_loaded("cancel-unload").await);
+    assert_published(&lc, "cancel-unload", true).await;
     assert!(
         lc.index
             .read()
@@ -56,8 +63,7 @@ async fn cancelled_unload_waiting_on_engine_writer_keeps_registered_residency() 
         .expect("retry unload after cancellation");
     assert_eq!(limits.current_memory(), 0);
     assert!(!lc.registry.contains(handle).await);
-    assert!(!lc.engine.has_model("cancel-unload").await);
-    assert!(!lc.is_loaded("cancel-unload").await);
+    assert_published(&lc, "cancel-unload", false).await;
 }
 
 /// Registry and engine mutation must be atomic across a cancelled load.
@@ -72,34 +78,22 @@ async fn cancelled_registration_waiting_on_engine_lock_publishes_no_partial_mode
     let native_owner = Arc::clone(&model);
     let reservation = limits.reserve_resident(600).expect("preflight");
 
-    {
-        let mut pending = Box::pin(lc.load_reserved(
+    // Drop precisely where the previous code had already registered a
+    // handle but not the engine model. The index + registry must roll back
+    // together and the resident budget must remain with the Arc.
+    cancel_while_pending(
+        lc.load_reserved(
             "pending-engine".into(),
             meta("pending-engine", 600),
             model,
             Some(reservation),
-        ));
-        let waker = futures::task::noop_waker();
-        let mut cx = std::task::Context::from_waker(&waker);
-        assert!(
-            std::future::Future::poll(pending.as_mut(), &mut cx).is_pending(),
-            "registration must wait on held engine writer"
-        );
-        // Drop precisely where the previous code had already registered a
-        // handle but not the engine model. The index + registry must roll
-        // back together and the resident budget must remain with the Arc.
-    }
+        ),
+        "registration must wait on held engine writer",
+    );
     drop(engine_lock);
 
     assert_eq!(lc.registry.count().await, 0, "orphan registry handle");
-    assert!(
-        !lc.engine.has_model("pending-engine").await,
-        "engine published cancelled model"
-    );
-    assert!(
-        !lc.is_loaded("pending-engine").await,
-        "orphan lifecycle index"
-    );
+    assert_published(&lc, "pending-engine", false).await;
     assert_eq!(
         limits.current_memory(),
         600,
@@ -108,13 +102,12 @@ async fn cancelled_registration_waiting_on_engine_lock_publishes_no_partial_mode
     assert!(limits.reserve_resident(500).is_err());
 
     drop(native_owner);
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while limits.current_memory() != 0 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("aborted registration reservation never returned");
+    wait_for_memory(
+        &limits,
+        0,
+        "aborted registration reservation never returned",
+    )
+    .await;
 }
 
 /// Cancellation while waiting for the lifecycle's index write lock must

@@ -214,7 +214,6 @@ mod streaming;
 
 #[path = "inference_registration.rs"]
 mod registration;
-pub(crate) use registration::InferenceRegistration;
 
 #[path = "inference_degraded.rs"]
 mod degraded_impl;

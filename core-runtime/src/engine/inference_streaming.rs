@@ -26,7 +26,7 @@ impl InferenceEngine {
         // completed stream from an errored one (B-24a).
         // Shutdown-safe bridge: no Tokio context, or a runtime shut down
         // under this native stream, is an explicit error, never a panic (#219).
-        let rt = super::native_block::current()?;
+        let rt = crate::engine::native_block::current().map_err(InferenceError::ExecutionFailed)?;
         let result = self.stream_tokens(
             &rt,
             model_id,
@@ -43,7 +43,7 @@ impl InferenceEngine {
             Ok(()) => crate::engine::StreamTerminal::Complete,
             Err(e) => crate::engine::StreamTerminal::Error(e.to_string()),
         };
-        let _ = super::native_block::block_on(&rt, sender.end(terminal));
+        let _ = crate::engine::native_block::block_on(&rt, sender.end(terminal));
         result
     }
 
@@ -67,7 +67,8 @@ impl InferenceEngine {
 
         // Clone Arc and drop read lock before calling into model.
         let model = {
-            let models = super::native_block::block_on(rt, self.models.read())?;
+            let models = crate::engine::native_block::block_on(rt, self.models.read())
+                .map_err(InferenceError::ExecutionFailed)?;
             models
                 .get(model_id)
                 .cloned()

@@ -8,6 +8,7 @@ use crate::engine::{
     FinishReason, GenerationResult, InferenceCapability, InferenceConfig,
     InferenceError as EngineError, InferenceInput, InferenceOutput,
 };
+use crate::models::ModelHandle;
 use std::sync::Arc as StdArc;
 
 #[test]

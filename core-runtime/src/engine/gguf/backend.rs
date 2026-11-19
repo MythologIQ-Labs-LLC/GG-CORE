@@ -153,7 +153,7 @@ impl LlamaBackendInner {
         let mut sampler = build_sampler(config, self.model.n_vocab());
         sampler.accept_many(tokens.iter().copied());
         let start_pos = tokens.len() as i32;
-        let rt = native_block::current()?;
+        let rt = native_block::current().map_err(InferenceError::ModelError)?;
         let mut acc: Vec<LlamaToken> = Vec::new();
         for offset in 0..limit {
             let pos = start_pos + offset as i32;

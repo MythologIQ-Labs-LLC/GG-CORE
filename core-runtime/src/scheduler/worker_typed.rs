@@ -82,7 +82,8 @@ async fn run_blocking(
     super::worker::run_blocking_admitted(guard, move || {
         let run = engine
             .run_typed_controlled(&model_id, &input, capability, &params, &control, max_memory);
-        crate::engine::native_block::block_on(&handle, run).and_then(|result| result)
+        crate::engine::native_block::block_on(&handle, run)
+            .unwrap_or_else(|e| Err(InferenceError::ExecutionFailed(e)))
     })
     .await
     .unwrap_or_else(|e| {

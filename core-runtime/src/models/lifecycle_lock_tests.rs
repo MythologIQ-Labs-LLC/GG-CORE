@@ -2,12 +2,12 @@
 //! failed destructor never strands other residents (#219 review A1/A2).
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::resident::retained_release_failures;
 use super::resident_tests::{meta, setup, Weights};
-use super::test_models::{BlockingDropWeights, PanickingWeights};
+use super::test_models::{blocking_drop, PanickingWeights};
 use super::{LifecycleError, ModelLifecycle};
 use crate::engine::Model;
 
@@ -20,13 +20,7 @@ async fn refused_load_destructor_runs_outside_the_index_lock() {
     lc.load("dup".into(), meta("dup", 100), Arc::new(Weights(100)))
         .await
         .expect("winner");
-    let (started_tx, started_rx) = mpsc::channel();
-    let (release_tx, release_rx) = mpsc::channel::<()>();
-    let loser: Arc<dyn Model> = Arc::new(BlockingDropWeights {
-        bytes: 300,
-        started: Mutex::new(Some(started_tx)),
-        release: Mutex::new(release_rx),
-    });
+    let (loser, started_rx, release_tx) = blocking_drop(300);
     let refusing = {
         let lc = Arc::clone(&lc);
         tokio::task::spawn_blocking(move || {

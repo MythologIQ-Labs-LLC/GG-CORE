@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::resident_tests::{meta, setup, Weights};
-use super::test_models::{load_held, PanickingWeights};
+use super::test_models::{load_held, panicking, wait_until, PanickingWeights};
 use crate::engine::Model;
 
 /// An abandoned PreparedModel is also a native backend owner. The
@@ -48,21 +48,15 @@ fn abandoned_prepared_model_destructor_panic_retains_resident_budget() {
 #[test]
 fn refused_registration_destructor_panic_retains_preflight_budget() {
     let (lc, limits) = setup(1_000);
-    futures::executor::block_on(lc.load(
+    let winner = lc.load(
         "duplicate".into(),
         meta("duplicate", 300),
         Arc::new(Weights(300)),
-    ))
-    .expect("winner registered");
+    );
+    futures::executor::block_on(winner).expect("winner registered");
 
-    let started = Arc::new(AtomicBool::new(false));
-    let model: Arc<dyn Model> = Arc::new(PanickingWeights {
-        bytes: 400,
-        destructor_started: Arc::clone(&started),
-    });
-    let guard = limits
-        .reserve_resident(400)
-        .expect("losing preflight reservation");
+    let (model, started) = panicking(400);
+    let guard = limits.reserve_resident(400).expect("losing preflight");
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         futures::executor::block_on(lc.load_reserved(
@@ -73,8 +67,10 @@ fn refused_registration_destructor_panic_retains_preflight_budget() {
         ))
     }));
 
-    assert!(result.is_err(), "backend panic must remain observable");
-    assert!(started.load(Ordering::SeqCst));
+    assert!(
+        result.is_err() && started.load(Ordering::SeqCst),
+        "panic must be observable"
+    );
     assert_eq!(
         limits.current_memory(),
         700,
@@ -138,14 +134,8 @@ fn supervised_destructor_panic_preserves_budget_and_other_model_release() {
         .expect("model load");
     futures::executor::block_on(lc.unload("panic")).expect("pending model unload");
     drop(model);
-    let begin = Instant::now();
-    while !started.load(Ordering::SeqCst) && begin.elapsed() < Duration::from_secs(5) {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(
-        started.load(Ordering::SeqCst),
-        "model destructor never started"
-    );
+    let destructor_ran = wait_until(|| started.load(Ordering::SeqCst));
+    assert!(destructor_ran, "model destructor never started");
     // The panic callback runs immediately before unwind into the supervisor.
     // It must never allow charge reuse even while unwind is completing.
     std::thread::sleep(Duration::from_millis(30));
@@ -155,21 +145,13 @@ fn supervised_destructor_panic_preserves_budget_and_other_model_release() {
         "failed cleanup credited memory"
     );
     assert!(limits.reserve_resident(500).is_err());
-    assert_eq!(
-        lc.releasing_models().len(),
-        1,
-        "panic release was falsely signaled"
-    );
+    let pending = lc.releasing_models().len();
+    assert_eq!(pending, 1, "panic release was falsely signaled");
 
     let healthy = futures::executor::block_on(load_held(&lc, "healthy", 200));
     futures::executor::block_on(lc.unload("healthy")).expect("healthy unload");
     drop(healthy);
-    let begin = Instant::now();
-    while lc.releasing_models().iter().any(|m| m.name == "healthy")
-        && begin.elapsed() < Duration::from_secs(5)
-    {
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_until(|| !lc.releasing_models().iter().any(|m| m.name == "healthy"));
     let remaining = lc.releasing_models();
     assert_eq!(remaining.len(), 1, "supervisor stalled on unrelated panic");
     assert_eq!(remaining[0].name, "panic");

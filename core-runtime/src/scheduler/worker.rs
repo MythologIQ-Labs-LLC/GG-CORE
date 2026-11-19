@@ -182,7 +182,8 @@ async fn run_blocking(
         let _entered = span.enter();
         let run = engine.run_controlled(&model_id, &prompt, &params, &control, max_memory);
         let run = tracing::Instrument::instrument(run, span.clone());
-        crate::engine::native_block::block_on(&handle, run).and_then(|result| result)
+        crate::engine::native_block::block_on(&handle, run)
+            .unwrap_or_else(|e| Err(InferenceError::ExecutionFailed(e)))
     })
     .await
     .unwrap_or_else(|e| {

@@ -128,71 +128,26 @@ async fn unboundable_model_is_refused_explicitly_without_reserving() {
     assert_eq!((l.current_memory(), l.current_concurrent()), (0, 0));
 }
 
-/// Model-free regression of the real shared blocking-admission boundary.
-/// The blocked native task owns its reservation and both Arcs even after its
-/// Tokio awaiter is aborted. A fake/synthetic inference response is not proof
-/// of a GGUF/ONNX backend run; this tests the scheduler lifetime contract.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn aborted_waiter_cannot_release_running_native_reservation() {
-    let limits = ResourceLimits::new(ResourceLimitsConfig {
-        max_memory_per_call: 64,
-        max_total_memory: 64,
-        max_concurrent: 1,
-    });
-    let guard = limits.try_acquire_working(64).expect("first admission");
-    let engine = Arc::new(InferenceEngine::new(4096));
-    let security = Arc::new(SecurityPipeline::from_config(&SecurityConfig::default()));
-    let closure_engine = Arc::clone(&engine);
-    let closure_security = Arc::clone(&security);
-    let gate = Arc::new((Mutex::new(false), Condvar::new()));
-    let blocked = Arc::clone(&gate);
-    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+type Gate = Arc<(Mutex<bool>, Condvar)>;
 
-    let waiter = tokio::spawn(async move {
-        run_blocking_admitted(Some(guard), move || {
-            // The real stream implementation also owns these Arc handles.
-            let (_engine, _security) = (closure_engine, closure_security);
-            let _ = started_tx.send(());
-            let (lock, cv) = &*blocked;
-            let released = lock.lock().expect("lock gate");
-            // Time bound prevents a failed test from stranding a blocking task.
-            let (released, _) = cv
-                .wait_timeout_while(released, Duration::from_secs(10), |v| !*v)
-                .expect("wait gate");
-            assert!(*released, "gate was not released");
-        })
-        .await
-    });
-    tokio::time::timeout(Duration::from_secs(5), started_rx)
-        .await
-        .expect("blocking closure did not start")
-        .expect("start signal dropped");
-    waiter.abort();
-    assert!(waiter
-        .await
-        .expect_err("awaiting task aborted")
-        .is_cancelled());
+/// Block the calling native thread until the test opens `gate` (bounded so a
+/// failed test cannot strand a blocking task).
+fn wait_for_gate(gate: &Gate) {
+    let (lock, cv) = &**gate;
+    let released = lock.lock().expect("lock gate");
+    let (released, _) = cv
+        .wait_timeout_while(released, Duration::from_secs(10), |v| !*v)
+        .expect("wait gate");
+    assert!(*released, "gate was not released");
+}
 
-    assert_eq!(limits.current_memory(), 64);
-    assert_eq!(limits.current_concurrent(), 1);
-    assert!(
-        limits.try_acquire_working(1).is_err(),
-        "an abandoned awaiter must not admit overlapping native work"
-    );
-    assert!(
-        Arc::strong_count(&engine) > 1,
-        "native engine owner was lost"
-    );
-    assert!(
-        Arc::strong_count(&security) > 1,
-        "native security pipeline owner was lost"
-    );
+fn open_gate(gate: &Gate) {
+    let (lock, cv) = &**gate;
+    *lock.lock().expect("release lock") = true;
+    cv.notify_all();
+}
 
-    {
-        let (lock, cv) = &*gate;
-        *lock.lock().expect("release lock") = true;
-        cv.notify_all();
-    }
+async fn wait_until_idle(limits: &ResourceLimits) {
     let start = Instant::now();
     while limits.current_concurrent() != 0 {
         assert!(
@@ -201,21 +156,70 @@ async fn aborted_waiter_cannot_release_running_native_reservation() {
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert_eq!(limits.current_memory(), 0);
+}
+
+/// Model-free regression of the real shared blocking-admission boundary.
+/// The blocked native task owns its reservation and both Arcs even after its
+/// Tokio awaiter is aborted. A fake/synthetic inference response is not proof
+/// of a GGUF/ONNX backend run; this tests the scheduler lifetime contract.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn aborted_waiter_cannot_release_running_native_reservation() {
+    let limits = limits(64, 64);
+    let guard = limits.try_acquire_working(64).expect("first admission");
+    let engine = Arc::new(InferenceEngine::new(4096));
+    let security = Arc::new(SecurityPipeline::from_config(&SecurityConfig::default()));
+    let gate: Gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let owners = (Arc::clone(&engine), Arc::clone(&security));
+    let waiter = spawn_gated(guard, owners, Arc::clone(&gate)).await;
+    waiter.abort();
+    let aborted = waiter.await.expect_err("awaiting task aborted");
+    assert!(aborted.is_cancelled());
+
+    assert_eq!(usage(&limits), (64, 1));
+    let overlap = limits.try_acquire_working(1);
+    assert!(
+        overlap.is_err(),
+        "abandoned awaiter admitted overlapping work"
+    );
+    assert!(Arc::strong_count(&engine) > 1, "native engine owner lost");
+    assert!(
+        Arc::strong_count(&security) > 1,
+        "native security owner lost"
+    );
+
+    open_gate(&gate);
+    wait_until_idle(&limits).await;
+    assert_eq!(usage(&limits), (0, 0));
     assert_eq!(Arc::strong_count(&engine), 1);
     assert_eq!(Arc::strong_count(&security), 1);
-    let second = limits
-        .try_acquire_working(64)
-        .expect("slot released after exit");
-    assert_eq!(
-        (limits.current_memory(), limits.current_concurrent()),
-        (64, 1)
-    );
+    let second = limits.try_acquire_working(64).expect("slot released");
+    assert_eq!(usage(&limits), (64, 1));
     drop(second);
-    assert_eq!(
-        (limits.current_memory(), limits.current_concurrent()),
-        (0, 0)
-    );
+    assert_eq!(usage(&limits), (0, 0));
+}
+
+fn usage(limits: &ResourceLimits) -> (usize, usize) {
+    (limits.current_memory(), limits.current_concurrent())
+}
+
+/// Start admitted native work that owns `owners` and blocks on `gate`;
+/// returns its awaiter once the blocking closure is running.
+async fn spawn_gated(
+    guard: ResourceGuard,
+    owners: (Arc<InferenceEngine>, Arc<SecurityPipeline>),
+    gate: Gate,
+) -> tokio::task::JoinHandle<Result<(), tokio::task::JoinError>> {
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let waiter = tokio::spawn(run_blocking_admitted(Some(guard), move || {
+        let _owners = owners; // the real stream implementation owns these too
+        let _ = started_tx.send(());
+        wait_for_gate(&gate);
+    }));
+    let started = tokio::time::timeout(Duration::from_secs(5), started_rx).await;
+    started
+        .expect("blocking closure did not start")
+        .expect("start signal dropped");
+    waiter
 }
 
 /// Panic is another exit path: the RAII reservation must be released once

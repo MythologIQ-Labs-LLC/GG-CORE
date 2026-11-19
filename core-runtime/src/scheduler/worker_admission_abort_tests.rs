@@ -85,55 +85,58 @@ impl Model for BlockedModel {
     }
 }
 
+fn single_slot_limits() -> ResourceLimits {
+    ResourceLimits::new(ResourceLimitsConfig {
+        max_memory_per_call: 64,
+        max_total_memory: 64,
+        max_concurrent: 1,
+    })
+}
+
+async fn blocked_engine(mode: Mode, gate: &Arc<Gate>) -> Arc<InferenceEngine> {
+    let engine = Arc::new(InferenceEngine::new(4096));
+    let model = BlockedModel {
+        mode,
+        gate: Arc::clone(gate),
+    };
+    engine
+        .register_model("held".into(), ModelHandle::new(1), Arc::new(model))
+        .await;
+    engine
+}
+
+/// Drive the real worker entrypoint for `mode` against the held model.
+async fn run_entrypoint(mode: Mode, engine: Arc<InferenceEngine>, limits: ResourceLimits) {
+    match mode {
+        Mode::Generation => {
+            let params = InferenceParams::default();
+            let request = QueuedRequest::new(1, "held".into(), "hello".into(), params);
+            super::execute_request(&engine, None, None, Some(&limits), None, request).await;
+        }
+        Mode::Embedding => {
+            let request = TypedQueuedRequest {
+                id: 1,
+                model_id: "held".into(),
+                input: InferenceInput::Text("hello".into()),
+                capability: InferenceCapability::Embedding,
+                params: InferenceParams::default(),
+                deadline: None,
+                cancelled: Arc::new(AtomicBool::new(false)),
+                response_tx: None,
+            };
+            crate::scheduler::worker_typed::execute(&engine, Some(&limits), None, request).await;
+        }
+    }
+}
+
 async fn run_aborted_entrypoint(mode: Mode) {
     let gate = Arc::new(Gate {
         started: Notify::new(),
         release: Notify::new(),
     });
-    let engine = Arc::new(InferenceEngine::new(4096));
-    engine
-        .register_model(
-            "held".into(),
-            ModelHandle::new(1),
-            Arc::new(BlockedModel {
-                mode,
-                gate: Arc::clone(&gate),
-            }),
-        )
-        .await;
-    let limits = ResourceLimits::new(ResourceLimitsConfig {
-        max_memory_per_call: 64,
-        max_total_memory: 64,
-        max_concurrent: 1,
-    });
-    let e = Arc::clone(&engine);
-    let admitted = limits.clone();
-    let caller = tokio::spawn(async move {
-        match mode {
-            Mode::Generation => {
-                let request = QueuedRequest::new(
-                    1,
-                    "held".into(),
-                    "hello".into(),
-                    InferenceParams::default(),
-                );
-                super::execute_request(&e, None, None, Some(&admitted), None, request).await;
-            }
-            Mode::Embedding => {
-                let request = TypedQueuedRequest {
-                    id: 1,
-                    model_id: "held".into(),
-                    input: InferenceInput::Text("hello".into()),
-                    capability: InferenceCapability::Embedding,
-                    params: InferenceParams::default(),
-                    deadline: None,
-                    cancelled: Arc::new(AtomicBool::new(false)),
-                    response_tx: None,
-                };
-                crate::scheduler::worker_typed::execute(&e, Some(&admitted), None, request).await;
-            }
-        }
-    });
+    let engine = blocked_engine(mode, &gate).await;
+    let limits = single_slot_limits();
+    let caller = tokio::spawn(run_entrypoint(mode, engine, limits.clone()));
 
     tokio::time::timeout(Duration::from_secs(5), gate.started.notified())
         .await
@@ -141,10 +144,8 @@ async fn run_aborted_entrypoint(mode: Mode) {
     caller.abort();
     assert!(caller.await.expect_err("caller aborted").is_cancelled());
 
-    assert_eq!(
-        (limits.current_memory(), limits.current_concurrent()),
-        (64, 1)
-    );
+    let charged = (limits.current_memory(), limits.current_concurrent());
+    assert_eq!(charged, (64, 1));
     assert!(
         limits.try_acquire_working(1).is_err(),
         "a freed waiter admitted another request while native work was active"
@@ -158,10 +159,8 @@ async fn run_aborted_entrypoint(mode: Mode) {
     })
     .await
     .expect("native completion failed to return the slot");
-    assert_eq!(
-        (limits.current_memory(), limits.current_concurrent()),
-        (0, 0)
-    );
+    let idle = (limits.current_memory(), limits.current_concurrent());
+    assert_eq!(idle, (0, 0));
     assert!(
         limits.try_acquire_working(64).is_ok(),
         "slot was not reusable"
