@@ -21,7 +21,9 @@ fn shut_down_runtime() -> tokio::runtime::Handle {
 fn timer_after_runtime_shutdown_is_an_error_not_a_panic() {
     let handle = shut_down_runtime();
     let outcome = std::panic::catch_unwind(|| {
-        block_on(&handle, tokio::time::sleep(Duration::from_millis(5)))
+        block_on(&handle, async {
+            tokio::time::sleep(Duration::from_millis(5)).await
+        })
     });
     let result = outcome.expect("bridge must not propagate the shutdown panic");
     assert!(result.is_err(), "a shut-down timer cannot report success");

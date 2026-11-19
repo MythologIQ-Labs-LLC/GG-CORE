@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::resident_tests::{meta, setup, Weights};
 use super::test_models::{load_held, panicking, wait_until, PanickingWeights};

@@ -16,6 +16,7 @@ use tokio::runtime::Handle;
 
 /// The runtime this native thread was started from. Errors, instead of
 /// panicking, when called outside any Tokio runtime context.
+#[cfg_attr(not(feature = "gguf"), allow(dead_code))]
 pub(crate) fn current() -> Result<Handle, String> {
     Handle::try_current().map_err(|e| format!("native work has no async runtime: {e}"))
 }
