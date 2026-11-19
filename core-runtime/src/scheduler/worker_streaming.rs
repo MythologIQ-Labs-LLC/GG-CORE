@@ -51,56 +51,70 @@ pub(crate) async fn execute(
     request: StreamingQueuedRequest,
 ) {
     let model_id = request.model_id.clone();
-
-    if !scan_ingress(security.map(|s| &**s), &request).await {
+    if !scan_ingress(security.map(|s| &**s), &request).await || ended_before_run(&request).await {
         return;
     }
-    if request.is_cancelled() || request.is_expired() {
-        let reason = if request.is_cancelled() {
-            "stream cancelled before execution"
-        } else {
-            "stream deadline exceeded before execution"
-        };
-        let _ = request
-            .token_sender
-            .end(crate::engine::StreamTerminal::Error(reason.into()))
-            .await;
-        return;
-    }
-
     let guard = match super::worker::acquire_guard(engine, resource_limits, &model_id).await {
         Ok(g) => g,
         Err(msg) => {
             telemetry::record_admission_rejection(&model_id, &msg);
-            let _ = request
-                .token_sender
-                .end(crate::engine::StreamTerminal::Error(msg))
-                .await;
+            end_with(&request.token_sender, msg).await;
             return;
         }
     };
 
     let control = StreamControl::of(&request);
+    let owners = StreamOwners {
+        security: security.cloned(),
+        guard,
+    };
     let start = std::time::Instant::now();
-    let result = run_stream(
-        engine,
-        &model_id,
-        request.prompt,
-        request.config,
-        request.token_sender,
-        StreamOwners {
-            security: security.cloned(),
-            guard,
-        },
-        control,
-    )
-    .await;
-    let latency_ms = start.elapsed().as_millis() as u64;
+    let job = StreamJob {
+        model_id: model_id.clone(),
+        prompt: request.prompt,
+        config: request.config,
+        sender: request.token_sender,
+    };
+    let result = run_stream(engine, job, owners, control).await;
+    record_outcome(&model_id, start.elapsed().as_millis() as u64, result);
+}
 
+/// The per-request inputs native streaming takes ownership of.
+struct StreamJob {
+    model_id: String,
+    prompt: String,
+    config: crate::engine::InferenceConfig,
+    sender: crate::engine::TokenStreamSender,
+}
+
+type StreamOutcome =
+    Result<Result<(), crate::engine::inference::InferenceError>, tokio::task::JoinError>;
+
+/// A request cancelled or expired while queued gets its explicit terminal
+/// frame and no native work. Returns `true` when it was ended here.
+async fn ended_before_run(request: &StreamingQueuedRequest) -> bool {
+    let reason = if request.is_cancelled() {
+        "stream cancelled before execution"
+    } else if request.is_expired() {
+        "stream deadline exceeded before execution"
+    } else {
+        return false;
+    };
+    end_with(&request.token_sender, reason.into()).await;
+    true
+}
+
+async fn end_with(sender: &crate::engine::TokenStreamSender, reason: String) {
+    let _ = sender
+        .end(crate::engine::StreamTerminal::Error(reason))
+        .await;
+}
+
+fn record_outcome(model_id: &str, latency_ms: u64, result: StreamOutcome) {
     match result {
-        Ok(Ok(())) => telemetry::record_request_success(&model_id, latency_ms, 0),
-        Ok(Err(e)) => telemetry::record_request_failure(&model_id, &e.to_string()),
-        Err(e) => telemetry::record_request_failure(&model_id, &e.to_string()),
+        Ok(Ok(())) => telemetry::record_request_success(model_id, latency_ms, 0),
+        Ok(Err(e)) => telemetry::record_request_failure(model_id, &e.to_string()),
+        Err(e) => telemetry::record_request_failure(model_id, &e.to_string()),
     }
 }
 
@@ -174,52 +188,48 @@ async fn scan_ingress(
 /// shutdown, an aborted caller, or a runtime torn down mid-stream), so it must
 /// never borrow from the caller: a borrowed pipeline was freed under a running
 /// stream and faulted in the terminal sanitizer flush (#137 dump, 0xc0000005).
+#[cfg(feature = "gguf")]
 async fn run_stream(
     engine: &Arc<InferenceEngine>,
-    model_id: &str,
-    prompt: String,
-    config: crate::engine::InferenceConfig,
-    sender: crate::engine::TokenStreamSender,
+    job: StreamJob,
     owners: StreamOwners,
     control: StreamControl,
-) -> Result<Result<(), crate::engine::inference::InferenceError>, tokio::task::JoinError> {
-    #[cfg(feature = "gguf")]
-    {
-        let engine = Arc::clone(engine);
-        let StreamOwners { security, guard } = owners;
-        let mid = model_id.to_string();
-        super::worker::run_blocking_admitted(guard, move || {
-            traced(&control, |stop| {
-                let sec = security.as_deref();
-                engine.run_stream_sync(&mid, &prompt, &config, sender, sec, Some(stop))
-            })
+) -> StreamOutcome {
+    let engine = Arc::clone(engine);
+    let StreamOwners { security, guard } = owners;
+    let StreamJob {
+        model_id,
+        prompt,
+        config,
+        sender,
+    } = job;
+    super::worker::run_blocking_admitted(guard, move || {
+        traced(&control, |stop| {
+            let sec = security.as_deref();
+            engine.run_stream_sync(&model_id, &prompt, &config, sender, sec, Some(stop))
         })
-        .await
-    }
-    #[cfg(not(feature = "gguf"))]
-    {
-        // No native work is launched without GGUF, so release admitted bytes
-        // here; reading the bundle also keeps both feature sets lint-clean.
-        let StreamOwners { security, guard } = owners;
-        let _ = (
-            engine,
-            model_id,
-            prompt,
-            config,
-            security,
-            guard,
-            control.should_stop(),
-        );
-        let err = crate::engine::inference::InferenceError::ExecutionFailed(
-            "streaming requires gguf feature".into(),
-        );
-        // Always terminate the stream: a dropped sender leaves the IPC
-        // relay (and the client) without a final chunk.
-        let _ = sender
-            .end(crate::engine::StreamTerminal::Error(err.to_string()))
-            .await;
-        Ok(Err(err))
-    }
+    })
+    .await
+}
+
+/// Without GGUF no native work is launched: admitted bytes are released here
+/// and the stream always gets a terminal frame, so the IPC relay (and the
+/// client) never waits on a dropped sender.
+#[cfg(not(feature = "gguf"))]
+async fn run_stream(
+    engine: &Arc<InferenceEngine>,
+    job: StreamJob,
+    owners: StreamOwners,
+    control: StreamControl,
+) -> StreamOutcome {
+    let StreamOwners { security, guard } = owners;
+    let _ = (engine, &job.model_id, &job.prompt, &job.config);
+    let _ = (security, guard, control.should_stop());
+    let err = crate::engine::inference::InferenceError::ExecutionFailed(
+        "streaming requires gguf feature".into(),
+    );
+    end_with(&job.sender, err.to_string()).await;
+    Ok(Err(err))
 }
 
 #[cfg(test)]

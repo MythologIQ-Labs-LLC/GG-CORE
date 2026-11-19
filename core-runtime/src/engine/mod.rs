@@ -32,6 +32,7 @@ pub mod multi_gpu_partition;
 pub mod multi_gpu_pipeline;
 #[cfg(feature = "advanced")]
 pub mod multi_gpu_tensor;
+pub(crate) mod native_block;
 pub mod onnx;
 pub mod output;
 pub mod prefill;

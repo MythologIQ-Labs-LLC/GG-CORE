@@ -125,6 +125,9 @@ async fn working_reservations_and_residents_share_one_budget() {
 #[path = "lifecycle_reservation_tests.rs"]
 mod reservation;
 
+#[path = "lifecycle_cancellation_tests.rs"]
+mod cancellation;
+
 #[test]
 fn oversized_load_is_refused_before_backend_io() {
     let dir = tempfile::tempdir().unwrap();

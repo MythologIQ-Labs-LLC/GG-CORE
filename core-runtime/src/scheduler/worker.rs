@@ -181,7 +181,8 @@ async fn run_blocking(
     run_blocking_admitted(guard, move || {
         let _entered = span.enter();
         let run = engine.run_controlled(&model_id, &prompt, &params, &control, max_memory);
-        handle.block_on(tracing::Instrument::instrument(run, span.clone()))
+        let run = tracing::Instrument::instrument(run, span.clone());
+        crate::engine::native_block::block_on(&handle, run).and_then(|result| result)
     })
     .await
     .unwrap_or_else(|e| {

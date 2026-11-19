@@ -2,14 +2,13 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::{RwLock, RwLockWriteGuard};
+use tokio::sync::RwLock;
 
 use crate::engine::DegradedModePolicy;
 #[cfg(feature = "gguf")]
 use crate::engine::InferenceConfig;
 use crate::engine::Model;
 use crate::engine::{FinishReason, InferenceInput, InferenceOutput, StopControl};
-use crate::models::ModelHandle;
 
 pub use super::inference_types::{InferenceError, InferenceParams, InferenceResult};
 // Adaptive speculative decode wiring (B-21c); child module for private-field access.
@@ -33,24 +32,6 @@ pub struct InferenceEngine {
     draft_pairs: Arc<RwLock<HashMap<String, String>>>,
 }
 
-/// A model-store write permit, acquired before lifecycle registration
-/// publishes anything. Its insert is synchronous so cancellation cannot
-/// leave the registry and engine in different states (#219).
-pub(crate) struct InferenceRegistration<'a> {
-    models: RwLockWriteGuard<'a, HashMap<String, Arc<dyn Model>>>,
-}
-
-impl InferenceRegistration<'_> {
-    pub(crate) fn insert(&mut self, model_id: String, model: Arc<dyn Model>) {
-        self.models.insert(model_id, model);
-    }
-
-    /// Remove a model without awaiting once the cross-component locks exist.
-    pub(crate) fn remove(&mut self, model_id: &str) {
-        self.models.remove(model_id);
-    }
-}
-
 impl InferenceEngine {
     pub fn new(max_context_length: usize) -> Self {
         Self::with_degraded_policy(max_context_length, DegradedModePolicy::default())
@@ -69,28 +50,6 @@ impl InferenceEngine {
             #[cfg(feature = "advanced")]
             draft_pairs: Arc::new(RwLock::new(HashMap::new())),
         }
-    }
-
-    /// Obtain a model-store writer without publishing side effects.
-    pub(crate) async fn registration_writer(&self) -> InferenceRegistration<'_> {
-        InferenceRegistration {
-            models: self.models.write().await,
-        }
-    }
-
-    /// Register a model for inference.
-    pub async fn register_model(
-        &self,
-        model_id: String,
-        _handle: ModelHandle,
-        model: Arc<dyn Model>,
-    ) {
-        self.registration_writer().await.insert(model_id, model);
-    }
-
-    /// Unregister a model.
-    pub async fn unregister_model(&self, model_id: &str) {
-        self.models.write().await.remove(model_id);
     }
 
     /// Run inference on text prompt using the specified model.
@@ -252,6 +211,10 @@ impl InferenceEngine {
 #[cfg(feature = "gguf")]
 #[path = "inference_streaming.rs"]
 mod streaming;
+
+#[path = "inference_registration.rs"]
+mod registration;
+pub(crate) use registration::InferenceRegistration;
 
 #[path = "inference_degraded.rs"]
 mod degraded_impl;

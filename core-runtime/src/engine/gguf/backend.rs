@@ -14,7 +14,9 @@ use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::sampling::LlamaSampler;
 use llama_cpp_2::token::LlamaToken;
 
-use crate::engine::{FinishReason, GenerationResult, InferenceConfig, InferenceError};
+use crate::engine::{
+    native_block, FinishReason, GenerationResult, InferenceConfig, InferenceError,
+};
 use crate::security::stream_sanitizer::StreamSanitizer;
 
 use super::prefill::{decode_prompt, decode_range, PrefillShape, StopCheck};
@@ -151,7 +153,7 @@ impl LlamaBackendInner {
         let mut sampler = build_sampler(config, self.model.n_vocab());
         sampler.accept_many(tokens.iter().copied());
         let start_pos = tokens.len() as i32;
-        let rt = tokio::runtime::Handle::current();
+        let rt = native_block::current()?;
         let mut acc: Vec<LlamaToken> = Vec::new();
         for offset in 0..limit {
             let pos = start_pos + offset as i32;
@@ -192,11 +194,11 @@ impl LlamaBackendInner {
                 acc.push(tok);
                 let text = self.detokenize(acc)?;
                 match san.push(&text) {
-                    Some(chunk) => Ok(rt.block_on(sender.text(chunk)).is_ok()),
+                    Some(chunk) => Ok(native_block::delivered(rt, sender.text(chunk))),
                     None => Ok(true),
                 }
             }
-            None => Ok(rt.block_on(sender.token(tok.0 as u32)).is_ok()),
+            None => Ok(native_block::delivered(rt, sender.token(tok.0 as u32))),
         }
     }
 
@@ -211,7 +213,7 @@ impl LlamaBackendInner {
         if let Some(san) = sanitizer {
             let text = self.detokenize(acc)?;
             if let Some(tail) = san.flush(&text) {
-                let _ = rt.block_on(sender.text(tail));
+                let _ = native_block::delivered(rt, sender.text(tail));
             }
         }
         Ok(())

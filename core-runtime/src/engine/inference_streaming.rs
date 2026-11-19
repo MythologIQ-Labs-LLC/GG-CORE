@@ -24,7 +24,18 @@ impl InferenceEngine {
         // Emit exactly one terminal frame for every outcome — including the
         // lookup/downcast failures below — so a client can always distinguish a
         // completed stream from an errored one (B-24a).
-        let result = self.stream_tokens(model_id, prompt, config, &sender, security, should_stop);
+        // Shutdown-safe bridge: no Tokio context, or a runtime shut down
+        // under this native stream, is an explicit error, never a panic (#219).
+        let rt = super::native_block::current()?;
+        let result = self.stream_tokens(
+            &rt,
+            model_id,
+            prompt,
+            config,
+            &sender,
+            security,
+            should_stop,
+        );
         // A cooperative cancellation/timeout must never be reported as a
         // successful complete generation, even if the backend returned Ok.
         let result = result.and_then(|()| stop_or_send_failure(&sender, should_stop));
@@ -32,7 +43,7 @@ impl InferenceEngine {
             Ok(()) => crate::engine::StreamTerminal::Complete,
             Err(e) => crate::engine::StreamTerminal::Error(e.to_string()),
         };
-        let _ = tokio::runtime::Handle::current().block_on(sender.end(terminal));
+        let _ = super::native_block::block_on(&rt, sender.end(terminal));
         result
     }
 
@@ -40,8 +51,10 @@ impl InferenceEngine {
     /// `security` is present the output is detokenized + egress-sanitized
     /// in-runtime and emitted as sanitized text frames (B-24b); otherwise raw
     /// token frames.
+    #[allow(clippy::too_many_arguments)]
     fn stream_tokens(
         &self,
+        rt: &tokio::runtime::Handle,
         model_id: &str,
         prompt: &str,
         config: &InferenceConfig,
@@ -53,9 +66,8 @@ impl InferenceEngine {
         use crate::security::stream_sanitizer::StreamSanitizer;
 
         // Clone Arc and drop read lock before calling into model.
-        let rt = tokio::runtime::Handle::current();
         let model = {
-            let models = rt.block_on(self.models.read());
+            let models = super::native_block::block_on(rt, self.models.read())?;
             models
                 .get(model_id)
                 .cloned()

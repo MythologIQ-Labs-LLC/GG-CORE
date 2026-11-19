@@ -11,17 +11,36 @@
 //! destructors ran) and then the guard returned the budget. It is *not* a
 //! claim that the OS reclaimed every page (see llama-cpp-rs#1194).
 
-use std::sync::{mpsc, Arc, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::watch;
 
+use super::supervisor::enqueue_release;
 use super::LifecycleError;
 use crate::engine::Model;
 use crate::memory::{ResidentGuard, ResourceLimits};
 
-/// Poll interval while an unloaded model is still referenced by a request.
-const RELEASE_POLL: Duration = Duration::from_millis(25);
+/// Resident budgets intentionally never credited because native destruction
+/// did not complete or could not be supervised (#219). Process-wide.
+static RETAINED_FAILURES: AtomicU64 = AtomicU64::new(0);
+
+/// Number of resident budgets retained fail-closed since process start.
+#[cfg(test)]
+pub(super) fn retained_release_failures() -> u64 {
+    RETAINED_FAILURES.load(Ordering::Relaxed)
+}
+
+/// Every fail-closed budget retention is counted and logged, never silent.
+fn record_retained(reason: &'static str) {
+    RETAINED_FAILURES.fetch_add(1, Ordering::Relaxed);
+    tracing::error!(
+        target: "gg_core::lifecycle",
+        reason,
+        "resident capacity retained fail-closed"
+    );
+}
 
 /// A registered model's budget: the lifecycle's model handle and its guard.
 /// Drop must explicitly release model memory before returning resident
@@ -56,134 +75,19 @@ impl Drop for Resident {
             Err(panic) => {
                 // Backend destruction did not complete. Never credit its
                 // resident memory, even if the unwind drops this Resident.
+                if guard.is_some() {
+                    record_retained("model destructor panicked");
+                } else {
+                    tracing::error!(
+                        target: "gg_core::lifecycle",
+                        "model destructor panicked (unaccounted lifecycle)"
+                    );
+                }
                 std::mem::forget(guard);
                 if !std::thread::panicking() {
                     std::panic::resume_unwind(panic);
                 }
                 // Already unwinding: do not trigger a double-panic abort.
-            }
-        }
-    }
-}
-
-/// A pending model release must outlive Tokio tasks and the runtime itself:
-/// detached native inference can still hold its Arc after the async worker is
-/// aborted. One process-wide standard thread polls all pending residents,
-/// rather than spawning an unbounded thread or cancellation-unsafe async task
-/// for each unload (#219).
-static RELEASE_SUPERVISOR: OnceLock<Option<mpsc::Sender<PendingRelease>>> = OnceLock::new();
-
-struct PendingRelease {
-    resident: Option<Resident>,
-    done: watch::Sender<bool>,
-}
-
-impl PendingRelease {
-    fn ready(&self) -> bool {
-        self.resident
-            .as_ref()
-            .is_some_and(|resident| resident.only_owner())
-    }
-
-    fn finish(mut self) {
-        if let Some(resident) = self.resident.take() {
-            // A native model destructor can panic. Keep the supervisor alive
-            // so other models still drain, never signal a false release.
-            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(resident))) {
-                Ok(()) => {
-                    let _ = self.done.send(true);
-                }
-                Err(_) => tracing::error!(
-                    target: "gg_core::lifecycle",
-                    "model destructor panicked; resident capacity held fail-closed"
-                ),
-            }
-        }
-    }
-}
-
-impl Drop for PendingRelease {
-    fn drop(&mut self) {
-        let Some(resident) = self.resident.take() else {
-            return;
-        };
-        if !resident.only_owner() {
-            // Catastrophic supervisor shutdown/panic: never credit memory
-            // while a detached native worker still holds the model.
-            resident.retain_budget();
-        } else {
-            drop(resident);
-        }
-    }
-}
-
-fn enqueue_release(resident: Resident, done: watch::Sender<bool>) {
-    // Failed spawn/send must not free still-live model memory; PendingRelease
-    // drops through the explicit fail-closed budget-retention path.
-    let pending = PendingRelease {
-        resident: Some(resident),
-        done,
-    };
-    match release_supervisor() {
-        Some(sender) => {
-            if let Err(error) = sender.send(pending) {
-                tracing::error!(
-                    target: "gg_core::lifecycle",
-                    "model release supervisor disconnected; retain budget"
-                );
-                drop(error.0);
-            }
-        }
-        None => drop(pending),
-    }
-}
-
-fn release_supervisor() -> Option<&'static mpsc::Sender<PendingRelease>> {
-    RELEASE_SUPERVISOR
-        .get_or_init(|| {
-            let (sender, receiver) = mpsc::channel();
-            match std::thread::Builder::new()
-                .name("gg-core-release".into())
-                .spawn(move || supervise_releases(receiver))
-            {
-                Ok(thread) => {
-                    drop(thread); // detach from Tokio and caller cancellation
-                    Some(sender)
-                }
-                Err(error) => {
-                    tracing::error!(
-                        target: "gg_core::lifecycle",
-                        %error,
-                        "model release supervisor unavailable; retain budget"
-                    );
-                    None
-                }
-            }
-        })
-        .as_ref()
-}
-
-fn supervise_releases(receiver: mpsc::Receiver<PendingRelease>) {
-    let mut pending: Vec<PendingRelease> = Vec::new();
-    loop {
-        if pending.is_empty() {
-            match receiver.recv() {
-                Ok(release) => pending.push(release),
-                Err(_) => break,
-            }
-        } else {
-            match receiver.recv_timeout(RELEASE_POLL) {
-                Ok(release) => pending.push(release),
-                Err(mpsc::RecvTimeoutError::Timeout | mpsc::RecvTimeoutError::Disconnected) => {}
-            }
-        }
-
-        let mut index = 0;
-        while index < pending.len() {
-            if pending[index].ready() {
-                pending.swap_remove(index).finish();
-            } else {
-                index += 1;
             }
         }
     }
@@ -263,14 +167,17 @@ impl Resident {
         &mut self.guard
     }
 
-    fn only_owner(&self) -> bool {
+    pub(super) fn only_owner(&self) -> bool {
         Arc::strong_count(self.model.as_ref().expect("resident model present")) == 1
     }
 
-    fn retain_budget(mut self) {
+    pub(super) fn retain_budget(mut self) {
         // This failure path may drop its model reference while others still
         // exist, but never credits a budget whose backend is still alive.
-        std::mem::forget(self.guard.take());
+        if let Some(guard) = self.guard.take() {
+            record_retained("release supervisor unavailable while model still held");
+            std::mem::forget(guard);
+        }
     }
 
     /// Return the budget once no request holds the model any more, then
@@ -286,4 +193,12 @@ impl Resident {
         // aborted waiter or dropped Tokio runtime.
         enqueue_release(self, done);
     }
+}
+
+/// Retire an abandoned prepared backend through the same panic-safe native
+/// model/reservation boundary used for unload and failed registration (#219).
+/// The model may still be held by a detached native task.
+pub(in crate::models) fn release_prepared_reservation(model: Arc<dyn Model>, guard: ResidentGuard) {
+    let (done, _unused_watch) = release_channel();
+    Resident::new(model, Some(guard)).release(done);
 }

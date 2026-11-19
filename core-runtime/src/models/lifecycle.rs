@@ -3,7 +3,6 @@
 //! Ensures ModelRegistry and InferenceEngine are always in sync.
 //! Provides O(1) bidirectional lookup between model_id and ModelHandle.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use thiserror::Error;
 use tokio::sync::RwLock;
@@ -12,6 +11,7 @@ use super::loader::ModelMetadata;
 use super::registry::{ModelHandle, ModelRegistry};
 use crate::engine::InferenceEngine;
 use crate::engine::Model;
+use index::LookupIndex;
 
 #[derive(Error, Debug)]
 pub enum LifecycleError {
@@ -28,50 +28,6 @@ pub enum LifecycleError {
     /// (`GG_CORE_MAX_TOTAL_MEMORY`, also the Windows Job Object cap).
     #[error("Insufficient memory budget: {0} (raise GG_CORE_MAX_TOTAL_MEMORY or unload a model)")]
     ResourceExhausted(String),
-}
-
-/// Bidirectional O(1) lookup between model_id and ModelHandle.
-struct LookupIndex {
-    id_to_handle: HashMap<String, ModelHandle>,
-    handle_to_id: HashMap<u64, String>,
-    /// Resident-weight budget per loaded model, released on unload once no
-    /// request still holds the model.
-    residents: HashMap<String, resident::Resident>,
-}
-
-impl LookupIndex {
-    fn new() -> Self {
-        Self {
-            id_to_handle: HashMap::new(),
-            handle_to_id: HashMap::new(),
-            residents: HashMap::new(),
-        }
-    }
-
-    fn insert(&mut self, model_id: String, handle: ModelHandle) {
-        self.handle_to_id.insert(handle.id(), model_id.clone());
-        self.id_to_handle.insert(model_id, handle);
-    }
-
-    fn remove_by_id(&mut self, model_id: &str) -> Option<ModelHandle> {
-        if let Some(handle) = self.id_to_handle.remove(model_id) {
-            self.handle_to_id.remove(&handle.id());
-            return Some(handle);
-        }
-        None
-    }
-
-    fn get_handle(&self, model_id: &str) -> Option<ModelHandle> {
-        self.id_to_handle.get(model_id).copied()
-    }
-
-    fn get_id(&self, handle_id: u64) -> Option<&str> {
-        self.handle_to_id.get(&handle_id).map(|s| s.as_str())
-    }
-
-    fn contains_id(&self, model_id: &str) -> bool {
-        self.id_to_handle.contains_key(model_id)
-    }
 }
 
 /// Unified model lifecycle coordinator.
@@ -145,8 +101,11 @@ impl ModelLifecycle {
             resident::admit(self.limits.as_ref(), entry.reservation_mut(), memory_usage)
         };
         if let Err(e) = admitted {
-            // Resident releases only after the backend's last Arc is gone,
-            // and retains budget if native destruction panics (#219).
+            // Release the index lock first: a slow or panicking native
+            // destructor must not stall unrelated lifecycle readers and
+            // writers. The resident still releases only after the backend's
+            // last Arc is gone, and retains budget on a destructor panic (#219).
+            drop(index);
             drop(entry);
             return Err(e);
         }
@@ -244,19 +203,16 @@ impl ModelLifecycle {
     }
 }
 
-/// Retire an abandoned prepared backend through the same panic-safe native
-/// model/reservation boundary used for unload and failed registration (#219).
-/// The model may still be held by a detached native task.
-pub(super) fn release_prepared_reservation(
-    model: Arc<dyn Model>,
-    guard: crate::memory::ResidentGuard,
-) {
-    let (done, _unused_watch) = resident::release_channel();
-    resident::Resident::new(model, Some(guard)).release(done);
-}
+pub(super) use resident::release_prepared_reservation;
+
+#[path = "lifecycle_index.rs"]
+mod index;
 
 #[path = "lifecycle_resident.rs"]
 mod resident;
+
+#[path = "lifecycle_supervisor.rs"]
+mod supervisor;
 
 #[path = "lifecycle_release.rs"]
 mod release;
@@ -273,3 +229,19 @@ mod resident_tests;
 #[cfg(test)]
 #[path = "lifecycle_release_tests.rs"]
 mod release_tests;
+
+#[cfg(test)]
+#[path = "lifecycle_test_models.rs"]
+mod test_models;
+
+#[cfg(test)]
+#[path = "lifecycle_teardown_tests.rs"]
+mod teardown_tests;
+
+#[cfg(test)]
+#[path = "lifecycle_panic_tests.rs"]
+mod panic_tests;
+
+#[cfg(test)]
+#[path = "lifecycle_lock_tests.rs"]
+mod lock_tests;
