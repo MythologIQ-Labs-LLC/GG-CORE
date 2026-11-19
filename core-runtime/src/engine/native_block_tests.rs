@@ -68,3 +68,19 @@ async fn on_a_live_runtime_the_bridge_completes_normally() {
     .unwrap();
     assert_eq!(value.unwrap(), 7);
 }
+
+/// A bridge failure while sending marks the stream failed, so a stream cut
+/// short by runtime shutdown can never be reported as complete (review F1).
+#[test]
+fn bridge_failure_marks_the_stream_failed() {
+    let handle = shut_down_runtime();
+    let bound = StreamBound::for_request(Duration::from_secs(30), Duration::from_secs(60));
+    let (sender, mut receiver) = TokenStream::new(1, bound);
+    assert!(super::delivered(&handle, &sender, sender.token(1)));
+    assert!(sender.failure().is_none());
+    assert!(!super::delivered(&handle, &sender, sender.token(2)));
+    assert!(sender.failure().is_some(), "truncation not recorded");
+    let first = futures::executor::block_on(receiver.next());
+    assert!(matches!(first, Some(crate::engine::StreamItem::Token(1))));
+    assert!(sender.try_end(StreamTerminal::Error("cut".into())));
+}

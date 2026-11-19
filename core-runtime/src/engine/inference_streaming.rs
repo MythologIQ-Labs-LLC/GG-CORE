@@ -26,7 +26,10 @@ impl InferenceEngine {
         // completed stream from an errored one (B-24a).
         // Shutdown-safe bridge: no Tokio context, or a runtime shut down
         // under this native stream, is an explicit error, never a panic (#219).
-        let rt = crate::engine::native_block::current().map_err(InferenceError::ExecutionFailed)?;
+        let rt = match crate::engine::native_block::current() {
+            Ok(rt) => rt,
+            Err(e) => return end_stream(None, &sender, Err(InferenceError::ExecutionFailed(e))),
+        };
         let result = self.stream_tokens(
             &rt,
             model_id,
@@ -39,12 +42,7 @@ impl InferenceEngine {
         // A cooperative cancellation/timeout must never be reported as a
         // successful complete generation, even if the backend returned Ok.
         let result = result.and_then(|()| stop_or_send_failure(&sender, should_stop));
-        let terminal = match &result {
-            Ok(()) => crate::engine::StreamTerminal::Complete,
-            Err(e) => crate::engine::StreamTerminal::Error(e.to_string()),
-        };
-        let _ = crate::engine::native_block::block_on(&rt, sender.end(terminal));
-        result
+        end_stream(Some(&rt), &sender, result)
     }
 
     /// Stream frames for a prompt (no terminal — the caller owns that). When
@@ -87,6 +85,27 @@ impl InferenceEngine {
             .generate_stream(prompt, config, sender, should_stop, sanitizer.as_mut())
             .map_err(|e| InferenceError::ExecutionFailed(e.to_string()))
     }
+}
+
+/// Send the one terminal frame for `result`. Without a usable runtime (none,
+/// or shut down under this stream) the terminal is still offered without
+/// waiting, so a still-attached consumer is not left without an outcome.
+fn end_stream(
+    rt: Option<&tokio::runtime::Handle>,
+    sender: &crate::engine::TokenStreamSender,
+    result: Result<(), InferenceError>,
+) -> Result<(), InferenceError> {
+    let terminal = match &result {
+        Ok(()) => crate::engine::StreamTerminal::Complete,
+        Err(e) => crate::engine::StreamTerminal::Error(e.to_string()),
+    };
+    let sent = rt.is_some_and(|rt| {
+        crate::engine::native_block::block_on(rt, sender.end(terminal.clone())).is_ok()
+    });
+    if !sent {
+        sender.try_end(terminal);
+    }
+    result
 }
 
 /// A cooperative cancellation/timeout, or a frame the consumer never

@@ -26,15 +26,23 @@ use crate::memory::{ResidentGuard, ResourceLimits};
 /// did not complete or could not be supervised (#219). Process-wide.
 static RETAINED_FAILURES: AtomicU64 = AtomicU64::new(0);
 
-/// Number of resident budgets retained fail-closed since process start.
+#[cfg(test)]
+thread_local! {
+    /// Per-thread retention count, so parallel tests observe only their own.
+    static THREAD_RETAINED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Resident budgets retained fail-closed on the calling thread (tests only).
 #[cfg(test)]
 pub(super) fn retained_release_failures() -> u64 {
-    RETAINED_FAILURES.load(Ordering::Relaxed)
+    THREAD_RETAINED.with(std::cell::Cell::get)
 }
 
 /// Every fail-closed budget retention is counted and logged, never silent.
 fn record_retained(reason: &'static str) {
     RETAINED_FAILURES.fetch_add(1, Ordering::Relaxed);
+    #[cfg(test)]
+    THREAD_RETAINED.with(|count| count.set(count.get() + 1));
     tracing::error!(
         target: "gg_core::lifecycle",
         reason,

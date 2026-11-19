@@ -41,7 +41,9 @@ impl InferenceEngine {
 
     /// Unregister a model.
     pub async fn unregister_model(&self, model_id: &str) {
-        self.models.write().await.remove(model_id);
+        // Drop the removed backend only after the write lock is released.
+        let removed = self.models.write().await.remove(model_id);
+        drop(removed);
     }
 
     /// Obtain a model-store writer without publishing side effects.

@@ -81,8 +81,9 @@ fn lifecycle_teardown_drains_all_residents_past_a_destructor_panic() {
     );
     assert!(started.load(Ordering::SeqCst));
     assert_eq!(limits.current_memory(), 400, "healthy residents stranded");
-    assert!(
-        retained_release_failures() > before,
+    assert_eq!(
+        retained_release_failures(),
+        before + 1,
         "retention not recorded"
     );
 }
@@ -101,6 +102,6 @@ fn destructor_panic_retention_is_counted() {
         futures::executor::block_on(lc.unload("p"))
     }));
     assert!(unload.is_err(), "destructor panic must remain observable");
-    assert!(retained_release_failures() > before);
+    assert_eq!(retained_release_failures(), before + 1);
     drop::<ModelLifecycle>(lc);
 }

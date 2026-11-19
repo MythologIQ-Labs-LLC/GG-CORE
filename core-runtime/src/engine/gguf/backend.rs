@@ -194,11 +194,15 @@ impl LlamaBackendInner {
                 acc.push(tok);
                 let text = self.detokenize(acc)?;
                 match san.push(&text) {
-                    Some(chunk) => Ok(native_block::delivered(rt, sender.text(chunk))),
+                    Some(chunk) => Ok(native_block::delivered(rt, sender, sender.text(chunk))),
                     None => Ok(true),
                 }
             }
-            None => Ok(native_block::delivered(rt, sender.token(tok.0 as u32))),
+            None => Ok(native_block::delivered(
+                rt,
+                sender,
+                sender.token(tok.0 as u32),
+            )),
         }
     }
 
@@ -213,7 +217,7 @@ impl LlamaBackendInner {
         if let Some(san) = sanitizer {
             let text = self.detokenize(acc)?;
             if let Some(tail) = san.flush(&text) {
-                let _ = native_block::delivered(rt, sender.text(tail));
+                let _ = native_block::delivered(rt, sender, sender.text(tail));
             }
         }
         Ok(())

@@ -35,11 +35,22 @@ pub(crate) fn block_on<F: Future>(rt: &Handle, future: F) -> Result<F::Output, S
     })
 }
 
-/// A stream frame was delivered. A failed send, or a bridge failure such as
-/// a runtime shut down under a native stream, ends generation.
+/// A stream frame was delivered. A failed send ends generation. A bridge
+/// failure (such as a runtime shut down under the stream) also marks the
+/// sender failed, so the truncated stream is never reported as complete.
 #[cfg_attr(not(feature = "gguf"), allow(dead_code))]
-pub(crate) fn delivered<T, E>(rt: &Handle, send: impl Future<Output = Result<T, E>>) -> bool {
-    block_on(rt, send).is_ok_and(|sent| sent.is_ok())
+pub(crate) fn delivered<T, E>(
+    rt: &Handle,
+    sender: &super::TokenStreamSender,
+    send: impl Future<Output = Result<T, E>>,
+) -> bool {
+    match block_on(rt, send) {
+        Ok(sent) => sent.is_ok(),
+        Err(_) => {
+            sender.record_bridge_failure();
+            false
+        }
+    }
 }
 
 #[cfg(test)]

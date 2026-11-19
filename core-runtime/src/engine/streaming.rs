@@ -108,6 +108,23 @@ impl TokenStreamSender {
         self.send(StreamItem::End(terminal)).await
     }
 
+    /// Offer the terminal frame without waiting, for a native path that has
+    /// no usable async runtime. Returns whether it was queued.
+    #[cfg_attr(not(feature = "gguf"), allow(dead_code))]
+    pub(crate) fn try_end(&self, terminal: StreamTerminal) -> bool {
+        self.sender.try_send(StreamItem::End(terminal)).is_ok()
+    }
+
+    /// A native-to-async bridge failure (for example a runtime shut down under
+    /// the stream) ends it for good: the stream can never then report success.
+    #[cfg_attr(not(feature = "gguf"), allow(dead_code))]
+    pub(crate) fn record_bridge_failure(&self) {
+        let closed = StreamSendError::Closed.code();
+        let _ =
+            self.failure
+                .compare_exchange(NO_FAILURE, closed, Ordering::AcqRel, Ordering::Acquire);
+    }
+
     /// True once a send waited past the stall bound (consumer not reading).
     pub fn is_stalled(&self) -> bool {
         self.failure() == Some(StreamSendError::Stalled)
