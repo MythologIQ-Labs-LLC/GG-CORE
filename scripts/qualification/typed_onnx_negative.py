@@ -8,6 +8,8 @@ transport error or unrelated protocol failure is never proof of auth.
 """
 import json
 
+from daemon_json_contract import unique_json_pairs, reject_non_json_constant
+
 AUTH_REFUSAL = b"authentication failed"
 
 
@@ -22,13 +24,23 @@ class NegativeError(Exception):
 
 def exposes_capabilities(stdout):
     try:
-        report = json.loads(stdout)
+        report = json.loads(stdout, object_pairs_hook=unique_json_pairs,
+                            parse_constant=reject_non_json_constant)
     except (ValueError, UnicodeError) as exc:
         raise NegativeError("unauthenticated-listing-invalid") from exc
     models = report.get("models") if isinstance(report, dict) else None
     if not isinstance(models, list):
         raise NegativeError("unauthenticated-listing-invalid")
-    return any(isinstance(m, dict) and m.get("capabilities") for m in models)
+    for model in models:
+        if not isinstance(model, dict):
+            raise NegativeError("unauthenticated-listing-invalid")
+        if "capabilities" in model:
+            caps = model["capabilities"]
+            if not isinstance(caps, list) or any(not isinstance(c, str) or not c for c in caps):
+                raise NegativeError("unauthenticated-listing-invalid")
+            if caps:
+                return True
+    return False
 
 
 def unauthenticated_refused(invoke, binary, env, embed_id):
@@ -44,5 +56,9 @@ def unauthenticated_refused(invoke, binary, env, embed_id):
     typed = invoke(binary, anon, ["embed", "--model", embed_id, "--text", "Example."], timeout=30)
     if typed.returncode == 0:
         raise NegativeError("unauthenticated-typed-inference-allowed")
+    # The CLI prints typed results only on success. An error exit with any
+    # stdout is not evidence that anonymous inference was prevented.
+    if typed.stdout:
+        raise NegativeError("unauthenticated-typed-output-exposed")
     if not auth_refused(typed):
         raise NegativeError("unauthenticated-typed-refusal-not-auth")
