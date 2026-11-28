@@ -93,3 +93,48 @@ fn public_opt_in_resident_preference_uses_real_compiled_paths_and_local_budget()
             .all(|item| item.refusal == Some(CandidateRefusal::PathNotCompiled)));
     }
 }
+
+#[test]
+fn resident_preference_respects_shared_working_headroom_and_release() {
+    use crate::memory::{ResourceLimits, ResourceLimitsConfig};
+
+    let limits = ResourceLimits::new(ResourceLimitsConfig {
+        max_memory_per_call: 1_000,
+        max_total_memory: 1_000,
+        max_concurrent: 2,
+    });
+    let resident = limits.reserve_resident(500).expect("resident weights");
+    let competing = limits.try_acquire_working(301).expect("competing request");
+    let offers = [test_support::light(), test_support::quality()];
+    let p = test_support::policy();
+    let choose = || {
+        plan_model_selection_with_local_limits_and_preference(
+            &offers,
+            &p,
+            Some(&limits),
+            DegradedModelPreference::RequireReadyResident,
+        )
+    };
+    let blocked = choose();
+    let refusal = if cfg!(feature = "gguf") {
+        CandidateRefusal::OverHardwareHeadroom
+    } else {
+        CandidateRefusal::PathNotCompiled
+    };
+    assert_eq!(blocked.assessments[0].refusal, Some(refusal));
+    assert_eq!(
+        blocked.action,
+        ModelAction::Refuse(PlanRefusal::NoEligibleModel)
+    );
+    assert_eq!(limits.current_memory(), 801);
+    drop(competing);
+    let restored = choose();
+    if cfg!(feature = "gguf") {
+        assert!(matches!(restored.action, ModelAction::UseResident { .. }));
+    } else {
+        assert_eq!(restored.assessments[0].refusal, Some(refusal));
+    }
+    assert_eq!(limits.current_memory(), 500);
+    drop(resident);
+    assert_eq!(limits.current_memory(), 0);
+}

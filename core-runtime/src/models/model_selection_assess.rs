@@ -19,23 +19,36 @@ pub(super) fn assess(
         }
     }
     let estimated = check_resource_and_latency(model, policy)?;
-    if let Some(snapshot) = hardware.filter(|_| model.resident_handle.is_none()) {
-        // A cold proposal needs enough unreserved space for BOTH the model
-        // and its request working set. Existing residents are not recharged
-        // here; actual request admission still validates their working set.
-        let required = model
-            .resident_memory_bytes
-            .zip(model.working_memory_bytes)
-            .and_then(|(resident, working)| resident.checked_add(working))
-            .ok_or(CandidateRefusal::MissingOrInvalidEvidence)?;
-        let free = snapshot
-            .unreserved_bytes(model.target)
-            .ok_or(CandidateRefusal::HardwareHeadroomUnknown)?;
-        if required > free {
-            return Err(CandidateRefusal::OverHardwareHeadroom);
-        }
+    if let Some(snapshot) = hardware {
+        check_headroom(model, snapshot)?;
     }
     Ok(estimated)
+}
+
+fn check_headroom(
+    model: &ModelOffer<'_>,
+    snapshot: &HardwareProfile,
+) -> Result<(), CandidateRefusal> {
+    // Resident weights already count against the shared budget. Only
+    // charge the next request's additional working memory for a resident.
+    let working = model
+        .working_memory_bytes
+        .ok_or(CandidateRefusal::MissingOrInvalidEvidence)?;
+    let required = if model.resident_handle.is_some() {
+        working
+    } else {
+        model
+            .resident_memory_bytes
+            .and_then(|resident| resident.checked_add(working))
+            .ok_or(CandidateRefusal::MissingOrInvalidEvidence)?
+    };
+    match snapshot.unreserved_bytes(model.target) {
+        Some(free) if required > free => Err(CandidateRefusal::OverHardwareHeadroom),
+        // Preserve advisory resident selection with unknown headroom.
+        // Canonical request admission must still enforce the real budget.
+        None if model.resident_handle.is_none() => Err(CandidateRefusal::HardwareHeadroomUnknown),
+        _ => Ok(()),
+    }
 }
 
 fn check_authority_and_path(

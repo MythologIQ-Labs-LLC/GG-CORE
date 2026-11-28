@@ -109,9 +109,22 @@ fn measured_headroom_refuses_unfit_cold_model_and_admits_fit_candidate() {
 }
 
 #[test]
-fn zero_new_headroom_does_not_double_charge_a_ready_resident() {
+fn resident_requires_working_headroom_but_not_another_weight_reservation() {
     let mut hardware = HardwareProfile::detect_local();
-    hardware.unreserved_ram_bytes = Some(0);
+    for free in [0, 199] {
+        hardware.unreserved_ram_bytes = Some(free);
+        let result = choose(&[test_support::light()], &test_support::policy(), &hardware);
+        assert_eq!(
+            result.assessments[0].refusal,
+            Some(CandidateRefusal::OverHardwareHeadroom)
+        );
+        assert_eq!(
+            result.action,
+            ModelAction::Refuse(PlanRefusal::NoEligibleModel)
+        );
+    }
+    // 200 working bytes fit exactly; the 500 resident bytes are not recharged.
+    hardware.unreserved_ram_bytes = Some(200);
     let result = choose(&[test_support::light()], &test_support::policy(), &hardware);
     assert!(matches!(result.action, ModelAction::UseResident { .. }));
 }
@@ -183,7 +196,7 @@ fn invalid_profile_schema_or_thread_count_refuses_every_action() {
 #[test]
 fn hardware_rejection_cannot_hide_another_permitted_resident() {
     let mut hardware = HardwareProfile::detect_local();
-    hardware.unreserved_ram_bytes = Some(0);
+    hardware.unreserved_ram_bytes = Some(200);
     let offers = [test_support::quality(), test_support::light()];
     let result = choose(&offers, &test_support::policy(), &hardware);
     assert_eq!(
