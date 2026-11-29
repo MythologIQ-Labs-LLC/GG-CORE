@@ -44,12 +44,14 @@ fn open_checked(path: &Path) -> Result<File, InferenceError> {
     Ok(file)
 }
 
-fn open_error(_path: &Path, e: std::io::Error) -> InferenceError {
+fn open_error(path: &Path, e: std::io::Error) -> InferenceError {
+    #[cfg(not(unix))]
+    let _ = path;
     #[cfg(unix)]
     if e.raw_os_error() == Some(libc::ELOOP) {
         return InferenceError::ModelError(format!(
             "model path is a symbolic link (refused): {}",
-            _path.display()
+            path.display()
         ));
     }
     InferenceError::ModelError(format!("cannot open model for hashing: {e}"))

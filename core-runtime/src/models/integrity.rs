@@ -78,7 +78,9 @@ impl FileIdentity {
             let md = std::fs::symlink_metadata(path)
                 .map_err(|e| InferenceError::ModelError(format!("cannot re-stat model: {}", e)))?;
             if !md.is_file() {
-                return Err(InferenceError::ModelError("model must be a regular file".into()));
+                return Err(InferenceError::ModelError(
+                    "model must be a regular file".into(),
+                ));
             }
             Ok(Self {
                 len: md.len(),

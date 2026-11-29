@@ -25,7 +25,9 @@ fn fifo_open_seam_child() {
     let Some(path) = std::env::var_os(CHILD_PATH) else {
         return;
     };
-    let path = std::path::PathBuf::from(path);
+    let dir = tempfile::tempdir_in(path).unwrap();
+    let path = dir.path().join("model.gguf");
+    std::fs::write(&path, b"regular").unwrap();
     replace_with_fifo(&path);
     println!("{REACHED}");
     io::stdout().flush().unwrap();
@@ -55,15 +57,13 @@ fn wait_bounded(child: &mut Child) -> Option<std::process::ExitStatus> {
 #[test]
 fn replacement_fifo_is_refused_at_actual_open_seam() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("model.gguf");
-    std::fs::write(&path, b"regular").unwrap();
     let log = dir.path().join("child.log");
     // libtest's exact test names omit the leading crate name.
     let module = module_path!().split_once("::").unwrap().1;
     let child_name = format!("{module}::fifo_open_seam_child");
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", child_name.as_str(), "--nocapture"])
-        .env(CHILD_PATH, &path)
+        .env(CHILD_PATH, dir.path())
         .stdout(Stdio::from(File::create(&log).unwrap()))
         .spawn()
         .expect("start FIFO child");
