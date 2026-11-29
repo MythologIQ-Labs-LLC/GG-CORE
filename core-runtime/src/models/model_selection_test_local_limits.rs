@@ -128,13 +128,16 @@ fn resident_preference_respects_shared_working_headroom_and_release() {
     );
     assert_eq!(limits.current_memory(), 801);
     drop(competing);
-    let restored = choose();
-    if cfg!(feature = "gguf") {
-        assert!(matches!(restored.action, ModelAction::UseResident { .. }));
-    } else {
-        assert_eq!(restored.assessments[0].refusal, Some(refusal));
-    }
+    assert_resident_restored(choose(), refusal);
     assert_eq!(limits.current_memory(), 500);
     drop(resident);
     assert_eq!(limits.current_memory(), 0);
+}
+
+fn assert_resident_restored(plan: ModelSelectionPlan<'_>, refusal: CandidateRefusal) {
+    if cfg!(feature = "gguf") {
+        assert!(matches!(plan.action, ModelAction::UseResident { .. }));
+    } else {
+        assert_eq!(plan.assessments[0].refusal, Some(refusal));
+    }
 }
