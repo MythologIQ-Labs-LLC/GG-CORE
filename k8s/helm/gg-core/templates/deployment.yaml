@@ -65,11 +65,7 @@ spec:
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           resources:
-            {{- toYaml .Values.resources | nindent 12 }}
-          {{- if .Values.gpu.enabled }}
-            limits:
-              {{ .Values.gpu.resourceType }}: {{ .Values.gpu.count }}
-          {{- end }}
+            {{- include "gg-core.resources" (dict "resources" .Values.resources "gpu" .Values.gpu) | nindent 12 }}
           volumeMounts:
             - name: models
               mountPath: {{ .Values.models.mountPath }}
