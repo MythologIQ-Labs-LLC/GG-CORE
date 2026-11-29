@@ -30,6 +30,7 @@ pub mod lifecycle;
 mod loader;
 pub mod model_ops;
 mod model_prepare;
+#[cfg(test)]
 pub(crate) use model_prepare::admit_and_prepare;
 mod preload;
 pub mod registry;

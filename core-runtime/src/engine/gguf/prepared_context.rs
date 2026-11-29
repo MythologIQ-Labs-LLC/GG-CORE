@@ -52,6 +52,7 @@ impl PreparedContext {
         Ok(made)
     }
 
+    #[cfg(test)]
     pub fn binding(&self) -> Binding {
         self.binding
     }

@@ -7,10 +7,10 @@ use super::{Reusable, SlotPool};
 /// Exclusive use of one slot. Drop resets and returns it, or discards it
 /// (panicking thread, taint, or reset failure) and requests a refill.
 pub(crate) struct Lease<'p, C: Reusable> {
-    pool: &'p SlotPool<C>,
-    index: usize,
-    item: Option<C>,
-    tainted: bool,
+    pub(super) pool: &'p SlotPool<C>,
+    pub(super) index: usize,
+    pub(super) item: Option<C>,
+    pub(super) tainted: bool,
 }
 
 impl<C: Reusable> Lease<'_, C> {

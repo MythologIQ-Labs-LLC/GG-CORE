@@ -45,6 +45,21 @@ A direct `chrono` dependency triggered unmaintained-crate advisory `RUSTSEC-2026
 
 This is **source/wire test coverage**, not an installed compatibility claim. Before the v1 stable API freeze, #112 must enumerate the exact retained Rust signatures, and consumer migration notes must accompany a versioned SDK. The existing immutable RC1 tag/binaries are unchanged.
 
+## Prepared GGUF contexts on embedded loads (#226 worker context reuse)
+
+The worker-context-reuse change (`GGUF_WORKER_CONTEXT_REUSE_PLAN.md`, plan v4, L3 audit PASS) changes embedded GGUF behaviour in four deliberate ways. All of them are *unfrozen v1* changes and need owner acceptance before merge.
+
+- **Admitted embedded loads.** FFI `core_model_load` and Python `load_model` now use the same admitted sequence as the daemon (`models::prepare_model_with_spec`):
+  1. a file-size reservation;
+  2. a weights-only dispatch;
+  3. a reservation of weights plus `max_concurrent` contexts **before** any context exists;
+  4. preparation, then registration.
+
+  Before this change, embedded working memory was not accounted for. A load whose weights fit but whose weights plus the pool do not now fails explicitly. The error codes are unchanged: path errors keep their `LoadError` codes, while backend and lifecycle failures (including a pool that does not fit) are `ModelLoadFailed`. Python backend failures still raise `InferenceError`.
+- **Threads.** Each embedded context keeps the V7 single-context thread count (`threads_split = 1`). A single embedded caller keeps its full threads. At full embedded concurrency the CPU is oversubscribed exactly as today, where every call already used all threads.
+- **Bounded concurrency.** Embedded GGUF concurrency is now bounded by the `max_concurrent` prepared contexts; before, it was unbounded and each call was unreserved. A call beyond that bound waits for a context. The wait can be cancelled and is capped at 30 s or the request's own deadline; when it ends, the call is refused with an explicit, retryable error. No call creates a context inline.
+- **Public `GgufGenerator::load`.** It prepares `GgufConfig::n_contexts` contexts (default 1) without admission, for tests and unlimited use. A lifecycle with resource limits refuses such a model (`LoadFailed`). `load_gguf_model` and `load_model_dispatch*` return an **unprepared** model whose requests fail until `Model::prepare_slots` runs.
+
 ## Remaining dependencies and exit criteria
 
 - [#160](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/160): owner-approved supported API, language, platform and model/task matrix.

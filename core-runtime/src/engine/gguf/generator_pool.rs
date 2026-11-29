@@ -100,10 +100,12 @@ impl GgufGenerator {
         stop: StopCheck<'_>,
         sanitizer: Option<&mut StreamSanitizer>,
     ) -> Result<(), InferenceError> {
-        let run = self.with_lease(stop, |inner, ctx| {
+        // `None` (stopped before execution) ends the stream with no frames;
+        // the caller reports the stop.
+        self.with_lease(stop, |inner, ctx| {
             inner.stream_in(ctx, prompt, config, sender, stop, sanitizer)
         })?;
-        Ok(run.unwrap_or(()))
+        Ok(())
     }
 
     /// Lease, run `f` on the leased context, then return or discard it.
