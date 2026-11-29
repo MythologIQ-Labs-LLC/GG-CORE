@@ -98,10 +98,18 @@ function Req([string]$prompt, [int]$max, [int]$timeoutMs = 0, [bool]$stream = $f
 function Session { $c = New-Ipc; Send-Ipc $c ([ordered]@{ type = 'handshake'; token = $token; protocol_version = 'V1' }); $a = Recv-Ipc $c 15000; if ($a -is [string] -or $a.type -ne 'handshake_ack') { throw "auth failed" }; $c }
 function Cpu { $script:d.Refresh(); $script:d.TotalProcessorTime.TotalMilliseconds }
 # Guest contention: CPU time of every process other than the measured daemon (the other staged
-# daemons are idle while one is measured; a busy one is recorded, not hidden).
+# daemons are idle while one is measured; a busy one is recorded, not hidden). A snapshot keys
+# each process by PID + start time; the delta counts only processes in both snapshots plus the
+# whole CPU of new ones. Subtracting two plain sums went negative (-1.1 in WS1 n7-ws1-dedbe5d)
+# whenever a process exited mid-interval and took its accumulated CPU out of the second sum.
 function Other-Cpu {
+    $snap = @{}
+    foreach ($p in Get-Process) { if ($p.Id -ne $script:d.Id) { try { $snap["$($p.Id)@$($p.StartTime.Ticks)"] = $p.TotalProcessorTime.TotalMilliseconds } catch { } } }
+    $snap
+}
+function Other-CpuDelta($before, $after) {
     $sum = 0.0
-    foreach ($p in Get-Process) { if ($p.Id -ne $script:d.Id) { try { $sum += $p.TotalProcessorTime.TotalMilliseconds } catch { } } }
+    foreach ($k in $after.Keys) { $d = $after[$k] - $(if ($before.ContainsKey($k)) { $before[$k] } else { 0.0 }); if ($d -gt 0) { $sum += $d } }
     $sum
 }
 # Host contention is not observable from the guest; the operator may tail a host-side load
@@ -314,7 +322,7 @@ foreach ($ctx in $Contexts) { foreach ($t in $Threads) {
         $wallMs = [math]::Max(1, $wall.ElapsedMilliseconds); $cpuB = Cpu; $other1 = Other-Cpu
         $den = [double]($wallMs * $logicalCpus)
         $outHash = if ($tp.r.output) { ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes([string]$tp.r.output)))).Replace('-', '').Substring(0, 16) } else { $null }
-        Rec @{ kind = 'throughput'; tag = $tag; rep = $r; ms = $tp.ms; tokens = $tp.r.tokens_generated; ok = (-not $tp.r.error); outputSha = $outHash; guestOtherCpuPct = [math]::Round(100.0 * ($other1 - $other0) / $den, 1); daemonCpuPct = [math]::Round(100.0 * ($cpuB - $cpuA) / $den, 1); logicalCpus = $logicalCpus; hostLoad = (Host-Load) }
+        Rec @{ kind = 'throughput'; tag = $tag; rep = $r; ms = $tp.ms; tokens = $tp.r.tokens_generated; ok = (-not $tp.r.error); outputSha = $outHash; guestOtherCpuPct = [math]::Round(100.0 * (Other-CpuDelta $other0 $other1) / $den, 1); daemonCpuPct = [math]::Round(100.0 * ($cpuB - $cpuA) / $den, 1); logicalCpus = $logicalCpus; hostLoad = (Host-Load) }
         Rec ((Prefill-Cancel (1500 + 500 * $r)) + @{ tag = $tag; rep = $r })
         Rec ((Prefill-Deadline (2000 + 500 * $r)) + @{ tag = $tag; rep = $r })
         Rec ((Decode-Cancel (2500 + 500 * $r)) + @{ tag = $tag; rep = $r })
