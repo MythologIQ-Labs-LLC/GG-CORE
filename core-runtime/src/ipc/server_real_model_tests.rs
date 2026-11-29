@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, DuplexStream};
 
-use super::release_stub::{calibrate_frame_deadline, frame_deadline};
+use super::release_stub::{calibrate_frame_deadline, frame_deadline, request_deadline_ms};
 use super::{handle_connection, read_frame};
 use crate::engine::gguf::{GgufConfig, GgufGenerator};
 use crate::engine::InferenceParams;
@@ -125,7 +125,7 @@ fn generate(id: u64, prompt: &str, max_tokens: usize, stream: bool) -> IpcMessag
         parameters: InferenceParams {
             max_tokens,
             stream,
-            timeout_ms: Some(frame_deadline().as_millis() as u64),
+            timeout_ms: Some(request_deadline_ms(stream)),
             ..Default::default()
         },
     })

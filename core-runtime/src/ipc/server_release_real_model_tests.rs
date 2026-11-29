@@ -10,7 +10,7 @@ use tokio::io::DuplexStream;
 
 use super::handle_connection;
 use super::release::TEST_LOCK;
-use super::release_stub::{calibrate_frame_deadline, frame_deadline, receive, send};
+use super::release_stub::{calibrate_frame_deadline, receive, request_deadline_ms, send};
 use crate::engine::gguf::{GgufConfig, GgufGenerator};
 use crate::engine::{InferenceParams, Model};
 use crate::ipc::connections::{ConnectionConfig, ConnectionPool, IpcServerConfig};
@@ -134,7 +134,7 @@ fn generate(id: u64, model: &str, stream: bool) -> IpcMessage {
         parameters: InferenceParams {
             max_tokens,
             stream,
-            timeout_ms: Some(frame_deadline().as_millis() as u64),
+            timeout_ms: Some(request_deadline_ms(stream)),
             ..Default::default()
         },
     })
