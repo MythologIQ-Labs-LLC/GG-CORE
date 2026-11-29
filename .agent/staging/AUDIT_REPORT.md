@@ -1,16 +1,15 @@
-# AUDIT REPORT: finite bounded receipt inputs
+# AUDIT REPORT: single resource map for GPU-enabled Helm deployments
 
-Target: d9abb6fd2bef8826e86e32b40b2ec755afbfd269, plan SHA256 0278aeb4802d46b7eb657d60595888e3c0eaf9b5a2cb4a3d7ebf37e3ffbfa947
-Risk L2. Auditor: ChatGPT, manual execution of repository six-pass checklist, not an independent agent or local Claude tribunal.
-VERDICT: PASS (scoped blueprint only)
+Target 8c2892bc7f6792dc8ac32a891cfc8b07f511bf4d; plan SHA256 63da1212a02497fde7dee571e0e558b10feffd450fdd70663469da136ccee1e3. L2. Manual six-pass blueprint audit by ChatGPT, not an independent Claude tribunal.
+VERDICT: PASS (scoped implementation only).
 
-Security: PASS. Reject overflow conversions in receipt and file pin using parse_float; reject direct nonfinite metadata during JSON comparison; size guard before digest and decoding. No new permissions, secrets, networking, runtime dispatch or trust elevation. Preserve separate approved pin and generic CLI errors. The previous #309 independent code review was not a separate security tribunal; this report does not retroactively assert that gate passed.
-Ghost UI: PASS. No UI; existing CLI and compare entrypoints call actual parser and guard.
-Razor: PASS. Two small helpers, existing comparison split only as needed, focused tests under 40 lines each and files under 250 lines, nesting <=3. No duplicative validation.
-Dependencies: PASS. Standard-library math only, existing JSON and benchmark helpers; no changed dependency graph.
-Orphan: PASS. Existing main CLI calls strict_object and compare; existing unittest discovery in .github/workflows/rust.yml executes added methods in the existing test file.
-Macro architecture: PASS. Offline comparison only; no new schema, backend, model registry, lifecycle or runtime. Exact digest check and descriptive p95 remain distinct from attestation. Bound raw receipt bytes, not arbitrary in-memory pin object allocation. No claim of lossless decimal comparison or protection from special filesystem objects chosen by operator.
+Security: PASS. GPU opt-in remains explicit; resource mapping retains existing CPU/memory caps and requests; conflicting accelerator quantities refuse rendering. No authentication, runtime, network, Pod security or device access policy changes.
+Ghost UI: PASS. No UI. All five existing deployment templates must call the shared renderer, rather than append a second mapping.
+Razor: PASS. Helper limited to a small map transformation; split existing oversized document bundles at intact document boundaries. Modified templates and tests <=250 lines.
+Dependency: PASS. Existing Helm built-in/Sprig map functions only. Existing pinned renderer and test workflow retained.
+Orphan: PASS. Named helper reached by standard/canary/stable/blue/green deployments. Existing Helm source matrix runs added cases. No new workflow.
+Macro architecture: PASS. Chart-only resource specification; no implication of actual GPU offload or supported Kubernetes service networking. Preserve all existing other document bodies and deployment security settings. Native Kubernetes and GPU acceptance separate.
 
-Violations: zero within the scoped plan. Implementation allowed after this preimplementation commit. Independent code/security review and exact-head tests required before merge.
+Violations: zero in bounded blueprint. Existing installed chart gaps, including unqualified service/CRD behavior, remain outside this patch. Require exact rendered Helm evidence, independent review and owner scope before integration.
 
-Ledger: predecessor #206 independently recomputed, content 97ac128b41596440593bfdc18013298ea068f88b3ba39032c92eff224c320d24, chain 1fbb2cbef5b4d4e8f6696bc500cdf880882ab82be1ca61ec8e0f52b5d3a38cf1. Reference parser stub not used. This isolated branch proposes the next entry; #312 concurrently proposes its own next entry. Reconcile append numbering and hash linkage with actual main before integration, without rewriting historical main entries or modifying Claude's branch. No full historical verification or release authorization.
+Ledger: #207 audit bytes independently hashed and linked to #206; tip 403c37e8a562956409f8188ff24edfaf6742a124c787ae92bb910aaa6a7964ba. This is a branch-local proposed entry, not main history. #312 has integration priority; rechain the new entry after the actual main tip before opening a PR. Do not rewrite historical entries. No whole-ledger or release claim.

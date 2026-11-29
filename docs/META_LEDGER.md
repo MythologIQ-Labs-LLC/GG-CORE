@@ -11427,3 +11427,24 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `403c37e8a562956409f8188ff24edfaf6742a124c787ae92bb910aaa6a7964ba`
 
 **Decision**: Scoped implementation allowed. Independent reviews and exact tests still required. Branch-local append requires integration-order reconciliation with #312. Report: docs/integration/V1_LATENCY_RECEIPT_FINITE_AUDIT.md. No release GO.
+
+---
+
+### Entry #208: GATE TRIBUNAL — Helm GPU resource preservation (#164)
+
+**Entry ID**: `f90448bf79ae`
+**Timestamp**: 2026-11-29
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L2
+**Verdict**: PASS
+
+**Target**: `8c2892bc7f6792dc8ac32a891cfc8b07f511bf4d`, plan SHA256 `63da1212a02497fde7dee571e0e558b10feffd450fdd70663469da136ccee1e3`.
+
+**Content Hash** (SHA256 of report): `7965cd9b6043e91eb406c50810312bb332080ecf192ff01ded06804e6bddbda7`
+
+**Previous Hash**: `403c37e8a562956409f8188ff24edfaf6742a124c787ae92bb910aaa6a7964ba`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `f90448bf79ae621d4a5cdb61c67e24c163cf39e6dc9feadd1421b1260cafded1`
+
+**Decision**: Scope-limited implementation allowed; branch-local pending append must follow #312 actual main integration. Report docs/integration/V1_HELM_GPU_RESOURCE_AUDIT.md. No merge or release GO.
