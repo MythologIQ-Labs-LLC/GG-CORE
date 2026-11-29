@@ -187,6 +187,9 @@ fn dispatch_routes_no_manifest_to_gguf_loader() {
     let dir = std::env::temp_dir().join("gg_core_b29b2_gguf_route");
     std::fs::create_dir_all(&dir).unwrap();
     let _ = std::fs::remove_file(dir.join("manifest.json")); // ensure absent
+                                                             // Manifest-free loads now pass regular-file custody first, so the
+                                                             // routing probe needs a real regular file at the path.
+    std::fs::write(dir.join("model.gguf"), b"GGUF").unwrap();
 
     let err = load_model_dispatch(&dir.join("model.gguf"), "m");
     // No manifest → GGUF default; the GGUF loader stub proves the route.

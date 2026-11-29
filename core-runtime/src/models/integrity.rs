@@ -137,6 +137,15 @@ pub fn hash_file(path: &Path) -> Result<(String, FileIdentity), InferenceError> 
     Ok((hex::encode(hasher.finalize()), identity))
 }
 
+/// Regular-file custody without a digest, for the manifest-free GGUF path:
+/// the same no-follow, nonblocking, regular-file (Windows: disk handle, no
+/// reparse point) open as hashing, returning the opened file's identity for
+/// the post-load re-check. Nothing is read.
+pub fn custody_identity(path: &Path) -> Result<FileIdentity, InferenceError> {
+    let file = open_nofollow(path)?;
+    FileIdentity::of_open(&file)
+}
+
 /// Streaming SHA-256 hex digest of the file at `path`.
 pub fn file_sha256_hex(path: &Path) -> Result<String, InferenceError> {
     hash_file(path).map(|(hex, _)| hex)

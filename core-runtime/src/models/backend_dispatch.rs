@@ -16,7 +16,9 @@ use crate::engine::error::InferenceError;
 use crate::engine::gguf::{load_gguf_model, GgufConfig};
 use crate::engine::onnx::{load_onnx_from_manifest, plan_onnx_load, OnnxConfig};
 use crate::engine::Model;
-use crate::models::integrity::{check_identity_unchanged, verify_manifest_hash, FileIdentity};
+use crate::models::integrity::{
+    check_identity_unchanged, custody_identity, verify_manifest_hash, FileIdentity,
+};
 use crate::models::manifest::{ModelArchitecture, ModelManifest};
 
 /// Selected model backend. A manifest declaring an unknown serving format
@@ -150,7 +152,8 @@ fn gguf_load_config(env: &crate::config::GgufEnvConfig, workers: usize) -> GgufC
 /// the file BEFORE any backend reads it, and the path's file identity is
 /// re-checked AFTER the backend loaded it by path; a different file object at
 /// that point fails the load (nothing is registered; the model is dropped).
-/// The re-check is path-identity evidence, not proof of the loaded bytes. Single-context
+/// A manifest-free GGUF gets the same regular-file custody and re-check,
+/// without a digest. The re-check is path-identity evidence, not proof of the loaded bytes. Single-context
 /// (embedded) GGUF threads; see [`load_model_dispatch_for_workers`].
 pub fn load_model_dispatch(
     model_path: &Path,
@@ -205,7 +208,10 @@ pub fn load_model_dispatch_for_workers(
         BackendChoice::Onnx(m) | BackendChoice::GgufManifest(m) => {
             Some(verify_manifest_hash(model_path, m)?)
         }
-        BackendChoice::GgufDefault | BackendChoice::Unsupported(_) => None,
+        // No digest to verify, but the same regular-file custody: a
+        // directory, FIFO, device or final symlink never reaches the backend.
+        BackendChoice::GgufDefault => Some(custody_identity(model_path)?),
+        BackendChoice::Unsupported(_) => None,
     };
     let model = match choice {
         BackendChoice::Onnx(m) => load_onnx_from_manifest(&m, model_path, &OnnxConfig::default()),
@@ -233,3 +239,7 @@ mod tests;
 #[cfg(test)]
 #[path = "backend_dispatch_config_tests.rs"]
 mod config_tests;
+
+#[cfg(test)]
+#[path = "backend_dispatch_custody_tests.rs"]
+mod custody_tests;
