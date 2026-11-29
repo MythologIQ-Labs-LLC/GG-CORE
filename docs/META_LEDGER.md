@@ -11523,3 +11523,24 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Decision**: Scoped implementation and synthetic test pass. Baseline Python source and test blobs reproduced exactly from protected main; CPython 3.13.5 red: 32 tests, six failing subtests; green: 32/32 tests, py_compile success; three mutants independently rejected by the new tests. Committed source/test blobs match the tested bytes. No native qualification or independent review claim. Reconcile both new ledger entries before integration.
 
 **Integration preparation**: Original branch-local entry #209, chain `0b008a28f32445009dc4a34eb38551b3977acd9bc6568c020de7ef6f97ce92b9`. Renumbered and rechained on the prospective custody-first integration tree; content hash and original report unchanged. Not proof that custody has merged or that this combined tree is qualified.
+
+---
+
+### Entry #212: GATE TRIBUNAL — GPU resource namespace guard (#164)
+
+**Entry ID**: `f02a9e1807e3`
+**Timestamp**: 2026-11-29
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L2
+**Verdict**: PASS
+
+**Target**: `5b3271a2913f4b6eb7d2e7afb55e9e8edf463080`, plan SHA256 `78029f4654f97a646444f3f253ebf788d718315de1293261dcd97d3be3040fd8`.
+
+**Content Hash** (SHA256 of report): `204d89ea13e36a436dc5b2e3642799fa940b6657a4b4b0c6b936e801d636cc4e`
+
+**Previous Hash**: `6066b750f75e5d6fb762c0ee16a2e2ee1d3b2655a19ed5160990ac4cb5c364a1`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `f02a9e1807e35fe1e3b793f897a68098f43157ebfd0b374b5ccbae143ed01560`
+
+**Decision**: Scope-limited implementation allowed. Exact-head tests and independent review pending. Report docs/integration/V1_HELM_GPU_NAMESPACE_AUDIT.md. Prospective integration only; no release GO.
