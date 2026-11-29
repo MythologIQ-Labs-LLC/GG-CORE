@@ -68,8 +68,8 @@ change from `f64` to `Option<f64>`. This is a deliberately **breaking pre-v1
 Rust/source and strict JSON-reader change**, not a compatible addition:
 downstream consumers expecting non-null numbers must migrate. New optional
 readers still accept valid legacy numeric JSON. The external consumer test
-`pre_v1_status_quantiles_have_an_explicit_external_consumer_break` enforces
-this directionality. Current IPC inference frames and measurement collectors
+in `core-runtime/tests/public_status_quantiles_test.rs` enforces
+this directionality with separate null and legacy numeric reader tests. Current IPC inference frames and measurement collectors
 are not changed by this PR.
 
 This is an **unmerged compatibility proposal** pending the owner-supported
