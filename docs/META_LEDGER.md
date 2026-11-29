@@ -11427,3 +11427,24 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `403c37e8a562956409f8188ff24edfaf6742a124c787ae92bb910aaa6a7964ba`
 
 **Decision**: Scoped implementation allowed. Independent reviews and exact tests still required. Branch-local append requires integration-order reconciliation with #312. Report: docs/integration/V1_LATENCY_RECEIPT_FINITE_AUDIT.md. No release GO.
+
+---
+
+### Entry #208: GATE TRIBUNAL — backend receipt consistency (#196)
+
+**Entry ID**: `e9e0821000a6`
+**Timestamp**: 2026-11-29
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L2
+**Verdict**: PASS
+
+**Target**: `f927b9ef236130f75e1c09a7d52ebaca0bd07446`, plan SHA256 `8e3f30fdf424820915da824f48a483478d10fdfeadff99629e51613094302d64`.
+
+**Content Hash** (SHA256 of report): `d6a1cf5e35c9d1e49efefa29135547c714066b2b037ab9fdd77e491f12a546aa`
+
+**Previous Hash**: `403c37e8a562956409f8188ff24edfaf6742a124c787ae92bb910aaa6a7964ba`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `e9e0821000a6e0e328a746bae0aaf1a1bc09158a50da20e1bc16d8a3f74d8903`
+
+**Decision**: Scoped implementation allowed. Independent review and exact-head tests still required. Branch-local append must be reconciled in integration order. Report: docs/integration/V1_BACKEND_RECEIPT_CONSISTENCY_AUDIT.md. No release GO.
