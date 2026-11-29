@@ -11406,3 +11406,24 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `1fbb2cbef5b4d4e8f6696bc500cdf880882ab82be1ca61ec8e0f52b5d3a38cf1`
 
 **Decision**: v1 stack integrated into main. Chain tip: `1fbb2cbef5b4d4e8f6696bc500cdf880882ab82be1ca61ec8e0f52b5d3a38cf1`.
+
+---
+
+### Entry #207: GATE TRIBUNAL — regular-file custody (#312)
+
+**Entry ID**: `83fe64687375`
+**Timestamp**: 2026-11-28 (America/New_York)
+**Phase**: GATE
+**Author**: ChatGPT (manual Judge checklist; independent Codex blueprint review)
+**Risk Grade**: L3
+**Verdict**: PASS
+
+**Target**: `docs/integration/V1_REGULAR_FILE_CUSTODY_PLAN.md` at `c08c3987d316179f77ad1817c7e4cba2ebad803e`, SHA256 `e55b51de4c5c5767ca3e74d3cdf84b5d95ea0653b4228f712aec3d46ed304728`.
+
+**Content Hash** (SHA256 of AUDIT_REPORT.md): `f0026be5e55dc08eb22bb1911e7eb24ddc83d9d57462521a586c0ee23b1514fa`
+
+**Previous Hash**: `1fbb2cbef5b4d4e8f6696bc500cdf880882ab82be1ca61ec8e0f52b5d3a38cf1`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `83fe6468737586d9a605d76842b044deef1a8b4a8316cf006bbf70b7473e571a`
+
+**Decision**: Gate OPEN for the exact scoped blueprint, six audit passes completed. Prior #206 tip verified independently; no full historical validation, local Claude tribunal, implemented-code qualification, native PASS, merge or release authority claimed. Report retained in docs/integration/V1_REGULAR_FILE_CUSTODY_AUDIT.md.
