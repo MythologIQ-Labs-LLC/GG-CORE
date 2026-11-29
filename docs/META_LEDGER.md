@@ -11567,3 +11567,21 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `f7c6b9e83381a9c8d82a890fcb2038d6f678299e35ef339ea79a6f669fbd7c9e`
 
 **Decision**: Go 1.23.2 text/template stand-in harness against exact helper bytes: baseline nine invalid names accepted, corrected 13/13 positive/negative controls passed. Stand-ins are not Helm/Sprig; actual pinned Helm matrix and independent review pending. Guard removal recreates the baseline defect. No runtime or workflow edit, cluster or release claim. Prospective integration entries only.
+
+---
+
+### Entry #214: REMEDIATION — Helm assertion serialization (#164)
+
+**Entry ID**: `fa9dc7189ef5`
+**Timestamp**: 2026-11-29
+**Phase**: REMEDIATE
+**Author**: ChatGPT
+**Risk Grade**: L2 test-only
+
+**Content Hash** (SHA256 of scripts/qualification/helm_k8s_security_matrix.sh): `2d5ef59dbe50108fd86778c8ab0d3d9c3c08def34a6b0250d08b50e45b00b00f`
+
+**Previous Hash**: `f7c6b9e83381a9c8d82a890fcb2038d6f678299e35ef339ea79a6f669fbd7c9e`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `fa9dc7189ef5bb65036ea9fcf3b4997710f7c9d01a80fe2ee9755c9a986a8805`
+
+**Decision**: First Helm run 46308824759 failed with unbound variable cpu at line 19 of the matrix. The connector-side string replacement incorrectly interpreted five regex end anchors as replacement metacharacters, damaging test arguments. Restore exact intended anchored assertions by literal slicing; production guard and negative cases unchanged. Prior failure retained, fresh Helm and benchmark checks required. No release GO.

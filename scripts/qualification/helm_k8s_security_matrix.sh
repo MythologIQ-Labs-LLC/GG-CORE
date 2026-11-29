@@ -132,17 +132,12 @@ for name in cpu memory ephemeral-storage hugepages-2Mi kubernetes.io/gpu \
     grep -Fq "gpu.resourceType must be a nonreserved domain-qualified device resource" "$tmp/invalid-name.err"
 done
 render gpu_amd --set gpu.enabled=true --set gpu.count=2 --set-string gpu.resourceType=amd.com/gpu
-assert_count gpu_amd '^              amd\.com/gpu: "?2"?
- 1
-assert_count gpu_amd '^              cpu: "?2"?
- 1
-assert_count gpu_amd '^              memory: 4Gi
- 1
+assert_count gpu_amd '^              amd\.com/gpu: "?2"?$' 1
+assert_count gpu_amd '^              cpu: "?2"?$' 1
+assert_count gpu_amd '^              memory: 4Gi$' 1
 render gpu_disabled_alias --set gpu.enabled=false --set-string gpu.resourceType=cpu
-assert_count gpu_disabled_alias '^              cpu: "?2"?
- 1
-assert_count gpu_disabled_alias '^              memory: 4Gi
- 1
+assert_count gpu_disabled_alias '^              cpu: "?2"?$' 1
+assert_count gpu_disabled_alias '^              memory: 4Gi$' 1
 assert_count gpu_disabled_alias 'nvidia\.com/gpu:' 0
 
 echo "PASS: Helm source rendering matrix (NOT installed qualification)"
