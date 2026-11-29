@@ -8,7 +8,9 @@ pub mod adaptive_speculative;
 pub mod backend;
 #[cfg(feature = "gguf")]
 mod backend_speculative;
+#[cfg(any(test, feature = "gguf"))]
 pub(crate) mod context_pool;
+#[cfg(any(test, feature = "gguf"))]
 pub(crate) mod context_refill;
 #[cfg(feature = "gguf")]
 mod execute;
@@ -36,6 +38,7 @@ pub mod working_memory;
 pub use adaptive_speculative::{GgufBlockDraftModel, GgufTargetVerifier};
 #[cfg(feature = "gguf")]
 pub use backend::LlamaBackendInner;
+#[cfg(feature = "gguf")]
 pub use context_pool::PoolStatus;
 pub use generator::GgufGenerator;
 #[cfg(all(feature = "gguf", feature = "advanced"))]

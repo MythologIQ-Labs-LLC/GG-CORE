@@ -2,7 +2,7 @@
 //! `done` is signalled only after a completed drop (condition 1).
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::super::super::resident_tests::{meta, setup};
@@ -14,7 +14,7 @@ use crate::engine::{
 };
 
 /// Tests that touch the process-wide spawn-failure hook run one at a time.
-static SERIAL: Mutex<()> = Mutex::new(());
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const SLOW: Duration = Duration::from_millis(800);
 const QUICK: Duration = Duration::from_millis(100);
@@ -100,7 +100,7 @@ async fn eventually(cond: impl Fn() -> bool) {
 
 #[tokio::test(flavor = "current_thread")]
 async fn unload_returns_at_once_and_signals_only_after_the_drop() {
-    let _s = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let _s = SERIAL.lock().await;
     let (lifecycle, limits) = setup(1_000);
     let (model, probe) = slow(400);
     lifecycle
@@ -131,7 +131,7 @@ async fn unload_returns_at_once_and_signals_only_after_the_drop() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_refused_registration_drops_off_the_executor() {
-    let _s = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let _s = SERIAL.lock().await;
     let (lifecycle, limits) = setup(1_000);
     let (first, _) = slow(100);
     lifecycle
@@ -153,7 +153,7 @@ async fn a_refused_registration_drops_off_the_executor() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_supervised_release_does_not_delay_another_models_release() {
-    let _s = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let _s = SERIAL.lock().await;
     let (lifecycle, limits) = setup(1_000);
     let (model, probe) = slow(300);
     lifecycle
@@ -191,7 +191,7 @@ async fn a_supervised_release_does_not_delay_another_models_release() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_failed_spawn_retains_model_and_budget_without_dropping_on_the_caller() {
-    let _s = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let _s = SERIAL.lock().await;
     let (lifecycle, limits) = setup(1_000);
     let (model, probe) = slow(200);
     lifecycle
