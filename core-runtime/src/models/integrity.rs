@@ -18,6 +18,10 @@ use crate::engine::error::InferenceError;
 use crate::models::manifest::ModelManifest;
 use crate::telemetry::{log_security_event, SecurityEvent};
 
+#[path = "integrity_open.rs"]
+mod open;
+pub use open::open_nofollow;
+
 /// Identity of the file that was hashed: device + inode on Unix; volume
 /// serial + NTFS file index on Windows (the handle-level identity that
 /// survives renames and differs between distinct files). Size on both.
@@ -65,14 +69,17 @@ impl FileIdentity {
     }
 
     /// Identity of whatever `path` names now. Unix: `lstat` semantics, so a
-    /// symlink swapped in never matches a regular file. Windows: the opened
-    /// object's identity, so a link to a *different* file never matches.
+    /// nonregular entry is refused. Windows: reopen without following final
+    /// reparse points, even if a link would name the same file.
     fn at_path(path: &Path) -> Result<Self, InferenceError> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
             let md = std::fs::symlink_metadata(path)
                 .map_err(|e| InferenceError::ModelError(format!("cannot re-stat model: {}", e)))?;
+            if !md.is_file() {
+                return Err(InferenceError::ModelError("model must be a regular file".into()));
+            }
             Ok(Self {
                 len: md.len(),
                 dev: md.dev(),
@@ -81,8 +88,7 @@ impl FileIdentity {
         }
         #[cfg(not(unix))]
         {
-            let file = File::open(path)
-                .map_err(|e| InferenceError::ModelError(format!("cannot re-open model: {}", e)))?;
+            let file = open_nofollow(path)?;
             Self::of_open(&file)
         }
     }
@@ -106,61 +112,6 @@ fn windows_file_id(file: &File) -> Result<(u32, u64), InferenceError> {
     }
     let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
     Ok((info.dwVolumeSerialNumber, index))
-}
-
-/// Open a model file for reading without following a symlink at the final
-/// path component (Unix O_NOFOLLOW; Windows FILE_FLAG_OPEN_REPARSE_POINT plus
-/// a reparse-attribute check). A symlinked model file is refused outright.
-pub fn open_nofollow(path: &Path) -> Result<File, InferenceError> {
-    let mut opts = std::fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW);
-    }
-    // Windows: never traverse a final-component reparse point (symlink,
-    // junction, mount point, ...). The handle then refers to the reparse
-    // point itself and is refused below, closing the check/open race.
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    let file = opts.open(path).map_err(|e| {
-        #[cfg(unix)]
-        if e.raw_os_error() == Some(libc::ELOOP) {
-            return InferenceError::ModelError(format!(
-                "model path is a symbolic link (refused): {}",
-                path.display()
-            ));
-        }
-        InferenceError::ModelError(format!("cannot open model for hashing: {}", e))
-    })?;
-    #[cfg(windows)]
-    refuse_windows_reparse_point(&file, path)?;
-    Ok(file)
-}
-
-/// Fail closed on any reparse point at the opened path (opened, not followed,
-/// via `FILE_FLAG_OPEN_REPARSE_POINT`). This includes cloud placeholders,
-/// which must be hydrated into regular files before use as model inputs.
-#[cfg(windows)]
-fn refuse_windows_reparse_point(file: &File, path: &Path) -> Result<(), InferenceError> {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-    let attributes = file
-        .metadata()
-        .map_err(|e| InferenceError::ModelError(format!("cannot stat model: {}", e)))?
-        .file_attributes();
-    if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err(InferenceError::ModelError(format!(
-            "model path is a reparse point such as a symbolic link (refused): {}",
-            path.display()
-        )));
-    }
-    Ok(())
 }
 
 /// Streaming SHA-256 of the file plus the identity of the handle hashed.
@@ -197,20 +148,7 @@ pub fn verify_manifest_hash(
     // Matching the hash alone must not mark contradictory metadata valid:
     // consumers may rely on size_bytes for pre-admission and capacity plans.
     if identity.len != manifest.size_bytes {
-        log_security_event(
-            SecurityEvent::ModelHashMismatch,
-            "model file size does not match its manifest",
-            &[
-                ("model_id", &manifest.model_id),
-                ("path", &model_path.display().to_string()),
-                ("declared_bytes", &manifest.size_bytes.to_string()),
-                ("actual_bytes", &identity.len.to_string()),
-            ],
-        );
-        return Err(InferenceError::ModelError(format!(
-            "model size mismatch for '{}': manifest declares {} bytes but file has {}",
-            manifest.model_id, manifest.size_bytes, identity.len
-        )));
+        return Err(size_mismatch(model_path, manifest, identity.len));
     }
     if !actual.eq_ignore_ascii_case(&manifest.sha256) {
         log_security_event(
@@ -231,23 +169,43 @@ pub fn verify_manifest_hash(
     Ok(identity)
 }
 
+fn size_mismatch(model_path: &Path, manifest: &ModelManifest, actual: u64) -> InferenceError {
+    log_security_event(
+        SecurityEvent::ModelHashMismatch,
+        "model file size does not match its manifest",
+        &[
+            ("model_id", &manifest.model_id),
+            ("path", &model_path.display().to_string()),
+            ("declared_bytes", &manifest.size_bytes.to_string()),
+            ("actual_bytes", &actual.to_string()),
+        ],
+    );
+    InferenceError::ModelError(format!(
+        "model size mismatch for '{}': manifest declares {} bytes but file has {}",
+        manifest.model_id, manifest.size_bytes, actual
+    ))
+}
+
 /// Confirm that `path` still names the file whose identity was captured at
 /// hash time (no rename/symlink substitution since). `lstat` semantics: a
 /// symlink swapped in never matches a regular file's identity.
 pub fn check_identity_unchanged(path: &Path, hashed: &FileIdentity) -> Result<(), InferenceError> {
-    let now = FileIdentity::at_path(path)?;
-    if &now != hashed {
-        log_security_event(
-            SecurityEvent::ModelHashMismatch,
-            "model file was replaced between hash verification and load",
-            &[("path", &path.display().to_string())],
-        );
-        return Err(InferenceError::ModelError(format!(
+    let now = FileIdentity::at_path(path);
+    if matches!(&now, Ok(identity) if identity == hashed) {
+        return Ok(());
+    }
+    log_security_event(
+        SecurityEvent::ModelHashMismatch,
+        "model file identity could not be confirmed after hash verification and load",
+        &[("path", &path.display().to_string())],
+    );
+    match now {
+        Err(error) => Err(error),
+        Ok(_) => Err(InferenceError::ModelError(format!(
             "model file changed during load (hash no longer attests the loaded bytes): {}",
             path.display()
-        )));
+        ))),
     }
-    Ok(())
 }
 
 #[cfg(test)]

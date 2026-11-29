@@ -172,3 +172,26 @@ fn windows_identity_detects_a_symlink_swapped_in_after_hashing() {
     }
     assert!(check_identity_unchanged(&p, &identity).is_err());
 }
+
+#[test]
+fn directory_is_refused_by_shared_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = open_nofollow(dir.path()).unwrap_err().to_string();
+    assert!(error.contains("regular file"), "{error}");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_identity_refuses_link_to_same_hashed_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = hello_file(&dir);
+    let (_, identity) = hash_file(&p).unwrap();
+    let moved = dir.path().join("same-file.gguf");
+    std::fs::rename(&p, &moved).unwrap();
+    check_identity_unchanged(&moved, &identity).unwrap();
+    if !windows_symlink(&moved, &p) {
+        return;
+    }
+    let error = check_identity_unchanged(&p, &identity).unwrap_err().to_string();
+    assert!(error.contains("reparse point"), "{error}");
+}
