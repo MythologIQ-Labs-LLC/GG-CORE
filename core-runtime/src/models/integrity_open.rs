@@ -34,6 +34,8 @@ fn open_checked(path: &Path) -> Result<File, InferenceError> {
     }
     let file = opts.open(path).map_err(|e| open_error(path, e))?;
     #[cfg(windows)]
+    refuse_windows_non_disk(&file)?;
+    #[cfg(windows)]
     refuse_windows_reparse_point(&file, path)?;
     let metadata = file
         .metadata()
@@ -61,6 +63,22 @@ fn nonregular() -> InferenceError {
     InferenceError::ModelError("model must be a regular file".into())
 }
 
+/// Positively require a disk file on the opened handle. On Windows
+/// `Metadata::is_file` only means "not a directory or symlink", so a pipe,
+/// console or character device (`NUL`, `CON`, a named pipe) must be refused
+/// here, before any metadata query or read can block or succeed on it.
+#[cfg(windows)]
+fn refuse_windows_non_disk(file: &File) -> Result<(), InferenceError> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_DISK};
+    // SAFETY: the handle is owned by `file`, open and valid for this call.
+    let kind = unsafe { GetFileType(file.as_raw_handle() as _) };
+    if kind != FILE_TYPE_DISK {
+        return Err(nonregular());
+    }
+    Ok(())
+}
+
 /// Fail closed on any reparse point at the opened path (opened, not followed,
 /// via `FILE_FLAG_OPEN_REPARSE_POINT`). This includes cloud placeholders,
 /// which must be hydrated into regular files before use as model inputs.
@@ -84,3 +102,18 @@ fn refuse_windows_reparse_point(file: &File, path: &Path) -> Result<(), Inferenc
 #[cfg(all(test, unix))]
 #[path = "integrity_open_tests.rs"]
 mod tests;
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::open_checked;
+    use std::path::Path;
+
+    /// The character device `NUL` opens successfully; only the positive
+    /// disk-file check on the handle refuses it as nonregular (a metadata
+    /// query on a device fails with a different error).
+    #[test]
+    fn windows_character_device_handle_is_refused_as_nonregular() {
+        let err = open_checked(Path::new(r"\\.\NUL")).unwrap_err().to_string();
+        assert!(err.contains("regular file"), "{err}");
+    }
+}

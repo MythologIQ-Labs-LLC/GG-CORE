@@ -3,10 +3,13 @@
 //! The file is hashed through a handle opened without following a final
 //! symlink (Unix `O_NOFOLLOW`), and the handle's identity is captured so the
 //! dispatcher can confirm, after the backend has loaded the model by path,
-//! that the path still names the very file that was hashed. A swap between
-//! hash and load (rename/symlink substitution) is therefore detected and the
-//! load is failed; an in-place rewrite of an already-mmapped file is outside
-//! this check and requires write access to the models directory.
+//! that the path still names the same file object (volume + file index, or
+//! device + inode) that was hashed. A path whose object differs at that point
+//! fails the load. This is path-identity evidence only: it does NOT prove which
+//! bytes the backend actually read. The backend reopens by path, so a swap and
+//! swap-back while the backend is reading, an in-place rewrite, a hardlink
+//! alias or a parent-directory reparse race is outside this check; all of
+//! them require write access to the models directory.
 
 use std::fs::File;
 use std::io::Read;
@@ -188,9 +191,10 @@ fn size_mismatch(model_path: &Path, manifest: &ModelManifest, actual: u64) -> In
     ))
 }
 
-/// Confirm that `path` still names the file whose identity was captured at
-/// hash time (no rename/symlink substitution since). `lstat` semantics: a
-/// symlink swapped in never matches a regular file's identity.
+/// Confirm that `path` still names the file object whose identity was
+/// captured at hash time. `lstat` semantics: a symlink swapped in never
+/// matches a regular file's identity. A match is path-identity evidence, not
+/// proof of the bytes the backend loaded (see the module documentation).
 pub fn check_identity_unchanged(path: &Path, hashed: &FileIdentity) -> Result<(), InferenceError> {
     let now = FileIdentity::at_path(path);
     if matches!(&now, Ok(identity) if identity == hashed) {
@@ -204,7 +208,7 @@ pub fn check_identity_unchanged(path: &Path, hashed: &FileIdentity) -> Result<()
     match now {
         Err(error) => Err(error),
         Ok(_) => Err(InferenceError::ModelError(format!(
-            "model file changed during load (hash no longer attests the loaded bytes): {}",
+            "model file changed during load (path no longer names the hashed file): {}",
             path.display()
         ))),
     }

@@ -147,9 +147,10 @@ fn gguf_load_config(env: &crate::config::GgufEnvConfig, workers: usize) -> GgufC
 
 /// Load the backend a model file selects, resolving a model-specific or
 /// legacy sibling `manifest.json`. A parsed manifest's declared `sha256` is verified against
-/// the file BEFORE any backend reads it, and the file's identity is re-checked
-/// AFTER the backend loaded it by path, so a substitution in between fails the
-/// load (nothing is registered; the model is dropped). Single-context
+/// the file BEFORE any backend reads it, and the path's file identity is
+/// re-checked AFTER the backend loaded it by path; a different file object at
+/// that point fails the load (nothing is registered; the model is dropped).
+/// The re-check is path-identity evidence, not proof of the loaded bytes. Single-context
 /// (embedded) GGUF threads; see [`load_model_dispatch_for_workers`].
 pub fn load_model_dispatch(
     model_path: &Path,
