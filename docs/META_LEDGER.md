@@ -11450,3 +11450,76 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Decision**: Gate OPEN for the exact scoped blueprint, six audit passes completed. Prior #206 tip verified independently; no full historical validation, local Claude tribunal, implemented-code qualification, native PASS, merge or release authority claimed. Report retained in docs/integration/V1_REGULAR_FILE_CUSTODY_AUDIT.md.
 
 **Integration reconciliation**: Proposed on this branch as #207 on predecessor `1fbb2cbef5b4d4e8f6696bc500cdf880882ab82be1ca61ec8e0f52b5d3a38cf1` (chain `83fe6468737586d9a605d76842b044deef1a8b4a8316cf006bbf70b7473e571a`). Main merged #313 as #207 first, so this entry is appended as #208 on the actual main tip `403c37e8a562956409f8188ff24edfaf6742a124c787ae92bb910aaa6a7964ba`; the report and its content hash are unchanged, and the Previous and Chain hashes were recomputed. Historical main entries were not edited.
+
+---
+
+### Entry #209: GATE TRIBUNAL — Helm GPU resource preservation (#164)
+
+**Entry ID**: `68f4970efbb3`
+**Timestamp**: 2026-11-29
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L2
+**Verdict**: PASS
+
+**Target**: `8c2892bc7f6792dc8ac32a891cfc8b07f511bf4d`, plan SHA256 `63da1212a02497fde7dee571e0e558b10feffd450fdd70663469da136ccee1e3`.
+
+**Content Hash** (SHA256 of report): `7965cd9b6043e91eb406c50810312bb332080ecf192ff01ded06804e6bddbda7`
+
+**Previous Hash**: `26bab4142647c4f32382eb879be37aef713607622982dc9aabfbc800de1c16d0`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `68f4970efbb3a3e0e4512c6d506dfe4c7d4fcb5f4d67d61c19d7c369c563ac7e`
+
+**Decision**: Scope-limited implementation allowed; branch-local pending append must follow #312 actual main integration. Report docs/integration/V1_HELM_GPU_RESOURCE_AUDIT.md. No merge or release GO.
+
+**Integration preparation**: Original branch-local entry #208, chain `f90448bf79ae621d4a5cdb61c67e24c163cf39e6dc9feadd1421b1260cafded1`. Renumbered and rechained on the prospective custody-first integration tree; content hash and original report unchanged. Not proof that custody has merged or that this combined tree is qualified.
+
+---
+
+### Entry #210: GATE TRIBUNAL — backend receipt consistency (#196)
+
+**Entry ID**: `9f072f391bd1`
+**Timestamp**: 2026-11-29
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L2
+**Verdict**: PASS
+
+**Target**: `f927b9ef236130f75e1c09a7d52ebaca0bd07446`, plan SHA256 `8e3f30fdf424820915da824f48a483478d10fdfeadff99629e51613094302d64`.
+
+**Content Hash** (SHA256 of report): `d6a1cf5e35c9d1e49efefa29135547c714066b2b037ab9fdd77e491f12a546aa`
+
+**Previous Hash**: `68f4970efbb3a3e0e4512c6d506dfe4c7d4fcb5f4d67d61c19d7c369c563ac7e`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `9f072f391bd1ab9f2a1a138c4a10f8235fae5a9cdf2c56ea53f19aa0adb6b1a6`
+
+**Decision**: Scoped implementation allowed. Independent review and exact-head tests still required. Branch-local append must be reconciled in integration order. Report: docs/integration/V1_BACKEND_RECEIPT_CONSISTENCY_AUDIT.md. No release GO.
+
+**Integration preparation**: Original branch-local entry #208, chain `e9e0821000a6e0e328a746bae0aaf1a1bc09158a50da20e1bc16d8a3f74d8903`. Renumbered and rechained on the prospective custody-first integration tree; content hash and original report unchanged. Not proof that custody has merged or that this combined tree is qualified.
+
+---
+
+### Entry #211: IMPLEMENTATION — backend receipt consistency (#196)
+
+**Entry ID**: `6066b750f75e`
+**Timestamp**: 2026-11-29
+**Phase**: IMPLEMENT
+**Author**: ChatGPT
+**Risk Grade**: L2
+
+**Files Modified** (SHA256 of concatenated file bytes in the listed order):
+
+- docs/performance/BACKEND_EVIDENCE_MATRIX.md
+- scripts/summarize_backend_bench.py
+- scripts/test_summarize_backend_bench.py
+- scripts/validate_backend_bench.py
+
+**Content Hash**: `99d53ac6abdcb138aea1e1cef500d09b088bb212de37da3aa70d44116b965b56`
+
+**Previous Hash**: `9f072f391bd1ab9f2a1a138c4a10f8235fae5a9cdf2c56ea53f19aa0adb6b1a6`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `6066b750f75e5d6fb762c0ee16a2e2ee1d3b2655a19ed5160990ac4cb5c364a1`
+
+**Decision**: Scoped implementation and synthetic test pass. Baseline Python source and test blobs reproduced exactly from protected main; CPython 3.13.5 red: 32 tests, six failing subtests; green: 32/32 tests, py_compile success; three mutants independently rejected by the new tests. Committed source/test blobs match the tested bytes. No native qualification or independent review claim. Reconcile both new ledger entries before integration.
+
+**Integration preparation**: Original branch-local entry #209, chain `0b008a28f32445009dc4a34eb38551b3977acd9bc6568c020de7ef6f97ce92b9`. Renumbered and rechained on the prospective custody-first integration tree; content hash and original report unchanged. Not proof that custody has merged or that this combined tree is qualified.
