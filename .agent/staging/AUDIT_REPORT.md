@@ -1,101 +1,16 @@
-# AUDIT REPORT
+# AUDIT REPORT: finite bounded receipt inputs
 
-**Tribunal Date**: 2026-08-11T00:00:00-04:00
-**Target**: `docs/plan-onnx-real-inference-2026-08-11.md` (B-ONNX-1 — real ONNX embedding inference)
-**Risk Grade**: L2
-**Auditor**: The QoreLogic Judge
+Target: d9abb6fd2bef8826e86e32b40b2ec755afbfd269, plan SHA256 0278aeb4802d46b7eb657d60595888e3c0eaf9b5a2cb4a3d7ebf37e3ffbfa947
+Risk L2. Auditor: ChatGPT, manual execution of repository six-pass checklist, not an independent agent or local Claude tribunal.
+VERDICT: PASS (scoped blueprint only)
 
----
+Security: PASS. Reject overflow conversions in receipt and file pin using parse_float; reject direct nonfinite metadata during JSON comparison; size guard before digest and decoding. No new permissions, secrets, networking, runtime dispatch or trust elevation. Preserve separate approved pin and generic CLI errors. The previous #309 independent code review was not a separate security tribunal; this report does not retroactively assert that gate passed.
+Ghost UI: PASS. No UI; existing CLI and compare entrypoints call actual parser and guard.
+Razor: PASS. Two small helpers, existing comparison split only as needed, focused tests under 40 lines each and files under 250 lines, nesting <=3. No duplicative validation.
+Dependencies: PASS. Standard-library math only, existing JSON and benchmark helpers; no changed dependency graph.
+Orphan: PASS. Existing main CLI calls strict_object and compare; existing unittest discovery in .github/workflows/rust.yml executes added methods in the existing test file.
+Macro architecture: PASS. Offline comparison only; no new schema, backend, model registry, lifecycle or runtime. Exact digest check and descriptive p95 remain distinct from attestation. Bound raw receipt bytes, not arbitrary in-memory pin object allocation. No claim of lossless decimal comparison or protection from special filesystem objects chosen by operator.
 
-## VERDICT: PASS
+Violations: zero within the scoped plan. Implementation allowed after this preimplementation commit. Independent code/security review and exact-head tests required before merge.
 
----
-
-### Executive Summary
-
-The blueprint replaces the ONNX embedder's degraded inference path (unmasked mean pool, no
-normalization, nondeterministic output pick, first-item-only batches, zero memory accounting)
-with a correct, deterministic pipeline plus a `load()` entry point, using only dependencies
-already declared behind the `onnx` feature. No security surface (`ipc/`, `sandbox/`,
-`security/`) is touched; model IO is read-only from a caller-supplied directory; the committed
-~1 KB fixture eliminates any test-time download. File-split plan keeps every file under the
-250-line Razor ceiling. No violation found in any pass.
-
-### Audit Results
-
-#### Security Pass
-
-**Result**: PASS
-No auth logic, no credentials, no bypassed checks. `load()` is fail-closed (missing/invalid
-`model.onnx` → `InferenceError::ModelError`; not-loaded embedder still errors cleanly).
-Tokenizer resolution reuses the existing B-28 offline `from_file` path — no network surface
-exists in the dependency set (`candle-onnx`, `candle-core`, `tokenizers` with
-`default-features = false`, `http`/`hf-hub` off). Read boundary respected: reads
-`<model_dir>/<model_id>/{model.onnx,tokenizer.json}` only, writes nothing.
-
-#### Ghost UI Pass
-
-**Result**: PASS
-No UI. Every proposed API lands on real logic: `load` → `with_model` → eval pipeline;
-`TextBatch` → per-item eval → `EmbeddingBatch`. No placeholder returns remain on the
-embedding path under the `onnx` feature; non-`onnx` builds fail loud as today.
-
-#### Section 4 Razor Pass
-
-| Check              | Limit | Blueprint Proposes | Status |
-| ------------------ | ----- | ------------------ | ------ |
-| Max function lines | 40    | ≤40 (pipeline split into helpers: select/pool/normalize/estimate) | OK |
-| Max file lines     | 250   | embedder.rs ≤250 after test extraction; tensor_ops.rs ≤250; embedder_tests.rs ≤250 | OK |
-| Max nesting depth  | 3     | ≤3 (flat helper chain, `?` propagation) | OK |
-| Nested ternaries   | 0     | 0 | OK |
-
-**Result**: PASS — the split is mandatory, not optional: embedder.rs sits at 222 lines today
-and cannot absorb the additions in place.
-
-#### Dependency Pass
-
-| Package | Justification | <10 Lines Vanilla? | Verdict |
-| ------- | ------------- | ------------------ | ------- |
-| (none new) | `candle-core`/`candle-onnx`/`tokenizers` already declared, feature-gated | n/a | PASS |
-
-**Result**: PASS — zero new dependencies; forbidden list (`reqwest`, `hyper`, WebSocket,
-traversal crates) untouched.
-
-#### Orphan Pass
-
-| Proposed File | Entry Point Connection | Status |
-| ------------- | ---------------------- | ------ |
-| `engine/onnx/tensor_ops.rs` | `embedder.rs` + `classifier.rs` → `onnx/mod.rs` → `engine` → `lib.rs` | Connected |
-| `engine/onnx/embedder_tests.rs` | `#[cfg(test)] #[path]` include from `embedder.rs` (existing dispatch pattern) | Connected |
-| `tests/fixtures/models/onnx/tiny-embedder/*` | Referenced by `embedder_tests.rs` via `CARGO_MANIFEST_DIR` | Connected |
-| `scripts/gen_onnx_fixture.py` | Dev-only provenance/regeneration script (precedent: `scripts/download-models.sh`); never on build/test path | Connected (tooling) |
-
-**Result**: PASS
-
-#### Macro-Level Architecture Pass
-
-**Result**: PASS
-Change confined to `engine/onnx/`; module boundaries and layering unchanged. Shared tensor
-helpers get a single source of truth (`tensor_ops.rs`) instead of classifier reaching into
-embedder internals — duplication decreases. `InferenceOutput::EmbeddingBatch` is additive;
-the only in-repo `match` on `InferenceOutput` (`engine/inference.rs:206`) carries a wildcard
-arm. Deterministic output selection mirrors the classifier's existing `logits` rule —
-consistent idiom, no new pattern.
-
-### Violations Found
-
-| ID  | Category | Location | Description |
-| --- | -------- | -------- | ----------- |
-| —   | none     | —        | —           |
-
-### Required Remediation
-
-None. Gate is OPEN.
-
-### Verdict Hash
-
-SHA256(this_report) = recorded in META_LEDGER Entry #203 (Content Hash)
-
----
-
-_This verdict is binding. Implementation may proceed without modification._
+Ledger: predecessor #206 independently recomputed, content 97ac128b41596440593bfdc18013298ea068f88b3ba39032c92eff224c320d24, chain 1fbb2cbef5b4d4e8f6696bc500cdf880882ab82be1ca61ec8e0f52b5d3a38cf1. Reference parser stub not used. This isolated branch proposes the next entry; #312 concurrently proposes its own next entry. Reconcile append numbering and hash linkage with actual main before integration, without rewriting historical main entries or modifying Claude's branch. No full historical verification or release authorization.
