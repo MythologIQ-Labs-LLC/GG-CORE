@@ -87,6 +87,12 @@ def _reject_constant(value):
     raise ValueError(f"non-JSON numeric constant {value}")
 
 
+def parse_receipt(raw):
+    """Decode one strict, BOM-free UTF-8 JSONL receipt."""
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
+                      parse_constant=_reject_constant)
+
+
 def bounded_lines(path):
     total_bytes = 0
     with path.open("rb") as stream:
@@ -112,8 +118,7 @@ def main(argv=None):
             if count > MAX_RECEIPTS:
                 raise ValueError("receipt count exceeds safe limit")
             try:
-                row = json.loads(line, object_pairs_hook=_unique_object,
-                                 parse_constant=_reject_constant)
+                row = parse_receipt(line)
                 errors = validate(row)
             except (ValueError, TypeError, UnicodeError, OverflowError, RecursionError) as exc:
                 errors = [f"invalid JSON or receipt: {exc}"]

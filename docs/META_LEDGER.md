@@ -11448,3 +11448,28 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `e9e0821000a6e0e328a746bae0aaf1a1bc09158a50da20e1bc16d8a3f74d8903`
 
 **Decision**: Scoped implementation allowed. Independent review and exact-head tests still required. Branch-local append must be reconciled in integration order. Report: docs/integration/V1_BACKEND_RECEIPT_CONSISTENCY_AUDIT.md. No release GO.
+
+---
+
+### Entry #209: IMPLEMENTATION — backend receipt consistency (#196)
+
+**Entry ID**: `0b008a28f324`
+**Timestamp**: 2026-11-29
+**Phase**: IMPLEMENT
+**Author**: ChatGPT
+**Risk Grade**: L2
+
+**Files Modified** (SHA256 of concatenated file bytes in the listed order):
+
+- docs/performance/BACKEND_EVIDENCE_MATRIX.md
+- scripts/summarize_backend_bench.py
+- scripts/test_summarize_backend_bench.py
+- scripts/validate_backend_bench.py
+
+**Content Hash**: `99d53ac6abdcb138aea1e1cef500d09b088bb212de37da3aa70d44116b965b56`
+
+**Previous Hash**: `e9e0821000a6e0e328a746bae0aaf1a1bc09158a50da20e1bc16d8a3f74d8903`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `0b008a28f32445009dc4a34eb38551b3977acd9bc6568c020de7ef6f97ce92b9`
+
+**Decision**: Scoped implementation and synthetic test pass. Baseline Python source and test blobs reproduced exactly from protected main; CPython 3.13.5 red: 32 tests, six failing subtests; green: 32/32 tests, py_compile success; three mutants independently rejected by the new tests. Committed source/test blobs match the tested bytes. No native qualification or independent review claim. Reconcile both new ledger entries before integration.
