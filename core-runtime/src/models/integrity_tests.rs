@@ -192,6 +192,8 @@ fn windows_identity_refuses_link_to_same_hashed_file() {
     if !windows_symlink(&moved, &p) {
         return;
     }
-    let error = check_identity_unchanged(&p, &identity).unwrap_err().to_string();
+    let error = check_identity_unchanged(&p, &identity)
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("reparse point"), "{error}");
 }
