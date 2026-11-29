@@ -120,4 +120,29 @@ if helm template gg-core "$chart" --namespace gg-core \
 fi
 grep -Fq 'gpu.count must be a positive integer' "$tmp/invalid-gpu.err"
 
+# Prevent native/reserved resource aliases even without explicit limits.
+for name in cpu memory ephemeral-storage hugepages-2Mi kubernetes.io/gpu \
+    requests.vendor.com/gpu vendor.kubernetes.io/gpu vendor.com/ vendor.com/gpu/extra; do
+    if helm template gg-core "$chart" --namespace gg-core \
+        --set gpu.enabled=true --set gpu.count=2 --set resources=null \
+        --set-string "gpu.resourceType=$name" > "$tmp/invalid-name.yaml" 2>"$tmp/invalid-name.err"; then
+        echo "invalid GPU resource name $name must fail Helm rendering" >&2
+        exit 1
+    fi
+    grep -Fq "gpu.resourceType must be a nonreserved domain-qualified device resource" "$tmp/invalid-name.err"
+done
+render gpu_amd --set gpu.enabled=true --set gpu.count=2 --set-string gpu.resourceType=amd.com/gpu
+assert_count gpu_amd '^              amd\.com/gpu: "?2"?
+ 1
+assert_count gpu_amd '^              cpu: "?2"?
+ 1
+assert_count gpu_amd '^              memory: 4Gi
+ 1
+render gpu_disabled_alias --set gpu.enabled=false --set-string gpu.resourceType=cpu
+assert_count gpu_disabled_alias '^              cpu: "?2"?
+ 1
+assert_count gpu_disabled_alias '^              memory: 4Gi
+ 1
+assert_count gpu_disabled_alias 'nvidia\.com/gpu:' 0
+
 echo "PASS: Helm source rendering matrix (NOT installed qualification)"

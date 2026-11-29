@@ -11544,3 +11544,26 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `f02a9e1807e35fe1e3b793f897a68098f43157ebfd0b374b5ccbae143ed01560`
 
 **Decision**: Scope-limited implementation allowed. Exact-head tests and independent review pending. Report docs/integration/V1_HELM_GPU_NAMESPACE_AUDIT.md. Prospective integration only; no release GO.
+
+---
+
+### Entry #213: IMPLEMENTATION — GPU resource namespace guard (#164)
+
+**Entry ID**: `f7c6b9e83381`
+**Timestamp**: 2026-11-29
+**Phase**: IMPLEMENT
+**Author**: ChatGPT
+**Risk Grade**: L2
+
+**Files Modified** (SHA256 of concatenated file bytes in the listed order):
+
+- k8s/helm/gg-core/templates/_helpers.tpl
+- scripts/qualification/helm_k8s_security_matrix.sh
+
+**Content Hash**: `78567be7f8004b325463af6f1eb66349827480f47dbda6bfa2b8573673683bab`
+
+**Previous Hash**: `f02a9e1807e35fe1e3b793f897a68098f43157ebfd0b374b5ccbae143ed01560`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `f7c6b9e83381a9c8d82a890fcb2038d6f678299e35ef339ea79a6f669fbd7c9e`
+
+**Decision**: Go 1.23.2 text/template stand-in harness against exact helper bytes: baseline nine invalid names accepted, corrected 13/13 positive/negative controls passed. Stand-ins are not Helm/Sprig; actual pinned Helm matrix and independent review pending. Guard removal recreates the baseline defect. No runtime or workflow edit, cluster or release claim. Prospective integration entries only.

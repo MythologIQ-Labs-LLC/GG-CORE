@@ -103,6 +103,9 @@ Create the name of the service account to use
 {{- $resources := deepCopy (default (dict) .resources) -}}
 {{- if .gpu.enabled -}}
 {{- $name := required "gpu.resourceType is required when GPU is enabled" .gpu.resourceType -}}
+{{- if or (not (regexMatch "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?/[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?$" $name)) (contains "kubernetes.io/" $name) (hasPrefix "requests." $name) -}}
+{{- fail "gpu.resourceType must be a nonreserved domain-qualified device resource" -}}
+{{- end -}}
 {{- $count := toString .gpu.count -}}
 {{- if not (regexMatch "^[1-9][0-9]*$" $count) -}}
 {{- fail "gpu.count must be a positive integer" -}}
