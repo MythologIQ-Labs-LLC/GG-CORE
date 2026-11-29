@@ -11409,9 +11409,30 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 
 ---
 
-### Entry #207: GATE TRIBUNAL — regular-file custody (#312)
+### Entry #207: GATE TRIBUNAL — finite bounded latency receipts (#50)
 
-**Entry ID**: `83fe64687375`
+**Entry ID**: `403c37e8a562`
+**Timestamp**: 2026-11-29
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L2
+**Verdict**: PASS
+
+**Target**: `d9abb6fd2bef8826e86e32b40b2ec755afbfd269`, plan SHA256 `0278aeb4802d46b7eb657d60595888e3c0eaf9b5a2cb4a3d7ebf37e3ffbfa947`.
+
+**Content Hash** (SHA256 of report): `d571330035ad1ec87e7a928b6c2c973fe0c86d1bc1d827f263cecfafa5aaa099`
+
+**Previous Hash**: `1fbb2cbef5b4d4e8f6696bc500cdf880882ab82be1ca61ec8e0f52b5d3a38cf1`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `403c37e8a562956409f8188ff24edfaf6742a124c787ae92bb910aaa6a7964ba`
+
+**Decision**: Scoped implementation allowed. Independent reviews and exact tests still required. Branch-local append requires integration-order reconciliation with #312. Report: docs/integration/V1_LATENCY_RECEIPT_FINITE_AUDIT.md. No release GO.
+
+---
+
+### Entry #208: GATE TRIBUNAL — regular-file custody (#312)
+
+**Entry ID**: `26bab4142647`
 **Timestamp**: 2026-11-28 (America/New_York)
 **Phase**: GATE
 **Author**: ChatGPT (manual Judge checklist; independent Codex blueprint review)
@@ -11422,8 +11443,10 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 
 **Content Hash** (SHA256 of AUDIT_REPORT.md): `f0026be5e55dc08eb22bb1911e7eb24ddc83d9d57462521a586c0ee23b1514fa`
 
-**Previous Hash**: `1fbb2cbef5b4d4e8f6696bc500cdf880882ab82be1ca61ec8e0f52b5d3a38cf1`
+**Previous Hash**: `403c37e8a562956409f8188ff24edfaf6742a124c787ae92bb910aaa6a7964ba`
 
-**Chain Hash** (SHA256 of content + "|" + previous): `83fe6468737586d9a605d76842b044deef1a8b4a8316cf006bbf70b7473e571a`
+**Chain Hash** (SHA256 of content + "|" + previous): `26bab4142647c4f32382eb879be37aef713607622982dc9aabfbc800de1c16d0`
 
 **Decision**: Gate OPEN for the exact scoped blueprint, six audit passes completed. Prior #206 tip verified independently; no full historical validation, local Claude tribunal, implemented-code qualification, native PASS, merge or release authority claimed. Report retained in docs/integration/V1_REGULAR_FILE_CUSTODY_AUDIT.md.
+
+**Integration reconciliation**: Proposed on this branch as #207 on predecessor `1fbb2cbef5b4d4e8f6696bc500cdf880882ab82be1ca61ec8e0f52b5d3a38cf1` (chain `83fe6468737586d9a605d76842b044deef1a8b4a8316cf006bbf70b7473e571a`). Main merged #313 as #207 first, so this entry is appended as #208 on the actual main tip `403c37e8a562956409f8188ff24edfaf6742a124c787ae92bb910aaa6a7964ba`; the report and its content hash are unchanged, and the Previous and Chain hashes were recomputed. Historical main entries were not edited.
