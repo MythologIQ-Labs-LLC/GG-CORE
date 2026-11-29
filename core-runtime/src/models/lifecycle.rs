@@ -29,6 +29,9 @@ pub enum LifecycleError {
     ResourceExhausted(String),
 }
 
+/// Refusal for a model whose prepared contexts bypassed admission.
+const UNRESERVED: &str = "model was prepared without a load-time memory reservation; load it through the admitted path (models::prepare_model_with_spec)";
+
 #[path = "lifecycle_index.rs"]
 mod lookup_index;
 use lookup_index::LookupIndex;
@@ -100,6 +103,11 @@ impl ModelLifecycle {
         let mut index = self.index.write().await;
         let admitted = if index.contains_id(&model_id) {
             Err(LifecycleError::AlreadyLoaded(model_id.clone()))
+        } else if self.limits.is_some() && entry.prepared_unreserved() {
+            // Its contexts were allocated before any reservation (public
+            // unadmitted constructor): never register them under limits
+            // (worker context reuse plan v4 G / I2).
+            Err(LifecycleError::LoadFailed(UNRESERVED.into()))
         } else {
             resident::admit(self.limits.as_ref(), entry.reservation_mut(), memory_usage)
         };

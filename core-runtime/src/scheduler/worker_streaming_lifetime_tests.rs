@@ -31,6 +31,7 @@ async fn engine_with_model(path: &std::path::Path) -> Arc<InferenceEngine> {
         n_ctx: 1024,
         n_threads: 4,
         n_gpu_layers: 0,
+        n_contexts: 1,
     };
     let model = GgufGenerator::load("qwen".into(), path, &gguf).expect("load");
     let engine = Arc::new(InferenceEngine::new(4096));

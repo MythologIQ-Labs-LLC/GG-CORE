@@ -29,6 +29,8 @@ pub mod integrity;
 pub mod lifecycle;
 mod loader;
 pub mod model_ops;
+mod model_prepare;
+pub(crate) use model_prepare::admit_and_prepare;
 mod preload;
 pub mod registry;
 mod router;
@@ -48,8 +50,8 @@ pub use loader::{LoadError, MappedModel, ModelLoader, ModelMetadata, ModelPath};
 pub use manifest::{ModelArchitecture, ModelCapability, ModelManifest};
 pub use model_ops::{
     load_model_from_path, load_model_from_path_for_workers, prepare_model, prepare_model_admitted,
-    prepare_model_admitted_for_workers, register_prepared, unload_model, LoadedModel, ModelOpError,
-    PreparedModel,
+    prepare_model_admitted_for_workers, prepare_model_with_spec, register_prepared, unload_model,
+    LoadedModel, ModelOpError, PoolSpec, PreparedModel,
 };
 pub use persistence::{PersistedModel, PersistenceError, RegistryPersistence, RegistryState};
 pub use pool::ModelTier as PoolModelTier;

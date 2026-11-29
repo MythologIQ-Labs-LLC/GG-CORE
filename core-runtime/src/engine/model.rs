@@ -24,6 +24,33 @@ pub trait Model: Send + Sync {
         None
     }
 
+    /// Bytes one prepared execution slot (a persistent per-worker native
+    /// context) commits, when the backend prepares slots at load. `None`:
+    /// the backend keeps no persistent per-worker state (ONNX, mocks).
+    fn prepared_slot_bytes(&self) -> Option<usize> {
+        None
+    }
+
+    /// Prepare `capacity` execution slots once, before registration and
+    /// after their bytes were reserved. Default: nothing to prepare.
+    fn prepare_slots(&self, _capacity: usize) -> Result<(), InferenceError> {
+        Ok(())
+    }
+
+    /// True when slots were prepared without a load-time reservation
+    /// (public constructors for unlimited/test use). A limits-bearing
+    /// lifecycle refuses such a model: its memory was never admitted.
+    fn prepared_unreserved(&self) -> bool {
+        false
+    }
+
+    /// True when dropping the last reference may block (for example, joining
+    /// an in-flight slot refill). The lifecycle then drops it on a dedicated
+    /// thread, never on an executor or the shared release supervisor.
+    fn release_may_block(&self) -> bool {
+        false
+    }
+
     async fn infer(
         &self,
         input: &InferenceInput,

@@ -34,44 +34,43 @@ pub unsafe extern "C" fn core_model_load(
         }
     };
 
-    let validated = match rt.inner.model_loader.validate_path(path_str) {
-        Ok(p) => p,
-        Err(e) => return e.into(),
-    };
-
-    let metadata = match rt.inner.model_loader.load_metadata(&validated) {
-        Ok(m) => m,
-        Err(e) => return e.into(),
-    };
-
-    let model_id = metadata.name.clone();
-
-    // Dispatch on an optional sibling manifest.json (ONNX) else GGUF default.
-    // Single-context threads: embedded inference is not bounded by
-    // max_concurrent (HOL plan Addendum A, V7).
-    let model = match crate::models::load_model_dispatch(validated.as_path(), &model_id) {
-        Ok(m) => m,
-        Err(e) => {
-            set_last_error(format!("model load: {}", e));
-            return CoreErrorCode::ModelLoadFailed;
-        }
-    };
-
-    // Atomic load via lifecycle coordinator
-    let result = rt.tokio.block_on(async {
-        rt.inner
-            .model_lifecycle
-            .load(model_id, metadata, model)
-            .await
-    });
-
-    match result {
-        Ok(handle) => {
-            *out_handle_id = handle.id();
+    // One admitted sequence for embedded loads (plan v4 §6): the file-size
+    // reservation, then weights plus `max_concurrent` prepared contexts are
+    // reserved before any context exists, then registered. Single-context
+    // threads per context (V7, V1_EMBEDDED_CONTRACT_BASELINE).
+    let lifecycle = &rt.inner.model_lifecycle;
+    let limits = lifecycle.resource_limits();
+    let spec = crate::models::PoolSpec::embedded(limits);
+    let loader = &rt.inner.model_loader;
+    let result = crate::models::prepare_model_with_spec(loader, limits, path_str, None, spec).map(
+        |prepared| {
+            rt.tokio
+                .block_on(crate::models::register_prepared(lifecycle, prepared))
+        },
+    );
+    match result.and_then(|registered| registered) {
+        Ok(loaded) => {
+            *out_handle_id = loaded.handle_id;
             CoreErrorCode::Ok
         }
-        Err(e) => {
-            set_last_error(format!("{}", e));
+        Err(e) => load_error_code(e),
+    }
+}
+
+/// FFI codes for the admitted load path, unchanged from the pre-pool ABI:
+/// path/metadata errors keep their specific `LoadError` codes; backend and
+/// lifecycle failures (including a pool that does not fit) are
+/// `ModelLoadFailed`.
+pub(super) fn load_error_code(error: crate::models::ModelOpError) -> CoreErrorCode {
+    use crate::models::ModelOpError;
+    match error {
+        ModelOpError::Path(e) => e.into(),
+        ModelOpError::Backend(e) => {
+            set_last_error(format!("model load: {e}"));
+            CoreErrorCode::ModelLoadFailed
+        }
+        ModelOpError::Lifecycle(e) => {
+            set_last_error(format!("{e}"));
             CoreErrorCode::ModelLoadFailed
         }
     }
@@ -227,4 +226,38 @@ pub unsafe extern "C" fn core_model_count(
     *out_count = count as u32;
 
     CoreErrorCode::Ok
+}
+
+#[cfg(test)]
+mod load_code_tests {
+    use super::*;
+    use crate::models::{LifecycleError, LoadError, ModelOpError};
+
+    /// Plan v3 H: the admitted load path keeps the pre-pool ABI codes.
+    #[test]
+    fn admitted_load_errors_keep_their_abi_codes() {
+        let code = |e| load_error_code(e);
+        let path = |e| code(ModelOpError::Path(e));
+        assert_eq!(
+            path(LoadError::PathNotAllowed("x".into())),
+            CoreErrorCode::InvalidParams
+        );
+        assert_eq!(
+            path(LoadError::NotFound("x".into())),
+            CoreErrorCode::ModelNotFound
+        );
+        assert_eq!(
+            path(LoadError::InvalidFormat("x".into())),
+            CoreErrorCode::ModelLoadFailed
+        );
+        assert_eq!(
+            code(ModelOpError::Backend("x".into())),
+            CoreErrorCode::ModelLoadFailed
+        );
+        let full = LifecycleError::ResourceExhausted("pool".into());
+        assert_eq!(
+            code(ModelOpError::Lifecycle(full)),
+            CoreErrorCode::ModelLoadFailed
+        );
+    }
 }

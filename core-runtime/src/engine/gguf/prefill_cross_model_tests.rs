@@ -104,6 +104,7 @@ fn real_model_n7_cross_model_remainder_acceptance() {
                 n_ctx: 8192,
                 n_threads: threads,
                 n_gpu_layers: 0,
+                n_contexts: 1,
             };
             let backend = LlamaBackendInner::load(Path::new(path), &cfg).expect("model");
             let tokens = backend.tokenize(&prompt()).expect("tokenize");

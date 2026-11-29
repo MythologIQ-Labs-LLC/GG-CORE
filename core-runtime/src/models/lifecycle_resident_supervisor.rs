@@ -4,8 +4,6 @@
 use std::sync::{mpsc, OnceLock};
 use std::time::Duration;
 
-use tokio::sync::watch;
-
 use super::{PendingRelease, Resident};
 
 /// Poll interval while an unloaded model is still referenced by a request.
@@ -18,12 +16,11 @@ const RELEASE_POLL: Duration = Duration::from_millis(25);
 /// for each unload (#219).
 static RELEASE_SUPERVISOR: OnceLock<Option<mpsc::Sender<PendingRelease>>> = OnceLock::new();
 
-pub(super) fn enqueue_release(resident: Resident, done: watch::Sender<bool>) {
+pub(super) fn enqueue_release(resident: Resident) {
     // Failed spawn/send must not free still-live model memory; PendingRelease
     // drops through the explicit fail-closed budget-retention path.
     let pending = PendingRelease {
         resident: Some(resident),
-        done,
     };
     match release_supervisor() {
         Some(sender) => {

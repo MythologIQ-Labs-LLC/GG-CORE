@@ -99,24 +99,28 @@ impl Session {
     fn load_model(&self, model_path: &str) -> PyResult<u64> {
         self.check_valid()?;
 
-        let validated = self.runtime.model_loader.validate_path(model_path)?;
-        let metadata = self.runtime.model_loader.load_metadata(&validated)?;
-        let model_id = metadata.name.clone();
-
-        // Single-context threads: embedded inference is not pool-bounded (V7).
-        let model = crate::models::load_model_dispatch(validated.as_path(), &model_id)?;
-
-        let handle = self
+        // Admitted embedded load (plan v4 §6): weights plus `max_concurrent`
+        // prepared contexts are reserved before any context exists.
+        let lifecycle = &self.runtime.model_lifecycle;
+        let limits = lifecycle.resource_limits();
+        let spec = crate::models::PoolSpec::embedded(limits);
+        let loader = &self.runtime.model_loader;
+        let to_py = |e: crate::models::ModelOpError| match e {
+            crate::models::ModelOpError::Path(e) => pyo3::PyErr::from(e),
+            // Backend failures keep their pre-pool Python exception type.
+            crate::models::ModelOpError::Backend(m) => {
+                pyo3::PyErr::from(crate::engine::InferenceError::ModelError(m))
+            }
+            other => pyo3::exceptions::PyRuntimeError::new_err(other.to_string()),
+        };
+        let prepared =
+            crate::models::prepare_model_with_spec(loader, limits, model_path, None, spec)
+                .map_err(to_py)?;
+        let loaded = self
             .tokio
-            .block_on(async {
-                self.runtime
-                    .model_lifecycle
-                    .load(model_id, metadata, model)
-                    .await
-            })
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-
-        Ok(handle.id())
+            .block_on(crate::models::register_prepared(lifecycle, prepared))
+            .map_err(to_py)?;
+        Ok(loaded.handle_id)
     }
 
     /// Unload a model via lifecycle coordinator

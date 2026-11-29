@@ -16,7 +16,7 @@ use crate::engine::{InferenceParams, Model};
 use crate::ipc::connections::{ConnectionConfig, ConnectionPool, IpcServerConfig};
 use crate::ipc::protocol::*;
 use crate::memory::ResourceLimitsConfig;
-use crate::models::{LifecycleError, ModelLifecycle, ModelMetadata};
+use crate::models::{LifecycleError, ModelLifecycle, ModelMetadata, ModelOpError};
 use crate::{Runtime, RuntimeConfig};
 
 const TOKEN: &str = "release-real-model-integration-test-secret";
@@ -41,20 +41,25 @@ fn instance() -> Option<Arc<dyn Model>> {
         n_ctx: N_CTX,
         n_threads: 2, // light: other real-model tests run in parallel
         n_gpu_layers: 0,
+        n_contexts: 1,
     };
-    let generator = GgufGenerator::load("qwen".into(), Path::new(MODEL), &config).expect("load");
+    // Weights only: the admitted path reserves, then prepares its contexts.
+    let generator =
+        GgufGenerator::load_unprepared("qwen".into(), Path::new(MODEL), &config).expect("load");
     Some(Arc::new(generator))
 }
 
-/// `budget = R + W + (R - W) / 2`: one instance plus one request fits, two
-/// instances do not (plan §10/§11 arithmetic).
+/// Contexts per instance: one per daemon worker loop (`max_concurrent`).
+const SLOTS: usize = 2;
+
+/// `budget = R + SLOTS·W + R / 2`: one admitted instance (weights plus its
+/// prepared contexts) fits, two do not (plan §10/§11 arithmetic, with the
+/// working memory now resident per context: worker context reuse plan v4).
 fn budget(model: &dyn Model) -> (usize, usize) {
     let r = model.memory_usage();
-    let w = model
-        .working_memory_estimate()
-        .expect("GGUF working estimate");
+    let w = model.prepared_slot_bytes().expect("GGUF slot estimate");
     assert!(w < r, "arithmetic precondition W < R failed: R={r} W={w}");
-    let budget = r + w + (r - w) / 2;
+    let budget = r + SLOTS * w + r / 2;
     if let Ok(path) = std::env::var("GG_CORE_RELEASE_BUDGET_OUT") {
         let json = format!(r#"{{"R":{r},"W":{w},"budget":{budget},"n_ctx":{N_CTX}}}"#);
         std::fs::write(path, json).expect("write budget");
@@ -85,7 +90,7 @@ async fn daemon(a: Arc<dyn Model>, w: usize, total: usize) -> Daemon {
         ..Default::default()
     });
     let lifecycle = Arc::clone(&runtime.model_lifecycle);
-    lifecycle.load("a".into(), meta(), a).await.expect("a fits");
+    load_admitted(&lifecycle, "a", a).await.expect("a fits");
     let shutdown = tokio_util::sync::CancellationToken::new();
     let _worker = crate::scheduler::spawn_worker_with_registry(
         runtime.request_queue.clone(),
@@ -102,6 +107,20 @@ async fn daemon(a: Arc<dyn Model>, w: usize, total: usize) -> Daemon {
         lifecycle,
         shutdown,
     }
+}
+
+/// The daemon's admitted sequence: reserve weights plus `SLOTS` contexts,
+/// prepare them, then register with the reservation.
+async fn load_admitted(
+    lifecycle: &ModelLifecycle,
+    id: &str,
+    model: Arc<dyn Model>,
+) -> Result<crate::models::ModelHandle, crate::models::ModelOpError> {
+    let limits = lifecycle.resource_limits();
+    let (model, guard) = crate::models::admit_and_prepare(model, limits, None, SLOTS)?;
+    Ok(lifecycle
+        .load_reserved(id.into(), meta(), model, guard)
+        .await?)
 }
 
 fn meta() -> ModelMetadata {
@@ -219,9 +238,14 @@ async fn hold_and_unload(d: &Daemon) -> (DuplexStream, DuplexStream) {
 /// Steps 5-6: a second instance does not fit, and `a` is not released.
 async fn refused_while_held(d: &Daemon, c: &mut DuplexStream) {
     let b = instance().expect("same fixture");
-    let refused = d.lifecycle.load("b".into(), meta(), b).await;
+    let refused = load_admitted(&d.lifecycle, "b", b).await;
     assert!(
-        matches!(refused, Err(LifecycleError::ResourceExhausted(_))),
+        matches!(
+            refused,
+            Err(ModelOpError::Lifecycle(LifecycleError::ResourceExhausted(
+                _
+            )))
+        ),
         "{refused:?}"
     );
     let held = release_wait(c, 2_000).await;
@@ -238,7 +262,7 @@ async fn released_then_serves(d: &Daemon, c: &mut DuplexStream) {
     let code = probe.error_code;
     assert_eq!(code, Some(InferenceErrorCode::ModelNotLoaded), "{probe:?}");
     let b = instance().expect("same fixture");
-    let admitted = d.lifecycle.load("b".into(), meta(), b).await;
+    let admitted = load_admitted(&d.lifecycle, "b", b).await;
     admitted.expect("b fits after release");
     let served = infer_reply(c, 3, "b").await;
     assert!(served.error.is_none(), "{served:?}");
