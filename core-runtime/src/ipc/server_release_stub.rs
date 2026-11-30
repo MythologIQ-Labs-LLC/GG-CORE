@@ -85,6 +85,24 @@ pub(super) fn frame_deadline() -> Duration {
     Duration::from_millis(FRAME_DEADLINE_MS.load(Ordering::Acquire))
 }
 
+/// Daemon-side `timeout_ms` for a real-model test request. A short request
+/// keeps the calibrated frame deadline. A stream's deadline covers the
+/// whole stream, so it is the hang ceiling: the calibration probe runs once,
+/// often before the rest of a parallel gate loads the host, and a 120-400
+/// token stream then outlived a deadline sized from that idle probe (WS1
+/// gate-ws1-2ce5b16: probe 260 ms -> 120 s, "stream deadline exceeded").
+/// Each frame is still bounded by [`frame_deadline`] in [`receive`], so a
+/// hung daemon fails the test exactly as before.
+#[cfg_attr(not(feature = "gguf"), allow(dead_code))]
+pub(super) fn request_deadline_ms(stream: bool) -> u64 {
+    let d = if stream {
+        MAX_FRAME_DEADLINE
+    } else {
+        frame_deadline()
+    };
+    d.as_millis() as u64
+}
+
 /// Scale the frame deadline from the measured wall time of a short
 /// real-model request on this host right now: `PROBE_MULTIPLE` probes,
 /// clamped to `[MIN_FRAME_DEADLINE, MAX_FRAME_DEADLINE]`. The real-model
@@ -113,4 +131,18 @@ pub(super) async fn receive(client: &mut DuplexStream) -> IpcMessage {
         .expect("frame deadline")
         .expect("frame");
     decode_message(&bytes).expect("decode")
+}
+
+/// Regression (WS1 gate-ws1-2ce5b16): a stream's request deadline must not
+/// be the calibrated frame deadline, which an idle probe can pin at the
+/// 120 s floor before the parallel gate loads the host.
+#[test]
+fn stream_request_deadline_is_the_hang_ceiling_not_the_probe() {
+    let stream = request_deadline_ms(true);
+    assert_eq!(stream, MAX_FRAME_DEADLINE.as_millis() as u64);
+    assert!(stream >= request_deadline_ms(false));
+    assert_eq!(
+        request_deadline_ms(false),
+        frame_deadline().as_millis() as u64
+    );
 }

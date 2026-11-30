@@ -77,6 +77,7 @@ fn measure(path: &str, n_ctx: u32, flash_attn_disabled: bool) -> (usize, usize) 
         n_ctx,
         n_threads: 4,
         n_gpu_layers: 0,
+        n_contexts: 1,
     };
     let mut backend =
         LlamaBackendInner::load(std::path::Path::new(path), &config).expect("model loads");

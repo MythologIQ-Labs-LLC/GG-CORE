@@ -13,7 +13,7 @@ use crate::models::backend_dispatch::{plan_backend, BackendChoice};
 use crate::models::integrity::{check_identity_unchanged, hash_file};
 use crate::models::lifecycle::ModelSource;
 use crate::models::loader::ModelLoader;
-use crate::models::model_ops::{prepare_model_admitted_for_workers, ModelOpError, PreparedModel};
+use crate::models::model_ops::{prepare_model_with_spec, ModelOpError, PoolSpec, PreparedModel};
 
 /// What a non-disruptive preflight learned about a target, without loading it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,13 +97,12 @@ impl Preparer for CanonicalPreparer {
         if expected_sha256.is_some_and(|want| !want.eq_ignore_ascii_case(&sha256)) {
             return Err(ModelOpError::Backend(SOURCE_CHANGED.into()));
         }
-        let prepared = prepare_model_admitted_for_workers(
-            &self.loader,
-            limits,
-            relative_path,
-            model_id,
-            self.workers,
-        )?;
+        // The single admitted load sequence (#226): B's prepared contexts
+        // carry a `SlotAdmission` issued from B's own reservation, so its
+        // registration passes `lifecycle_provenance::check` under limits.
+        let spec = PoolSpec::daemon(self.workers);
+        let prepared =
+            prepare_model_with_spec(&self.loader, limits, relative_path, model_id, spec)?;
         if let Some(identity) = identity {
             check_identity_unchanged(path, &identity).map_err(backend_err)?;
         }

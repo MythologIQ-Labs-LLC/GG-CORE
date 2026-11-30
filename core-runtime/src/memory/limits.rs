@@ -9,7 +9,7 @@ use crate::engine::InferenceError;
 
 #[path = "resident.rs"]
 mod resident;
-pub use resident::ResidentGuard;
+pub use resident::{ResidentGuard, SlotAdmission};
 
 /// Configuration for resource limits.
 #[derive(Debug, Clone)]

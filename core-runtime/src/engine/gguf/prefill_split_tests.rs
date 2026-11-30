@@ -20,6 +20,7 @@ fn load(path: &std::path::Path, n_threads: u32) -> LlamaBackendInner {
         n_ctx: 8192,
         n_threads,
         n_gpu_layers: 0,
+        n_contexts: 1,
     };
     LlamaBackendInner::load(path, &cfg).expect("fixture must load")
 }

@@ -20,6 +20,7 @@ fn backend() -> Option<(LlamaBackendInner, std::sync::MutexGuard<'static, ()>)> 
         n_ctx: 4096,
         n_threads: 1,
         n_gpu_layers: 0,
+        n_contexts: 1,
     };
     Some((
         LlamaBackendInner::load(path, &cfg).expect("fixture loads"),

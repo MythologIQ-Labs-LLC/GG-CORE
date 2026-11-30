@@ -135,7 +135,7 @@ windows-sys = { version = "0.61", features = [
 [features]
 default = []
 onnx = ["candle-core", "candle-onnx", "tokenizers"]
-gguf = ["llama-cpp-2"]
+gguf = ["llama-cpp-2", "dep:self_cell"]  # self_cell: prepared contexts own their model (worker context reuse)
 llama-cpp-backend = ["gguf"]  # Alias for GGUF backend via llama-cpp-2
 cuda = ["cudarc"]  # GPU support via CUDA (requires CUDA toolkit)
 metal = ["dep:metal"]  # GPU support via Metal (macOS only)

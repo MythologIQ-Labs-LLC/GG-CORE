@@ -8,19 +8,34 @@
 //! are relative to the daemon's base path and validated server-side; the CLI
 //! never gains filesystem authority.
 
+use std::time::Duration;
+
 use crate::cli::CliIpcClient;
 use crate::ipc::protocol::{
     decode_message, encode_message, IpcMessage, ModelLoadRequest, ModelUnloadRequest,
 };
 
+/// Response budget for `models load`. The daemon answers only after it has
+/// hashed the whole model file and the backend has loaded it, which for a
+/// 0.5 GB GGUF already takes about the CLI's 5 s default on an 8-vCPU guest
+/// (WS1 res-ws1-dedbe5d: the second reload timed out client-side while the
+/// daemon was still loading). The budget must scale with model loading, not
+/// with a control-plane round trip.
+pub(crate) const LOAD_RESPONSE_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Client used by `models load`: authenticated, with the load-sized budget.
+pub(crate) fn load_client(socket_path: &str) -> CliIpcClient {
+    CliIpcClient::new(socket_path.to_string()).with_timeout(LOAD_RESPONSE_TIMEOUT)
+}
+
 /// Run `models load <path> [--id ID]`. Exit codes: 0 loaded, 1 load/auth
-/// failure, 3 connection failure.
+/// failure, 3 connection failure or no answer within `LOAD_RESPONSE_TIMEOUT`.
 pub async fn run_load(socket_path: &str, path: &str, model_id: Option<String>) -> i32 {
     let request = IpcMessage::ModelLoadRequest(ModelLoadRequest {
         path: path.to_string(),
         model_id,
     });
-    let response = match send_authenticated(socket_path, &request).await {
+    let response = match send_authenticated(load_client(socket_path), &request).await {
         Ok(r) => r,
         Err(code) => return code,
     };
@@ -49,7 +64,8 @@ pub async fn run_unload(socket_path: &str, model_id: &str) -> i32 {
     let request = IpcMessage::ModelUnloadRequest(ModelUnloadRequest {
         model_id: model_id.to_string(),
     });
-    let response = match send_authenticated(socket_path, &request).await {
+    let client = CliIpcClient::new(socket_path.to_string());
+    let response = match send_authenticated(client, &request).await {
         Ok(r) => r,
         Err(code) => return code,
     };
@@ -72,7 +88,7 @@ pub async fn run_unload(socket_path: &str, model_id: &str) -> i32 {
 
 /// Encode, send over an authenticated connection, decode. `Err` carries the
 /// exit code (1 protocol/auth, 3 connection/timeout).
-async fn send_authenticated(socket_path: &str, message: &IpcMessage) -> Result<IpcMessage, i32> {
+async fn send_authenticated(client: CliIpcClient, message: &IpcMessage) -> Result<IpcMessage, i32> {
     let bytes = match encode_message(message) {
         Ok(b) => b,
         Err(e) => {
@@ -80,7 +96,6 @@ async fn send_authenticated(socket_path: &str, message: &IpcMessage) -> Result<I
             return Err(1);
         }
     };
-    let client = CliIpcClient::new(socket_path.to_string());
     let response_bytes = match client.send_receive_authenticated(&bytes).await {
         Ok(b) => b,
         Err(e @ (crate::cli::CliError::ConnectionFailed(_) | crate::cli::CliError::Timeout)) => {
@@ -106,4 +121,19 @@ fn unexpected(message: IpcMessage) -> i32 {
         eprintln!("Unexpected response type");
     }
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression (WS1 res-ws1-dedbe5d): `models load` must not inherit the
+    /// 5 s control-plane budget, which a real 0.5 GB GGUF load exceeds.
+    #[test]
+    fn load_uses_load_sized_budget_not_control_plane_default() {
+        let default = CliIpcClient::new("p".into()).timeout_duration;
+        let load = load_client("p").timeout_duration;
+        assert_eq!(load, LOAD_RESPONSE_TIMEOUT);
+        assert!(load >= Duration::from_secs(60) && load > default * 10);
+    }
 }

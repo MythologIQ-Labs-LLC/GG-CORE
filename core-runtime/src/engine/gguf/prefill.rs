@@ -34,7 +34,9 @@ pub(super) struct PrefillShape {
 
 /// Prefill a prompt on the deterministic schedule, checking `should_stop`
 /// before every chunk. Returns `Ok(false)` when stopped before the prompt
-/// was fully decoded; the context is then incomplete and must be discarded.
+/// was fully decoded; the context is then incomplete and must not be used
+/// for this request again: the lease drop resets and verifies it (empty
+/// KV) before reuse, or discards it (worker context reuse plan v4 §2).
 pub(super) fn decode_prompt(
     ctx: &mut LlamaContext<'_>,
     tokens: &[LlamaToken],

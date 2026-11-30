@@ -13,6 +13,8 @@ use std::sync::Arc;
 use super::backend_dispatch::load_model_dispatch_for_workers;
 use super::lifecycle::{LifecycleError, ModelLifecycle};
 use super::loader::{LoadError, ModelLoader, ModelMetadata};
+pub use super::model_prepare::PoolSpec;
+use super::model_prepare::{admit_and_prepare, PreparedReservation};
 use crate::engine::Model;
 
 /// Outcome of a successful load.
@@ -20,40 +22,6 @@ use crate::engine::Model;
 pub struct LoadedModel {
     pub model_id: String,
     pub handle_id: u64,
-}
-
-/// Private RAII owner for a prepared model's preflight reservation.
-/// This Arc clone prevents the public `PreparedModel.model` field from running
-/// its native destructor before we can transfer the guard into the same
-/// fail-closed resident release boundary used by the lifecycle (#219).
-struct PreparedReservation {
-    model: Option<Arc<dyn Model>>,
-    guard: Option<crate::memory::ResidentGuard>,
-}
-
-impl PreparedReservation {
-    fn new(model: &Arc<dyn Model>, guard: crate::memory::ResidentGuard) -> Self {
-        Self {
-            model: Some(Arc::clone(model)),
-            guard: Some(guard),
-        }
-    }
-
-    fn into_guard(mut self) -> crate::memory::ResidentGuard {
-        let guard = self.guard.take().expect("prepared reservation present");
-        // The public PreparedModel model is still alive, so dropping the
-        // extra ownership here never destroys the backend before register.
-        drop(self.model.take());
-        guard
-    }
-}
-
-impl Drop for PreparedReservation {
-    fn drop(&mut self) {
-        if let (Some(model), Some(guard)) = (self.model.take(), self.guard.take()) {
-            super::lifecycle::release_prepared_reservation(model, guard);
-        }
-    }
 }
 
 /// A validated, backend-loaded model awaiting lifecycle registration.
@@ -135,13 +103,28 @@ pub fn prepare_model_admitted(
 }
 
 /// [`prepare_model_admitted`] for a model `workers` concurrent contexts will
-/// share (the daemon passes its worker-loop count; HOL plan Addendum A).
+/// share (the daemon passes its worker-loop count; HOL plan Addendum A):
+/// one prepared context per worker, threads split across them.
 pub fn prepare_model_admitted_for_workers(
     loader: &ModelLoader,
     limits: Option<&crate::memory::ResourceLimits>,
     relative_path: &str,
     model_id: Option<String>,
     workers: usize,
+) -> Result<PreparedModel, ModelOpError> {
+    let spec = PoolSpec::daemon(workers);
+    prepare_model_with_spec(loader, limits, relative_path, model_id, spec)
+}
+
+/// The single admitted load sequence (daemon and embedded, plan v4 §6):
+/// file-size reservation, unprepared dispatch (`threads_split`), then
+/// [`admit_and_prepare`] for `capacity` contexts — all before registration.
+pub fn prepare_model_with_spec(
+    loader: &ModelLoader,
+    limits: Option<&crate::memory::ResourceLimits>,
+    relative_path: &str,
+    model_id: Option<String>,
+    spec: PoolSpec,
 ) -> Result<PreparedModel, ModelOpError> {
     let validated = loader.validate_path(relative_path)?;
     let metadata = loader.load_metadata(&validated)?;
@@ -151,8 +134,13 @@ pub fn prepare_model_admitted_for_workers(
         None => None,
     };
 
-    let model = load_model_dispatch_for_workers(validated.as_path(), &id, workers)
-        .map_err(|e| ModelOpError::Backend(e.to_string()))?;
+    let model = match load_model_dispatch_for_workers(validated.as_path(), &id, spec.threads_split)
+    {
+        Ok(model) => model,
+        // No backend exists; the pre-load reservation may simply drop.
+        Err(e) => return Err(ModelOpError::Backend(e.to_string())),
+    };
+    let (model, reservation) = admit_and_prepare(model, limits, reservation, spec.capacity)?;
 
     let reservation = reservation.map(|guard| PreparedReservation::new(&model, guard));
     Ok(PreparedModel {

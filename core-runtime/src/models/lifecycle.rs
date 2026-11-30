@@ -108,7 +108,12 @@ impl ModelLifecycle {
         let admitted = if index.contains_id(&model_id) {
             Err(LifecycleError::AlreadyLoaded(model_id.clone()))
         } else {
-            resident::admit(self.limits.as_ref(), entry.reservation_mut(), memory_usage)
+            // Bytes allocated before admission against *these* limits are
+            // refused, never charged after the fact (plan v4 G / I2).
+            let limits = self.limits.as_ref();
+            entry
+                .provenance(limits)
+                .and_then(|()| resident::admit(limits, entry.reservation_mut(), memory_usage))
         };
         if let Err(e) = admitted {
             // A backend destructor may block or panic. Never execute it while

@@ -10,6 +10,22 @@ use crate::engine::{
 };
 use crate::memory::{ResourceLimits, ResourceLimitsConfig};
 
+impl Resident {
+    /// Test-only constructor with a pre-armed `done` signal (moved here from
+    /// `lifecycle_resident.rs` to keep that file under the Razor limit).
+    fn with_done(
+        m: Arc<dyn Model>,
+        g: Option<crate::memory::ResidentGuard>,
+        d: tokio::sync::watch::Sender<bool>,
+    ) -> Self {
+        Self {
+            model: Some(m),
+            guard: g,
+            done: Some(d),
+        }
+    }
+}
+
 struct TearDownModel {
     panic_on_drop: bool,
 }
@@ -70,8 +86,7 @@ fn orphaned_release_destructor_panic_is_isolated_and_budget_stays_charged() {
     });
     let (done, watch) = release_channel();
     let release = PendingRelease {
-        resident: Some(Resident::new(model, Some(guard))),
-        done,
+        resident: Some(Resident::with_done(model, Some(guard), done)),
     };
 
     // Before this change, PendingRelease::drop leaked the panic to its caller.
@@ -100,8 +115,7 @@ fn orphaned_release_destructor_panic_is_isolated_and_budget_stays_charged() {
     });
     let (done, _watch) = release_channel();
     drop(PendingRelease {
-        resident: Some(Resident::new(healthy, Some(healthy_guard))),
-        done,
+        resident: Some(Resident::with_done(healthy, Some(healthy_guard), done)),
     });
     assert_eq!(limits.current_memory(), 600, "healthy cleanup was blocked");
 }
@@ -119,8 +133,11 @@ fn fallback_with_live_external_holder_retains_the_charge() {
     });
     let (done, watch) = release_channel();
     drop(PendingRelease {
-        resident: Some(Resident::new(Arc::clone(&external), Some(guard))),
-        done,
+        resident: Some(Resident::with_done(
+            Arc::clone(&external),
+            Some(guard),
+            done,
+        )),
     });
     assert_eq!(limits.current_memory(), 400);
     assert!(!watch.released());

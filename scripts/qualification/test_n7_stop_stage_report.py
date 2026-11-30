@@ -11,6 +11,8 @@ import contextlib
 import io
 import json
 import pathlib
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -120,6 +122,31 @@ class Gate(unittest.TestCase):
         code, detail = run(rows + stream, events, ["--require-stream"])
         self.assertEqual(code, 1, detail)
         self.assertIn("FAIL R8", detail)
+
+    def test_harness_guest_other_cpu_delta_never_negative(self):
+        # Regression (WS1 n7-ws1-dedbe5d): guestOtherCpuPct was -1.1 because
+        # the harness subtracted two whole-guest sums and a process that
+        # exited mid-interval took its accumulated CPU out of the second one.
+        script = (HERE / "n7_packaged_stop_tail.ps1").read_text(encoding="utf-8")
+        self.assertNotIn("($other1 - $other0)", script)
+        self.assertIn("(Other-CpuDelta $other0 $other1)", script)
+        start = script.index("function Other-CpuDelta(")
+        body = script[start:script.index("\n}", start) + 2]
+        shell = shutil.which("pwsh") or shutil.which("powershell")
+        if shell is None:
+            return  # structural check above still binds the harness
+        probe = body + (
+            "\n$b = @{ 'a@1' = 100.0; 'gone@2' = 500.0 }"
+            "\n$a = @{ 'a@1' = 130.0; 'new@3' = 20.0 }"
+            "\n[Console]::Out.Write((Other-CpuDelta $b $a))"
+        )
+        out = subprocess.run(
+            [shell, "-NoProfile", "-NonInteractive", "-Command", probe],
+            capture_output=True, text=True, timeout=60, check=True,
+        ).stdout.strip()
+        # 30 ms from the surviving process + 20 ms from the new one; the
+        # exited process contributes nothing instead of -500 ms.
+        self.assertEqual(float(out), 50.0)
 
     def test_stream_harness_probes_after_cpu_quiescence(self):
         # Structural source check, not a substitute for running the VM.

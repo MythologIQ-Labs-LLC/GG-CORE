@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, DuplexStream};
 
-use super::release_stub::{calibrate_frame_deadline, frame_deadline};
+use super::release_stub::{calibrate_frame_deadline, frame_deadline, request_deadline_ms};
 use super::{handle_connection, read_frame};
 use crate::engine::gguf::{GgufConfig, GgufGenerator};
 use crate::engine::InferenceParams;
@@ -31,7 +31,8 @@ struct Daemon {
     shutdown: tokio_util::sync::CancellationToken,
 }
 
-fn load_model() -> Option<GgufGenerator> {
+/// `n_contexts` = the daemon's worker loops: one prepared context each.
+fn load_model(n_contexts: u32) -> Option<GgufGenerator> {
     // Source-only CI checks out without git-lfs: the path exists but holds an
     // LFS pointer, so require the GGUF magic rather than mere existence.
     let mut magic = [0u8; 4];
@@ -47,12 +48,13 @@ fn load_model() -> Option<GgufGenerator> {
         n_ctx: 1024,
         n_threads: 4,
         n_gpu_layers: 0,
+        n_contexts,
     };
     Some(GgufGenerator::load("qwen".into(), Path::new(MODEL), &gguf).expect("load"))
 }
 
 async fn daemon(max_concurrent: usize) -> Option<Daemon> {
-    let model = load_model()?;
+    let model = load_model(u32::try_from(max_concurrent).unwrap_or(1))?;
     let runtime = Runtime::new(RuntimeConfig {
         auth_token: TOKEN.into(),
         ipc_server: IpcServerConfig {
@@ -125,7 +127,7 @@ fn generate(id: u64, prompt: &str, max_tokens: usize, stream: bool) -> IpcMessag
         parameters: InferenceParams {
             max_tokens,
             stream,
-            timeout_ms: Some(frame_deadline().as_millis() as u64),
+            timeout_ms: Some(request_deadline_ms(stream)),
             ..Default::default()
         },
     })

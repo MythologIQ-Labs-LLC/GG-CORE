@@ -27,6 +27,7 @@ fn fixture() -> Option<(PathBuf, GgufConfig, MutexGuard<'static, ()>)> {
         n_ctx: 4096,
         n_threads: 4,
         n_gpu_layers: 0,
+        n_contexts: 1,
     };
     Some((path, cfg, serial))
 }
