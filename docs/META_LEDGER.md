@@ -11606,3 +11606,26 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `bd4a8aef090a79df52485d2d155a66589b1fbf1051dbcc0abca0dda9008197fa`
 
 **Decision**: Scope-limited implementation allowed; prospective #314-based ledger only. Independent review and compiled regressions required. Report docs/integration/V1_MAPPED_MODEL_CUSTODY_AUDIT.md. No release GO.
+
+---
+
+### Entry #216: IMPLEMENTATION — mapped model custody (#50)
+
+**Entry ID**: `7845eb655fac`
+**Timestamp**: 2026-11-30
+**Phase**: IMPLEMENT
+**Author**: ChatGPT
+**Risk Grade**: L3
+
+**Files Modified** (SHA256 of concatenated file bytes in the listed order):
+
+- core-runtime/src/models/loader.rs
+- core-runtime/src/models/loader_tests.rs
+
+**Content Hash**: `e85442254dcc06159c91d01888acae99fadd7c652979ca780539db66b1fdc945`
+
+**Previous Hash**: `bd4a8aef090a79df52485d2d155a66589b1fbf1051dbcc0abca0dda9008197fa`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `7845eb655fac2b3584e3bacb4cc0a37dfa05d432c15c6f1e13d7f13d47d1aa5a`
+
+**Decision**: Source correction and regression controls staged. Linux OS primitive reproduced blocking old open and nonblocking refusal; compiled Rust tests NOT RUN (toolchain unavailable). No independent review, merge, native or release qualification. Renumber against actual integrated ledger before merge.

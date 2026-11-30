@@ -1,7 +1,6 @@
 //! Model loading and validation.
 
 use memmap2::Mmap;
-use std::fs::File;
 use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
 
@@ -167,18 +166,12 @@ unsafe impl Send for MappedModel {}
 unsafe impl Sync for MappedModel {}
 
 impl MappedModel {
-    /// Memory-map a model file for zero-copy access. The final path
-    /// component is opened without following a symlink (Unix), so a link
-    /// swapped in after validation is refused rather than mapped.
+    /// Memory-map a regular model file for zero-copy access, using the
+    /// shared no-follow custody guard before mapping on Unix and Windows.
+    /// The file must remain immutable while the mapping is in use.
     pub fn open(path: &ModelPath) -> Result<Self, LoadError> {
-        let mut opts = std::fs::OpenOptions::new();
-        opts.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.custom_flags(libc::O_NOFOLLOW);
-        }
-        let file: File = opts.open(path.as_path())?;
+        let file = super::integrity::open_nofollow(path.as_path())
+            .map_err(|error| LoadError::Io(std::io::Error::other(error.to_string())))?;
         // SAFETY: File is opened read-only, model files are not modified during runtime
         let mmap = unsafe { Mmap::map(&file)? };
         Ok(Self { mmap })
