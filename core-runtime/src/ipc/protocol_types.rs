@@ -7,28 +7,9 @@ use crate::engine::InferenceParams;
 use crate::health::HealthReport;
 use crate::telemetry::{ExportableSpan, MetricsSnapshot};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ModelInfo {
-    pub handle_id: u64,
-    pub name: String,
-    pub format: String,
-    pub size_bytes: u64,
-    pub memory_bytes: u64,
-    pub state: String,
-    pub request_count: u64,
-    pub avg_latency_ms: f64,
-    pub loaded_at: String,
-    /// Tasks the loaded model serves (`text_generation`, `embedding`,
-    /// `text_classification`). Absent from older daemons.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub capabilities: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ModelsListResponse {
-    pub models: Vec<ModelInfo>,
-    pub total_memory_bytes: u64,
-}
+// `ModelInfo`/`ModelsListResponse` live in `protocol_model_types` (WS2
+// Razor move); `protocol` re-exports both modules, so paths are unchanged.
+use super::protocol_model_types::ModelsListResponse;
 
 pub const CURRENT_PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::V1;
 pub const MIN_PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::V1;

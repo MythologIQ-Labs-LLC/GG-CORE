@@ -124,6 +124,14 @@ pub struct ModelSwitchStatusResponse {
     pub to_handle: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// WS2, additive: backend B was loaded into (`gguf`, `onnx`). Present
+    /// only with `loaded_unverified`; absent from older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_backend: Option<String>,
+    /// WS2, additive: the tasks B serves (`text_generation`, `embedding`,
+    /// ...). A switch may change the served task; this makes it explicit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_capabilities: Option<Vec<String>>,
 }
 
 impl ModelSwitchStatusResponse {
@@ -136,6 +144,8 @@ impl ModelSwitchStatusResponse {
             to_id,
             to_handle: None,
             detail: None,
+            to_backend: None,
+            to_capabilities: None,
         }
     }
 }
@@ -187,6 +197,43 @@ mod tests {
         assert!(req.validate().is_err());
         req.operation_id = "a".repeat(64);
         assert!(req.validate().is_ok());
+    }
+
+    /// The WS2 fields are additive: a pre-WS2 client shape still parses a
+    /// new response, and a new client still parses a pre-WS2 response.
+    #[test]
+    fn target_fields_are_backward_compatible() {
+        #[derive(Deserialize)]
+        #[allow(dead_code)]
+        struct PreWs2 {
+            operation_id: String,
+            phase: ModelSwitchPhase,
+            ready: bool,
+            from_id: String,
+            to_id: String,
+            to_handle: Option<u64>,
+            detail: Option<String>,
+        }
+        let mut r = ModelSwitchStatusResponse::new("a".repeat(64), "a".into(), "e".into());
+        r.phase = ModelSwitchPhase::LoadedUnverified;
+        r.to_backend = Some("onnx".into());
+        r.to_capabilities = Some(vec!["embedding".into()]);
+        let wire = crate::ipc::protocol::encode_message(
+            &crate::ipc::protocol::IpcMessage::ModelSwitchStatusResponse(r),
+        )
+        .unwrap();
+        let mut value: serde_json::Value = serde_json::from_slice(&wire).unwrap();
+        let old: PreWs2 = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(old.phase, ModelSwitchPhase::LoadedUnverified);
+        let obj = value.as_object_mut().unwrap();
+        obj.remove("to_backend");
+        obj.remove("to_capabilities");
+        let bytes = serde_json::to_vec(&value).unwrap();
+        let decoded = crate::ipc::protocol::decode_message(&bytes).unwrap();
+        let crate::ipc::protocol::IpcMessage::ModelSwitchStatusResponse(s) = decoded else {
+            panic!("decoded {decoded:?}")
+        };
+        assert_eq!((s.to_backend, s.to_capabilities), (None, None));
     }
 
     #[test]

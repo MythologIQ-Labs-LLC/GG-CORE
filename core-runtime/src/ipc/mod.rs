@@ -27,6 +27,8 @@ pub mod protocol_types;
 pub mod server;
 mod stream_bridge;
 mod switch_journal;
+mod switch_journal_store;
+mod switch_reconcile;
 
 pub use auth::{AuthError, SessionAuth, SessionToken};
 pub use conn_writer::{ConnWriter, WriteError};

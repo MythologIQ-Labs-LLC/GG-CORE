@@ -4,6 +4,8 @@
 //! coordinator's operator authority. A switch is detached from its caller,
 //! but the bounded, authenticated journal makes retries read-only.
 //! A successful registration is explicitly "loaded_unverified", NOT ready.
+//! The release policy is always the approved baseline (S9: drain before
+//! unload is not selectable from IPC, the CLI, config or the environment).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,9 +16,37 @@ use super::switch_journal::Admission;
 use crate::ipc::protocol::IpcMessage;
 use crate::models::registry::ModelHandle;
 use crate::models::transition::{
-    join_switch, spawn_cold_switch, CanonicalPreparer, ColdSwitchRequest, Preparer, ReleasePolicy,
-    SwitchOutcome,
+    join_switch, spawn_cold_switch, CanonicalPreparer, ColdSwitchRequest, Preparer, SwitchOutcome,
 };
+
+/// The coordinator request for a wire request. Always
+/// `ReleasePolicy::UnloadThenWait` (via `ColdSwitchRequest::operator`).
+pub(super) fn cold_switch_request(request: &ModelSwitchRequest) -> ColdSwitchRequest {
+    ColdSwitchRequest::operator(
+        request.from_id.clone(),
+        ModelHandle::new(request.expected_handle),
+        request.to_path.clone(),
+        request.to_id.clone(),
+        Duration::from_millis(request.release_wait_ms),
+    )
+}
+
+/// The reply for an operation that must not start: a read-only repeat or a
+/// refusal. `None` only for a new, durably admitted operation.
+fn not_admitted(admission: Admission) -> Option<IpcMessage> {
+    let (code, message) = match admission {
+        Admission::New => return None,
+        Admission::Repeat(existing) => return Some(IpcMessage::ModelSwitchResponse(existing)),
+        Admission::Conflict => (
+            409,
+            "operation_id was already used for a different transition".into(),
+        ),
+        Admission::Capacity => (429, "switch operation journal is at capacity".into()),
+        Admission::Expired => (409, "operation_id has expired and cannot be reused".into()),
+        Admission::Unavailable(reason) => (503, reason),
+    };
+    Some(IpcMessage::Error { code, message })
+}
 
 impl IpcHandler {
     pub(super) fn start_model_switch(&self, request: ModelSwitchRequest) -> IpcMessage {
@@ -27,45 +57,10 @@ impl IpcHandler {
             };
         }
         let operation_id = request.operation_id.clone();
-        match self.switch_journal.reserve(request.clone()) {
-            Admission::Repeat(existing) => return IpcMessage::ModelSwitchResponse(existing),
-            Admission::Conflict => {
-                return IpcMessage::Error {
-                    code: 409,
-                    message: "operation_id was already used for a different transition".into(),
-                }
-            }
-            Admission::Capacity => {
-                return IpcMessage::Error {
-                    code: 429,
-                    message: "switch operation journal is at capacity".into(),
-                }
-            }
-            Admission::Expired => {
-                return IpcMessage::Error {
-                    code: 409,
-                    message: "operation_id has expired and cannot be reused".into(),
-                }
-            }
-            Admission::New => {}
+        if let Some(answer) = not_admitted(self.switch_journal.reserve(request.clone())) {
+            return answer;
         }
-
-        let workers =
-            crate::memory::ResourceLimits::worker_loops(self.model_lifecycle.resource_limits());
-        let prep: Arc<dyn Preparer> = Arc::new(CanonicalPreparer {
-            loader: Arc::clone(&self.model_loader),
-            workers,
-        });
-        let switch = ColdSwitchRequest {
-            from_id: request.from_id,
-            expected_handle: ModelHandle::new(request.expected_handle),
-            to_path: request.to_path,
-            to_id: request.to_id,
-            release_wait: Duration::from_millis(request.release_wait_ms),
-            // The approved #153 baseline. Drain-before-unload (S9 option 2)
-            // is implemented but not selectable here until the owner decides.
-            policy: ReleasePolicy::default(),
-        };
+        let (prep, switch) = (self.canonical_preparer(), cold_switch_request(&request));
         match spawn_cold_switch(Arc::clone(&self.model_lifecycle), prep, switch) {
             Ok(task) => {
                 let journal = Arc::clone(&self.switch_journal);
@@ -90,6 +85,15 @@ impl IpcHandler {
         }
     }
 
+    /// The canonical admitted loader, one prepared context per worker loop.
+    fn canonical_preparer(&self) -> Arc<dyn Preparer> {
+        let limits = self.model_lifecycle.resource_limits();
+        Arc::new(CanonicalPreparer {
+            loader: Arc::clone(&self.model_loader),
+            workers: crate::memory::ResourceLimits::worker_loops(limits),
+        })
+    }
+
     pub(super) fn read_model_switch(&self, request: ModelSwitchStatusRequest) -> IpcMessage {
         if let Err(message) = request.validate() {
             return IpcMessage::Error {
@@ -97,15 +101,60 @@ impl IpcHandler {
                 message: message.into(),
             };
         }
-        // Authentication precedes this function. We never enumerate IDs, and
-        // do not persist them across a daemon restart. A missing operation
-        // must not be re-executed as a form of status recovery.
+        // Authentication precedes this function. We never enumerate IDs. A
+        // restored daemon answers from its durable journal (an interrupted
+        // operation reads `unknown`); a missing operation is never
+        // re-executed as a form of status recovery.
         match self.switch_journal.status(&request.operation_id) {
             Some(status) => IpcMessage::ModelSwitchStatusResponse(status),
             None => IpcMessage::Error {
                 code: 404,
-                message: "operation not found in this daemon instance".into(),
+                message: "operation not found in this daemon's switch journal".into(),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::transition::ReleasePolicy;
+
+    /// S9 (#137): whatever the wire request says, the IPC switch path uses
+    /// the approved baseline; the wire format has no policy field at all.
+    #[test]
+    fn ipc_switch_path_always_uses_unload_then_wait() {
+        for wait_ms in [1, 1_000, 120_000] {
+            let wire = ModelSwitchRequest::new(
+                "a".repeat(64),
+                "a".into(),
+                3,
+                "models/b.gguf".into(),
+                "b".into(),
+                wait_ms,
+            );
+            let req = cold_switch_request(&wire);
+            assert_eq!(req.policy, ReleasePolicy::UnloadThenWait);
+            assert_eq!(req.release_wait, Duration::from_millis(wait_ms));
+            assert_eq!(req.expected_handle, ModelHandle::new(3));
+        }
+        let json = serde_json::to_value(ModelSwitchRequest::new(
+            "a".repeat(64),
+            "a".into(),
+            3,
+            "models/b.gguf".into(),
+            "b".into(),
+            1_000,
+        ))
+        .unwrap();
+        let keys: Vec<&str> = json
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert!(!keys
+            .iter()
+            .any(|k| k.contains("policy") || k.contains("drain")));
     }
 }

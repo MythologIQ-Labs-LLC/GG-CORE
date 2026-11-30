@@ -209,7 +209,7 @@ pub use release::MAX_RELEASE_WAIT;
 
 #[path = "lifecycle_operations.rs"]
 mod operations;
-pub(crate) use operations::{ModelSource, OperationGuard};
+pub(crate) use operations::{ModelBackend, ModelSource, OperationGuard};
 
 #[path = "lifecycle_fence.rs"]
 mod fence;

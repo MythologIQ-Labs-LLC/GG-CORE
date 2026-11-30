@@ -21,9 +21,10 @@ use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 
 use super::lifecycle::{
-    LifecycleError, ModelLifecycle, ModelSource, OperationGuard, MAX_RELEASE_WAIT,
+    LifecycleError, ModelBackend, ModelLifecycle, ModelSource, OperationGuard, MAX_RELEASE_WAIT,
 };
 use super::registry::ModelHandle;
+use crate::engine::InferenceCapability;
 
 pub(crate) use close::ReleasePolicy;
 pub(crate) use preparer::{CanonicalPreparer, Preparer, TargetFacts, SOURCE_CHANGED};
@@ -41,6 +42,38 @@ pub(crate) struct ColdSwitchRequest {
     /// How A is closed while requests hold it. Not on the wire: the IPC path
     /// uses the default (the approved baseline) until the owner decides #153.
     pub(crate) policy: ReleasePolicy,
+}
+
+impl ColdSwitchRequest {
+    /// The operator (IPC/CLI) request. The release policy is always the
+    /// approved #153 baseline, [`ReleasePolicy::UnloadThenWait`]; drain before
+    /// unload (S9 option 2) is not selectable until the owner decides.
+    pub(crate) fn operator(
+        from_id: String,
+        expected_handle: ModelHandle,
+        to_path: String,
+        to_id: String,
+        release_wait: Duration,
+    ) -> Self {
+        Self {
+            from_id,
+            expected_handle,
+            to_path,
+            to_id,
+            release_wait,
+            policy: ReleasePolicy::UnloadThenWait,
+        }
+    }
+}
+
+/// What the switch actually loaded as B: the backend recorded with B's
+/// verified source and the loaded model's own capabilities. A switch may
+/// change the served task (GGUF text generation to ONNX embedding, say);
+/// reporting it keeps that change explicit rather than implied.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct TargetProfile {
+    pub(crate) backend: Option<ModelBackend>,
+    pub(crate) capabilities: Vec<InferenceCapability>,
 }
 
 /// Why a switch was refused before anything changed (A still serving).
@@ -78,6 +111,7 @@ pub(crate) enum SwitchOutcome {
         to_handle: u64,
         release_ms: u128,
         load_ms: u128,
+        target: TargetProfile,
     },
     /// Nothing changed; A still serves.
     Refused(SwitchRefusal),
@@ -144,11 +178,12 @@ async fn run(
     let release_ms = released_at.elapsed().as_millis();
     let loading = Instant::now();
     match load_checked(&lifecycle, &prep, &req.to_path, &req.to_id).await {
-        Ok(to) => SwitchOutcome::Switched {
+        Ok((to, target)) => SwitchOutcome::Switched {
             from_handle: req.expected_handle.id(),
             to_handle: to.id(),
             release_ms,
             load_ms: loading.elapsed().as_millis(),
+            target,
         },
         Err(failure) => recover::recover(&lifecycle, &prep, &req, &source, failure).await,
     }
@@ -191,6 +226,14 @@ mod release_pending_tests;
 #[cfg(test)]
 #[path = "transition_fence_tests.rs"]
 mod fence_tests;
+
+#[cfg(test)]
+#[path = "transition_backend_tests.rs"]
+mod backend_tests;
+
+#[cfg(all(test, feature = "gguf", feature = "onnx"))]
+#[path = "transition_cross_backend_real_tests.rs"]
+mod cross_backend_real_tests;
 
 #[cfg(all(test, feature = "gguf"))]
 #[path = "transition_real_tests.rs"]

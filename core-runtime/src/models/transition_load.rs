@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use tokio::task::spawn_blocking;
 
-use super::Preparer;
+use super::{Preparer, TargetProfile};
 use crate::models::lifecycle::{ModelLifecycle, ModelSource};
 use crate::models::model_ops::{register_prepared, LoadedModel, ModelOpError, PreparedModel};
 use crate::models::registry::ModelHandle;
@@ -40,13 +40,14 @@ pub(crate) async fn load_operated(
 }
 
 /// Prepare under `spawn_blocking`, register, record the verified source and
-/// run the registration check.
+/// run the registration check. Returns the handle and the profile (backend
+/// of the verified source, capabilities) of exactly the registered instance.
 pub(super) async fn load_checked(
     lifecycle: &Arc<ModelLifecycle>,
     prep: &Arc<dyn Preparer>,
     path: &str,
     id: &str,
-) -> Result<ModelHandle, LoadFailure> {
+) -> Result<(ModelHandle, TargetProfile), LoadFailure> {
     let (prepared, source) = prepare(lifecycle, prep, path, id, None)
         .await
         .map_err(LoadFailure::Unregistered)?;
@@ -55,11 +56,15 @@ pub(super) async fn load_checked(
         .await
         .map_err(|e| LoadFailure::Unregistered(e.to_string()))?;
     let handle = ModelHandle::new(loaded.handle_id);
+    let target = TargetProfile {
+        backend: Some(source.backend),
+        capabilities: model.capabilities().to_vec(),
+    };
     let recorded = lifecycle.record_source(handle, source).await;
     let ready = prep.verify_ready(&model);
     drop(model);
     match ready {
-        Ok(()) if recorded && lifecycle.validate_handle(&handle).await => Ok(handle),
+        Ok(()) if recorded && lifecycle.validate_handle(&handle).await => Ok((handle, target)),
         Ok(()) => Err(LoadFailure::Registered {
             handle,
             cause: "registration check failed".into(),

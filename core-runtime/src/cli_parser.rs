@@ -19,7 +19,7 @@ COMMANDS:
     ready        Readiness probe for Kubernetes (exit 0 if ready)
     status       Show system status and statistics
     verify       Check config, authenticated local IPC and daemon security posture
-    models       Manage loaded models (list, load, unload)
+    models       Manage loaded models (list, load, unload, switch)
     config       Manage configuration (validate, show)
     prepare-k8s-socket-dir   Linux Helm init-only directory ownership setup
     version      Show version (--json: commit, build date, features)

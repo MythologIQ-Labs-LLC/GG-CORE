@@ -11,7 +11,7 @@ use crate::engine::Model;
 use crate::memory::ResourceLimits;
 use crate::models::backend_dispatch::{plan_backend, BackendChoice};
 use crate::models::integrity::{check_identity_unchanged, hash_file};
-use crate::models::lifecycle::ModelSource;
+use crate::models::lifecycle::{ModelBackend, ModelSource};
 use crate::models::loader::ModelLoader;
 use crate::models::model_ops::{prepare_model_with_spec, ModelOpError, PoolSpec, PreparedModel};
 
@@ -83,10 +83,7 @@ impl Preparer for CanonicalPreparer {
     ) -> Result<(PreparedModel, ModelSource), ModelOpError> {
         let validated = self.loader.validate_path(relative_path)?;
         let path = validated.as_path();
-        let declared = match plan_backend(path) {
-            Ok(BackendChoice::GgufManifest(m) | BackendChoice::Onnx(m)) => Some(m.sha256),
-            _ => None,
-        };
+        let (backend, declared) = plan_source(path)?;
         let (sha256, identity) = match declared {
             Some(digest) => (digest.to_ascii_lowercase(), None),
             None => {
@@ -109,9 +106,26 @@ impl Preparer for CanonicalPreparer {
         let source = ModelSource {
             relative_path: relative_path.to_string(),
             sha256,
+            backend,
         };
         Ok((prepared, source))
     }
+}
+
+/// The plan that authorizes the digest also names the backend, so a
+/// cross-backend switch (GGUF to ONNX and back) reports it truthfully:
+/// the backend and the manifest's declared digest, if any.
+fn plan_source(path: &std::path::Path) -> Result<(ModelBackend, Option<String>), ModelOpError> {
+    let plan = plan_backend(path).map_err(backend_err)?;
+    let backend = match plan {
+        BackendChoice::Onnx(_) => ModelBackend::Onnx,
+        _ => ModelBackend::Gguf,
+    };
+    let declared = match plan {
+        BackendChoice::GgufManifest(m) | BackendChoice::Onnx(m) => Some(m.sha256),
+        _ => None,
+    };
+    Ok((backend, declared))
 }
 
 /// Refusal text for a source file whose bytes no longer match its record.

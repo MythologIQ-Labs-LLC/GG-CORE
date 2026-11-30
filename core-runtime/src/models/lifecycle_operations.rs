@@ -22,6 +22,25 @@ pub(crate) struct ModelSource {
     /// SHA-256 of the file, hashed before the load with its identity
     /// re-checked after (or the manifest's verified digest).
     pub(crate) sha256: String,
+    /// Backend the canonical loader selected for exactly these bytes.
+    pub(crate) backend: ModelBackend,
+}
+
+/// The inference backend a model was loaded into (switch status reporting).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModelBackend {
+    Gguf,
+    Onnx,
+}
+
+impl ModelBackend {
+    /// Stable wire name (`gguf`, `onnx`).
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Gguf => "gguf",
+            Self::Onnx => "onnx",
+        }
+    }
 }
 
 /// Held operator authority; dropping it releases the authority.

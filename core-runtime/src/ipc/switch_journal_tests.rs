@@ -1,6 +1,8 @@
 //! Unit tests for the switch journal (bounded, read-only retries).
 
 use super::*;
+use crate::ipc::protocol_switch_types::ModelSwitchPhase;
+use crate::models::transition::SwitchRefusal;
 
 fn request(id: char, target: &str) -> ModelSwitchRequest {
     ModelSwitchRequest::new(
@@ -39,6 +41,7 @@ fn finished_status_survives_retry_without_claiming_readiness() {
             to_handle: 2,
             release_ms: 12,
             load_ms: 25,
+            target: Default::default(),
         },
     );
     let Admission::Repeat(status) = journal.reserve(a.clone()) else {
@@ -73,7 +76,10 @@ fn expire(journal: &SwitchJournal, id: &str) {
     let past = Instant::now()
         .checked_sub(COMPLETED_TTL + Duration::from_secs(1))
         .expect("host uptime exceeds the journal TTL");
-    journal.lock().get_mut(id).expect("recorded").finished_at = Some(past);
+    lock(&journal.records)
+        .get_mut(id)
+        .expect("recorded")
+        .finished_at = Some(past);
 }
 
 #[test]

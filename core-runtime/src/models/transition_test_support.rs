@@ -6,45 +6,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::*;
-use crate::engine::{
-    GenerationResult, InferenceCapability, InferenceConfig, InferenceEngine,
-    InferenceError as EngineError, InferenceInput, InferenceOutput, Model,
-};
+use crate::engine::{InferenceCapability, InferenceEngine, Model};
 use crate::memory::{ResourceLimits, ResourceLimitsConfig};
 use crate::models::model_ops::{ModelOpError, PreparedModel};
 use crate::models::registry::ModelRegistry;
 
-pub(super) struct Weights(pub(super) usize);
-
-#[async_trait::async_trait]
-impl Model for Weights {
-    fn model_id(&self) -> &str {
-        "w"
-    }
-    fn capabilities(&self) -> &[InferenceCapability] {
-        &[InferenceCapability::TextGeneration]
-    }
-    fn memory_usage(&self) -> usize {
-        self.0
-    }
-    async fn infer(
-        &self,
-        _: &InferenceInput,
-        _: &InferenceConfig,
-    ) -> Result<InferenceOutput, EngineError> {
-        Ok(InferenceOutput::Generation(GenerationResult {
-            text: String::new(),
-            tokens_generated: 0,
-            finish_reason: crate::engine::FinishReason::MaxTokens,
-        }))
-    }
-    async fn unload(&mut self) -> Result<(), EngineError> {
-        Ok(())
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-}
+#[path = "transition_test_models.rs"]
+mod models;
+pub(super) use models::{Tasked, Weights};
 
 /// One fake model file.
 #[derive(Clone)]
@@ -60,6 +29,9 @@ pub(super) struct Target {
     /// Whether the fake keeps holding instances it prepares (an in-flight
     /// request stand-in) until `release` is called.
     pub(super) held: bool,
+    /// Backend the fake "loader" selects, and the tasks the model serves.
+    pub(super) backend: ModelBackend,
+    pub(super) caps: Vec<InferenceCapability>,
 }
 
 pub(super) fn target(bytes: usize, sha: &str) -> Target {
@@ -71,7 +43,27 @@ pub(super) fn target(bytes: usize, sha: &str) -> Target {
         prepare_err: None,
         ready_err: None,
         held: true,
+        backend: ModelBackend::Gguf,
+        caps: vec![InferenceCapability::TextGeneration],
     }
+}
+
+impl Target {
+    /// A fresh fake instance serving this target's capabilities.
+    fn model(&self) -> Arc<dyn Model> {
+        Arc::new(Tasked {
+            memory: self.memory,
+            caps: self.caps.clone(),
+        })
+    }
+}
+
+/// [`target`] for an ONNX embedding model (a GGUF-to-ONNX task change).
+pub(super) fn onnx_target(bytes: usize, sha: &str) -> Target {
+    let mut t = target(bytes, sha);
+    t.backend = ModelBackend::Onnx;
+    t.caps = vec![InferenceCapability::Embedding];
+    t
 }
 
 /// Fake preparer keyed by path. It keeps a clone of every model it prepares
@@ -137,7 +129,7 @@ impl Preparer for Fake {
             })?),
             None => None,
         };
-        let model: Arc<dyn Model> = Arc::new(Weights(t.memory));
+        let model = t.model();
         self.ready
             .lock()
             .unwrap()
@@ -152,6 +144,7 @@ impl Preparer for Fake {
         let source = ModelSource {
             relative_path: path.into(),
             sha256: t.sha.clone(),
+            backend: t.backend,
         };
         Ok((PreparedModel::for_test(&id, model, guard), source))
     }
@@ -205,7 +198,7 @@ pub(super) async fn operator_load_held(
 ) -> ModelHandle {
     let prep: Arc<dyn Preparer> = Arc::clone(fake) as Arc<dyn Preparer>;
     match load_checked(lc, &prep, path, id).await {
-        Ok(handle) => handle,
+        Ok((handle, _)) => handle,
         Err(_) => panic!("operator load of {path} failed"),
     }
 }
