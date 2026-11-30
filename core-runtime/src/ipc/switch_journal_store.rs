@@ -1,20 +1,28 @@
 //! Durable, integrity-checked file for the cold-switch journal (WS2).
 //!
-//! Location: `<base_path>/state/switch-journal.log`, an owner-only directory
-//! beside the model roots (never a network path; the model loader cannot
-//! read it). One record per line, `<sha256-hex> <json>\n`; the digest covers
-//! exactly the JSON bytes. A line that fails its digest is skipped with a
-//! security warning. SHA-256 detects corruption and torn writes; it is not
-//! authentication, since anyone able to write the file can recompute it.
+//! Location: `<base_path>/state/switch-journal.log`, in an owner-only
+//! directory beside the model roots (never a network path; the model loader
+//! cannot read it). One record per line, `<sha256-hex> <json>\n`; the
+//! digest covers exactly the JSON bytes.
 //!
-//! Syscall budget: the Linux daemon's seccomp allowlist has no `mkdir`,
-//! `rename` or `fsync`. All of those run once at startup, *before* the
-//! sandbox is applied: the directory is created, the journal is compacted by
-//! temp file + fsync + rename, and the append handle is opened. Afterwards a
-//! record is one `write` on a handle opened `O_APPEND | O_DSYNC`
-//! (`FILE_FLAG_WRITE_THROUGH` on Windows), durable when `write` returns.
+//! **Trust boundary.** The per-line SHA-256 detects *accidental* corruption
+//! and torn writes only. It is not authentication: anyone who can write the
+//! state directory can recompute it and forge records. The trust boundary is
+//! the OS ownership and permissions of the state directory, exactly as for
+//! the model files: Unix requires `0700`/`0600` owned by the daemon's euid
+//! (checked with `fstat` on the opened descriptors); Windows creates the
+//! directory with a protected, owner-only DACL.
+//!
+//! **Syscall budget.** The Linux daemon's seccomp allowlist has no `mkdir`,
+//! `rename`, `fsync`/`fdatasync` or `flock`. All of those run once at
+//! startup, *before* the sandbox is applied: the directory is created, the
+//! exclusive lock is taken (and then held for the daemon's lifetime), the
+//! journal is compacted by temp file + fsync + rename + directory fsync, and
+//! the append handle is opened. Afterwards a record is one `write` on the
+//! already-open `O_APPEND | O_DSYNC` handle (`FILE_FLAG_WRITE_THROUGH` on
+//! Windows), durable when `write` returns.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -26,10 +34,15 @@ use super::protocol_switch_types::{ModelSwitchRequest, ModelSwitchStatusResponse
 pub(super) const STATE_DIR: &str = "state";
 pub(super) const JOURNAL_FILE: &str = "switch-journal.log";
 const TEMP_FILE: &str = "switch-journal.log.tmp";
+const LOCK_FILE: &str = "switch-journal.lock";
 const FORMAT_VERSION: u8 = 1;
-/// A larger file is refused, not truncated: switching becomes unavailable.
-pub(super) const MAX_FILE_BYTES: u64 = 4 << 20;
-const MAX_LINE_BYTES: usize = 16 << 10;
+
+#[path = "switch_journal_read.rs"]
+mod read;
+pub(super) use read::{read_journal, Loaded, MAX_FILE_BYTES, MAX_LINE_BYTES};
+
+#[path = "switch_journal_store_os.rs"]
+mod os;
 
 /// One persisted journal entry. Without `request`/`status` it is a
 /// tombstone: the operation ID stays consumed, its outcome is gone.
@@ -104,75 +117,59 @@ pub(super) fn decode_line(line: &str) -> Result<PersistedRecord, &'static str> {
     Ok(record)
 }
 
-/// Integrity-checked records in file order, and how many lines failed.
-pub(super) struct Loaded {
-    pub(super) records: Vec<PersistedRecord>,
-    pub(super) rejected: usize,
+/// The first `"operation_id":"<64 lowercase hex>"` in a damaged line, so a
+/// record that failed its digest can keep its ID consumed. Bounded: the
+/// line is already capped at `MAX_LINE_BYTES`.
+pub(super) fn salvage_operation_id(line: &[u8]) -> Option<String> {
+    const KEY: &[u8] = b"\"operation_id\":\"";
+    let start = line.windows(KEY.len()).position(|w| w == KEY)? + KEY.len();
+    let id = line.get(start..start + 64)?;
+    let closed = line.get(start + 64) == Some(&b'"');
+    let hex = id
+        .iter()
+        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b));
+    (closed && hex).then(|| String::from_utf8_lossy(id).into_owned())
 }
 
-/// Read the journal (startup only). A missing file is an empty journal; a
-/// symlink, non-file or oversize file is an error (store unavailable).
-pub(super) fn read_journal(dir: &Path) -> io::Result<Loaded> {
-    let path = dir.join(JOURNAL_FILE);
-    match std::fs::symlink_metadata(&path) {
-        Ok(meta) if meta.file_type().is_file() && meta.len() <= MAX_FILE_BYTES => {}
-        Ok(_) => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "switch journal is not a regular file within the size bound",
-            ))
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(parse_lines(&[])),
-        Err(e) => return Err(e),
-    }
-    Ok(parse_lines(&std::fs::read(&path)?))
-}
-
-/// Verify every non-empty line; a failing line is counted and skipped.
-fn parse_lines(bytes: &[u8]) -> Loaded {
-    let mut loaded = Loaded {
-        records: Vec::new(),
-        rejected: 0,
-    };
-    let lines = bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty());
-    for (index, line) in lines.enumerate() {
-        match std::str::from_utf8(line)
-            .map_err(|_| "not utf-8")
-            .and_then(decode_line)
-        {
-            Ok(record) => loaded.records.push(record),
-            Err(reason) => {
-                loaded.rejected += 1;
-                tracing::warn!(
-                    target: "gg_core::security",
-                    line = index + 1,
-                    reason,
-                    "switch journal record failed integrity; skipped"
-                );
-            }
-        }
-    }
-    loaded
-}
-
-/// `<base>/state`, created owner-only if missing; a symlink is refused.
+/// `<base>/state`: created owner-only if missing; a symlink, a non-directory
+/// or (Unix) a group/world-writable or foreign-owned directory is refused.
 pub(super) fn ensure_dir(base: &Path) -> io::Result<PathBuf> {
     let dir = base.join(STATE_DIR);
     match std::fs::symlink_metadata(&dir) {
-        Ok(meta) if meta.file_type().is_dir() => Ok(dir),
-        Ok(_) => Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "switch state path exists and is not a real directory",
-        )),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            create_private_dir(&dir)?;
-            Ok(dir)
+        Ok(meta) if meta.file_type().is_dir() => {}
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "switch state path exists and is not a real directory",
+            ))
         }
-        Err(e) => Err(e),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => os::create_private_dir(&dir)?,
+        Err(e) => return Err(e),
+    }
+    os::check_private_dir(&dir)?;
+    Ok(dir)
+}
+
+/// Take the exclusive journal lock (startup only; held for the daemon's
+/// lifetime by the returned handle). Another holder is an error.
+pub(super) fn acquire_lock(dir: &Path) -> io::Result<File> {
+    let mut options = os::private_options();
+    options.read(true).write(true).create(true).truncate(false);
+    let file = options.open(dir.join(LOCK_FILE))?;
+    os::check_private_file(&file)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "another process holds the switch journal lock",
+        )),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
     }
 }
 
-/// Atomically replace the journal with `records` (startup, pre-sandbox).
+/// Atomically replace the journal with `records` (startup, pre-sandbox):
+/// temp file in the same directory, fsync it, rename over the journal,
+/// then fsync the directory (Unix) or rename write-through (Windows).
 pub(super) fn compact(dir: &Path, records: &[PersistedRecord]) -> io::Result<()> {
     let tmp = dir.join(TEMP_FILE);
     if let Err(e) = std::fs::remove_file(&tmp) {
@@ -180,29 +177,35 @@ pub(super) fn compact(dir: &Path, records: &[PersistedRecord]) -> io::Result<()>
             return Err(e);
         }
     }
-    let mut file = private_options().write(true).create_new(true).open(&tmp)?;
+    let mut file = os::private_options()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)?;
     for record in records {
         file.write_all(encode_line(record)?.as_bytes())?;
     }
     file.sync_all()?;
     drop(file);
-    std::fs::rename(&tmp, dir.join(JOURNAL_FILE))?;
-    sync_dir(dir);
+    os::rename_durable(&tmp, &dir.join(JOURNAL_FILE))?;
+    os::sync_dir(dir);
     Ok(())
 }
 
-/// The append-only handle, opened before the sandbox.
+/// The append-only handle plus the exclusive lock, opened before the
+/// sandbox. Nothing is written without the lock: it travels with the file.
 pub(super) struct JournalFile {
     file: File,
+    _lock: File,
 }
 
 impl JournalFile {
-    pub(super) fn open(dir: &Path) -> io::Result<Self> {
-        let mut options = private_options();
+    pub(super) fn open(dir: &Path, lock: File) -> io::Result<Self> {
+        let mut options = os::private_options();
         options.append(true).create(true);
-        durable_append_flags(&mut options);
+        os::durable_append_flags(&mut options);
         let file = options.open(dir.join(JOURNAL_FILE))?;
-        Ok(Self { file })
+        os::check_private_file(&file)?;
+        Ok(Self { file, _lock: lock })
     }
 
     /// One `write` of one whole line; durable on return (see module docs).
@@ -210,10 +213,6 @@ impl JournalFile {
         self.file.write_all(encode_line(record)?.as_bytes())
     }
 }
-
-#[path = "switch_journal_store_os.rs"]
-mod os;
-use os::{create_private_dir, durable_append_flags, private_options, sync_dir};
 
 #[cfg(test)]
 #[path = "switch_journal_store_tests.rs"]

@@ -6,9 +6,9 @@
 //!
 //! Conservative replay: **nothing is ever re-executed.** An operation that
 //! was persisted as `running` becomes terminal `unknown` with
-//! [`INTERRUPTED`]; the operator verifies the loaded models. A restart never
-//! reloads the source model either: whether to auto-restore A after an
-//! interrupted switch is an open owner decision, not a default.
+//! [`INTERRUPTED`]; the operator verifies the loaded models. By owner
+//! direction a restart never restores the source model and never replays
+//! an interrupted mutation.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -16,7 +16,7 @@ use std::path::Path;
 use super::handler::IpcHandler;
 use super::protocol_switch_types::{ModelSwitchPhase, ModelSwitchStatusRequest};
 use super::switch_journal::{
-    unix_now, SwitchJournal, COMPLETED_TTL, MAX_DETAIL_CHARS, MAX_EXPIRED_IDS, MAX_RECORDS,
+    unix_now, SwitchJournal, COMPLETED_TTL, MAX_CONSUMED_IDS, MAX_DETAIL_CHARS, MAX_RECORDS,
 };
 use super::switch_journal_store::{self as store, JournalFile, PersistedRecord};
 
@@ -56,7 +56,7 @@ impl crate::Runtime {
 /// [`IpcHandler::restore_switch_journal`] on the journal itself.
 pub(super) fn restore_into(journal: &SwitchJournal, base_path: &Path) {
     match restore(base_path) {
-        Ok((reconciled, rejected, file)) => {
+        Ok((reconciled, salvaged, file)) => {
             let Reconciled {
                 live,
                 tombstones,
@@ -64,7 +64,7 @@ pub(super) fn restore_into(journal: &SwitchJournal, base_path: &Path) {
             } = reconciled;
             eprintln!(
                 "Switch journal: {} operation(s), {} consumed ID(s), \
-                 {interrupted} interrupted -> unknown, {rejected} rejected record(s)",
+                 {interrupted} interrupted -> unknown, {salvaged} damaged record(s) kept consumed",
                 live.len(),
                 tombstones.len(),
             );
@@ -82,17 +82,22 @@ pub(super) fn restore_into(journal: &SwitchJournal, base_path: &Path) {
     }
 }
 
-/// Read, reconcile, compact (temp + fsync + rename) and open for append.
+/// Lock, read, reconcile, compact (temp + fsync + rename + dir fsync) and
+/// open for append. The lock is taken before anything is read or written.
 fn restore(base: &Path) -> std::io::Result<(Reconciled, usize, JournalFile)> {
     let dir = store::ensure_dir(base)?;
+    let lock = store::acquire_lock(&dir)?;
     let loaded = store::read_journal(&dir)?;
-    let reconciled = reconcile(fold(loaded.records), unix_now());
+    let salvaged = loaded.salvaged.len();
+    let mut records = loaded.records;
+    records.extend(loaded.salvaged.into_iter().map(PersistedRecord::tombstone));
+    let reconciled = reconcile(fold(records), unix_now())?;
     let mut compacted = reconciled.live.clone();
     let tombstones = reconciled.tombstones.iter().cloned();
     compacted.extend(tombstones.map(PersistedRecord::tombstone));
     store::compact(&dir, &compacted)?;
-    let file = JournalFile::open(&dir)?;
-    Ok((reconciled, loaded.rejected, file))
+    let file = JournalFile::open(&dir, lock)?;
+    Ok((reconciled, salvaged, file))
 }
 
 /// The latest integrity-checked record per operation ID. A tombstone is
@@ -142,10 +147,11 @@ fn sanitize(mut record: PersistedRecord) -> PersistedRecord {
 
 /// Running becomes `unknown` (never re-executed); expired becomes a
 /// tombstone; the existing record and tombstone bounds are kept.
-pub(super) fn reconcile(records: Vec<PersistedRecord>, now: u64) -> Reconciled {
+pub(super) fn reconcile(records: Vec<PersistedRecord>, now: u64) -> std::io::Result<Reconciled> {
     let mut out = Reconciled::default();
     for mut record in records {
-        let Some(status) = record.status.as_mut().filter(|_| record.request.is_some()) else {
+        let has_request = record.request.is_some();
+        let Some(status) = record.status.as_mut().filter(|_| has_request) else {
             out.tombstones.push(record.operation_id);
             continue;
         };
@@ -163,14 +169,14 @@ pub(super) fn reconcile(records: Vec<PersistedRecord>, now: u64) -> Reconciled {
             out.live.push(record);
         }
     }
-    bound(&mut out);
-    out
+    bound(&mut out)?;
+    Ok(out)
 }
 
 /// Keep at most `MAX_RECORDS` live outcomes (the oldest excess become
-/// tombstones) and `MAX_EXPIRED_IDS` tombstones. A full tombstone list
-/// refuses every new ID at admission, so trimming it cannot re-admit one.
-fn bound(out: &mut Reconciled) {
+/// tombstones, IDs still consumed). No ID is ever dropped: more than
+/// `MAX_CONSUMED_IDS` consumed IDs fails closed instead of truncating.
+fn bound(out: &mut Reconciled) -> std::io::Result<()> {
     out.live
         .sort_by_key(|r| std::cmp::Reverse(r.finished_unix_s));
     if out.live.len() > MAX_RECORDS {
@@ -178,7 +184,13 @@ fn bound(out: &mut Reconciled) {
         out.tombstones
             .extend(excess.into_iter().map(|r| r.operation_id));
     }
-    out.tombstones.truncate(MAX_EXPIRED_IDS);
+    if out.live.len() + out.tombstones.len() > MAX_CONSUMED_IDS {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "switch journal holds more consumed operation IDs than its bound",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -188,3 +200,7 @@ mod tests;
 #[cfg(test)]
 #[path = "switch_reconcile_handler_tests.rs"]
 mod handler_tests;
+
+#[cfg(test)]
+#[path = "switch_reconcile_bound_tests.rs"]
+mod bound_tests;

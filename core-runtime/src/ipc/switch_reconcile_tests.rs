@@ -76,7 +76,7 @@ fn completed_status_round_trips_across_restart() {
 }
 
 #[test]
-fn a_tampered_record_is_rejected_and_others_survive() {
+fn a_tampered_record_is_rejected_its_id_kept_and_others_survive() {
     let base = tempfile::tempdir().unwrap();
     seed(base.path(), &[finished(&op(1), 5), finished(&op(2), 5)]);
     let path = base.path().join(store::STATE_DIR).join(store::JOURNAL_FILE);
@@ -90,6 +90,11 @@ fn a_tampered_record_is_rejected_and_others_survive() {
         journal.status(&op(2)),
         None,
         "a forged outcome is never served"
+    );
+    let reused = journal.reserve(request(&op(2), "b.gguf"));
+    assert!(
+        matches!(reused, Admission::Expired),
+        "its ID stays consumed"
     );
 }
 

@@ -106,36 +106,32 @@ fn expired_operation_id_is_never_readmitted_as_a_new_switch() {
     assert!(matches!(journal.reserve(request('d', "d")), Admission::New));
 }
 
+/// Every consumed ID stays blocked; at `MAX_CONSUMED_IDS` (live plus
+/// tombstones) new IDs are refused with `Exhausted`, never by dropping one.
 #[test]
-fn tombstone_saturation_refuses_new_mutations_and_keeps_old_ids() {
+fn consumed_id_bound_refuses_new_mutations_and_keeps_every_old_id() {
     let journal = SwitchJournal::default();
     let running = request('e', "b");
     assert!(matches!(journal.reserve(running.clone()), Admission::New));
-    for n in 0..MAX_EXPIRED_IDS {
+    for n in 0..MAX_CONSUMED_IDS - 1 {
         let mut r = request('f', "b");
         r.operation_id = format!("{n:064x}");
-        assert!(matches!(journal.reserve(r.clone()), Admission::New));
+        assert!(matches!(journal.reserve(r.clone()), Admission::New), "{n}");
         journal.complete(
             &r.operation_id,
             SwitchOutcome::Unknown { reason: "x".into() },
         );
         expire(&journal, &r.operation_id);
     }
-    let mut last = request('f', "b");
-    last.operation_id = format!("{:064x}", MAX_EXPIRED_IDS - 1);
-    assert!(matches!(journal.reserve(last), Admission::Expired));
-    assert_eq!(journal.expired.lock().unwrap().len(), MAX_EXPIRED_IDS);
-
-    let mut oldest = request('f', "b");
-    oldest.operation_id = format!("{:064x}", 0);
-    assert!(matches!(
-        journal.reserve(oldest.clone()),
-        Admission::Expired
-    ));
     let mut new_id = request('f', "b");
-    new_id.operation_id = format!("{MAX_EXPIRED_IDS:064x}");
-    assert!(matches!(journal.reserve(new_id), Admission::Capacity));
-    assert!(matches!(journal.reserve(oldest), Admission::Expired));
+    new_id.operation_id = format!("{MAX_CONSUMED_IDS:064x}");
+    assert!(matches!(journal.reserve(new_id), Admission::Exhausted));
+    assert_eq!(journal.expired.lock().unwrap().len(), MAX_CONSUMED_IDS - 1);
+    for n in [0, MAX_CONSUMED_IDS / 2, MAX_CONSUMED_IDS - 2] {
+        let mut old = request('f', "b");
+        old.operation_id = format!("{n:064x}");
+        assert!(matches!(journal.reserve(old), Admission::Expired), "{n}");
+    }
     assert!(matches!(
         journal.reserve(running.clone()),
         Admission::Repeat(_)
@@ -147,42 +143,45 @@ fn tombstone_saturation_refuses_new_mutations_and_keeps_old_ids() {
 }
 
 #[test]
-fn simultaneous_ttl_expiry_cannot_evade_saturation() {
+fn simultaneous_ttl_expiry_never_drops_a_consumed_id() {
     let journal = SwitchJournal::default();
     {
         let mut expired = journal.expired.lock().unwrap();
-        for n in 0..MAX_EXPIRED_IDS - 1 {
+        for n in 0..MAX_CONSUMED_IDS - 2 {
             expired.push_back(format!("{n:064x}"));
         }
     }
     let mut first = request('a', "b");
-    first.operation_id = format!("{:064x}", MAX_EXPIRED_IDS);
+    first.operation_id = format!("{:064x}", MAX_CONSUMED_IDS);
     let mut second = request('b', "b");
-    second.operation_id = format!("{:064x}", MAX_EXPIRED_IDS + 1);
+    second.operation_id = format!("{:064x}", MAX_CONSUMED_IDS + 1);
     for r in [&first, &second] {
         assert!(matches!(journal.reserve(r.clone()), Admission::New));
     }
     for r in [&first, &second] {
-        journal.complete(
-            &r.operation_id,
-            SwitchOutcome::Unknown {
-                reason: "expired".into(),
-            },
-        );
+        let reason = "expired".into();
+        journal.complete(&r.operation_id, SwitchOutcome::Unknown { reason });
         expire(&journal, &r.operation_id);
     }
     let mut unseen = request('c', "b");
-    unseen.operation_id = format!("{:064x}", MAX_EXPIRED_IDS + 2);
-    assert!(matches!(journal.reserve(unseen), Admission::Capacity));
+    unseen.operation_id = format!("{:064x}", MAX_CONSUMED_IDS + 2);
+    assert!(matches!(journal.reserve(unseen), Admission::Exhausted));
+    assert!(matches!(journal.reserve(first), Admission::Expired));
+    assert!(matches!(journal.reserve(second), Admission::Expired));
+    assert_eq!(journal.expired.lock().unwrap().len(), MAX_CONSUMED_IDS);
+}
+
+/// A failed durable append admits nothing: the ID is not recorded.
+#[test]
+fn a_failed_append_admits_nothing() {
+    let journal = SwitchJournal::default();
+    journal.fail_writes();
+    let a = request('a', "b");
     assert!(matches!(
-        journal.reserve(first),
-        Admission::Expired | Admission::Capacity
+        journal.reserve(a.clone()),
+        Admission::Unavailable(_)
     ));
-    assert!(matches!(
-        journal.reserve(second),
-        Admission::Expired | Admission::Capacity
-    ));
-    assert_eq!(journal.expired.lock().unwrap().len(), MAX_EXPIRED_IDS);
+    assert_eq!(journal.status(&a.operation_id), None);
 }
 
 #[test]

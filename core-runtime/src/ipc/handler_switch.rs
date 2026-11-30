@@ -31,6 +31,12 @@ pub(super) fn cold_switch_request(request: &ModelSwitchRequest) -> ColdSwitchReq
     )
 }
 
+/// Refusal once every operation ID the journal can hold is consumed. The
+/// daemon never purges IDs; recovery is an explicit operator/owner action.
+pub(super) const JOURNAL_CAPACITY_EXHAUSTED: &str = "journal_capacity_exhausted: every operation \
+    ID this switch journal can hold is consumed; new switches are refused until an operator or \
+    owner performs the documented recovery outside the daemon";
+
 /// The reply for an operation that must not start: a read-only repeat or a
 /// refusal. `None` only for a new, durably admitted operation.
 fn not_admitted(admission: Admission) -> Option<IpcMessage> {
@@ -41,7 +47,12 @@ fn not_admitted(admission: Admission) -> Option<IpcMessage> {
             409,
             "operation_id was already used for a different transition".into(),
         ),
-        Admission::Capacity => (429, "switch operation journal is at capacity".into()),
+        Admission::Capacity => (
+            429,
+            "switch operation journal is at capacity; retry after a finished operation expires"
+                .into(),
+        ),
+        Admission::Exhausted => (429, JOURNAL_CAPACITY_EXHAUSTED.into()),
         Admission::Expired => (409, "operation_id has expired and cannot be reused".into()),
         Admission::Unavailable(reason) => (503, reason),
     };

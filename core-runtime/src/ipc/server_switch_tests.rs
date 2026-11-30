@@ -166,3 +166,7 @@ async fn bad_switch_token_is_refused_before_any_mutation() {
     assert!(d.lifecycle.validate_handle(&old).await);
     d.shutdown.cancel();
 }
+
+#[cfg(all(feature = "gguf", feature = "onnx"))]
+#[path = "server_switch_real_tests.rs"]
+mod real;

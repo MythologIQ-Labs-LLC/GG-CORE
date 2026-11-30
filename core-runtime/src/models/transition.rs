@@ -232,6 +232,10 @@ mod fence_tests;
 mod backend_tests;
 
 #[cfg(all(test, feature = "gguf", feature = "onnx"))]
+#[path = "transition_real_fixtures.rs"]
+pub(crate) mod real_fixtures;
+
+#[cfg(all(test, feature = "gguf", feature = "onnx"))]
 #[path = "transition_cross_backend_real_tests.rs"]
 mod cross_backend_real_tests;
 

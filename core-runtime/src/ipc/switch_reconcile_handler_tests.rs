@@ -76,3 +76,71 @@ async fn unrestorable_journal_refuses_switches_with_503() {
         "{refused:?}"
     );
 }
+
+/// A stand-in source model (never asked to infer here).
+struct Source;
+
+#[async_trait::async_trait]
+impl crate::engine::Model for Source {
+    fn model_id(&self) -> &str {
+        "a"
+    }
+    fn capabilities(&self) -> &[crate::engine::InferenceCapability] {
+        &[crate::engine::InferenceCapability::TextGeneration]
+    }
+    fn memory_usage(&self) -> usize {
+        1024
+    }
+    async fn infer(
+        &self,
+        _: &crate::engine::InferenceInput,
+        _: &crate::engine::InferenceConfig,
+    ) -> Result<crate::engine::InferenceOutput, crate::engine::InferenceError> {
+        Err(crate::engine::InferenceError::ModelError("stand-in".into()))
+    }
+    async fn unload(&mut self) -> Result<(), crate::engine::InferenceError> {
+        Ok(())
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// Persist before mutating: when the admission cannot be appended, the
+/// switch is refused (503) and nothing changed: A is still loaded under the
+/// same handle, the operator authority was never taken, no status exists.
+#[tokio::test]
+async fn a_failed_journal_append_refuses_the_switch_before_any_mutation() {
+    use crate::models::lifecycle::{ModelBackend, ModelSource};
+    let base = tempfile::tempdir().unwrap();
+    let daemon = runtime(base.path());
+    let lifecycle = &daemon.model_lifecycle;
+    let meta = crate::models::ModelMetadata {
+        name: "a".into(),
+        size_bytes: 1024,
+    };
+    let model: std::sync::Arc<dyn crate::engine::Model> = std::sync::Arc::new(Source);
+    let a = lifecycle
+        .load("a".into(), meta, model)
+        .await
+        .expect("source loaded");
+    let source = ModelSource {
+        relative_path: "models/a.gguf".into(),
+        sha256: "0".repeat(64),
+        backend: ModelBackend::Gguf,
+    };
+    assert!(lifecycle.record_source(a, source).await);
+    daemon.ipc_handler.switch_journal.fail_writes();
+    let mut req = request("b.gguf");
+    req.expected_handle = a.id();
+    let refused = daemon.ipc_handler.start_model_switch(req);
+    assert!(
+        matches!(refused, IpcMessage::Error { code: 503, .. }),
+        "{refused:?}"
+    );
+    assert_eq!(lifecycle.get_handle("a").await, Some(a), "A untouched");
+    assert!(lifecycle.try_begin_operation().is_some(), "no switch ran");
+    let lookup = ModelSwitchStatusRequest::new(OP.into());
+    let lookup = daemon.ipc_handler.read_model_switch(lookup);
+    assert!(matches!(lookup, IpcMessage::Error { code: 404, .. }));
+}

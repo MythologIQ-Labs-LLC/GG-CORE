@@ -4,15 +4,19 @@
 //! protected *in addition* by normal session authentication at the handler.
 //! The server never lists IDs, accepts client-written status, or retries a
 //! second model mutation for the same ID. Expired IDs remain blocked by
-//! tombstones. When the bounded history fills, new switches are refused
-//! instead of evicting replay evidence.
+//! tombstones and are never silently dropped: at most `MAX_CONSUMED_IDS`
+//! IDs (live records plus tombstones) can ever be consumed, and once that
+//! bound is reached every new switch is refused with
+//! `journal_capacity_exhausted`. Recovery from that state is an explicit
+//! operator/owner procedure outside the daemon; nothing purges it.
 //!
 //! Durability (WS2): the daemon restores the journal from its state file at
 //! startup (`switch_reconcile.rs`); from then on an admission is persisted
 //! *before* the switch starts, and every outcome after it. After a restart a
 //! persisted operation keeps its status, its ID stays consumed, and one that
-//! was still running reads `unknown`: it is never re-executed. Embedded and
-//! test handlers that were never restored stay process-local, as before.
+//! was still running reads `unknown`: it is never re-executed, and the
+//! source model is never restored automatically. Embedded and test handlers
+//! that were never restored stay process-local, as before.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -24,45 +28,15 @@ use crate::models::transition::SwitchOutcome;
 
 #[path = "switch_journal_outcome.rs"]
 mod outcome;
+#[path = "switch_journal_record.rs"]
+mod record;
+use record::Record;
 
 pub(super) const MAX_RECORDS: usize = 64;
 pub(super) const COMPLETED_TTL: Duration = Duration::from_secs(600);
 pub(super) const MAX_DETAIL_CHARS: usize = 256;
-pub(super) const MAX_EXPIRED_IDS: usize = 1024;
-
-struct Record {
-    request: ModelSwitchRequest,
-    status: ModelSwitchStatusResponse,
-    finished_at: Option<Instant>,
-    /// Wall-clock completion, persisted so the TTL survives a restart.
-    finished_unix_s: Option<u64>,
-}
-
-impl Record {
-    fn persisted(&self) -> PersistedRecord {
-        PersistedRecord::live(
-            self.request.clone(),
-            self.status.clone(),
-            self.finished_unix_s,
-        )
-    }
-
-    /// A reconciled record from the state file; its remaining TTL is kept.
-    fn restored(record: PersistedRecord, now_unix_s: u64) -> Option<Self> {
-        let finished_at = record.finished_unix_s.map(|at| {
-            let age = Duration::from_secs(now_unix_s.saturating_sub(at));
-            // An uptime shorter than the age keeps the record live longer
-            // (conservative: the ID is consumed either way).
-            Instant::now().checked_sub(age).unwrap_or_else(Instant::now)
-        });
-        Some(Self {
-            request: record.request?,
-            status: record.status?,
-            finished_at,
-            finished_unix_s: record.finished_unix_s,
-        })
-    }
-}
+/// Most operation IDs one journal can ever consume (live plus tombstones).
+pub(super) const MAX_CONSUMED_IDS: usize = 1024;
 
 /// Where records go besides memory.
 #[derive(Default)]
@@ -74,6 +48,9 @@ enum Store {
     Durable(JournalFile),
     /// Restore failed: lookups still work; new switches are refused.
     Unavailable(String),
+    /// Test-only: a store whose every append fails.
+    #[cfg(test)]
+    FailWrites,
 }
 
 #[derive(Default)]
@@ -87,7 +64,11 @@ pub(super) enum Admission {
     New,
     Repeat(ModelSwitchStatusResponse),
     Conflict,
+    /// `MAX_RECORDS` live outcomes are retained; one expires within the TTL.
     Capacity,
+    /// `MAX_CONSUMED_IDS` IDs are consumed: refused until an explicit
+    /// operator/owner recovery outside the daemon (`journal_capacity_exhausted`).
+    Exhausted,
     /// The ID finished more than the TTL ago; its outcome is gone and the
     /// ID can never start another switch.
     Expired,
@@ -106,14 +87,14 @@ pub(super) fn unix_now() -> u64 {
 }
 
 /// Turn records finished more than the TTL ago into tombstones. Active
-/// operations are never expired; consumed IDs are never evicted (once the
-/// tombstone list is full, unseen IDs are refused at admission instead).
+/// operations are never expired and no consumed ID is ever dropped: the
+/// total stays within `MAX_CONSUMED_IDS` because admission enforces it.
 fn expire(records: &mut HashMap<String, Record>, expired: &mut VecDeque<String>) {
     records.retain(|id, entry| {
         let live = entry
             .finished_at
             .is_none_or(|time| time.elapsed() < COMPLETED_TTL);
-        if !live && expired.len() < MAX_EXPIRED_IDS {
+        if !live {
             expired.push_back(id.clone());
         }
         live
@@ -139,8 +120,10 @@ fn prior(
     }
     // Known reconnects remain read-only at saturation. Unknown IDs
     // cannot start another mutation once replay history is full.
-    (expired.len() >= MAX_EXPIRED_IDS || records.len() >= MAX_RECORDS)
-        .then_some(Admission::Capacity)
+    if records.len() + expired.len() >= MAX_CONSUMED_IDS {
+        return Some(Admission::Exhausted);
+    }
+    (records.len() >= MAX_RECORDS).then_some(Admission::Capacity)
 }
 
 impl SwitchJournal {
@@ -150,20 +133,18 @@ impl SwitchJournal {
         // Make status lookup and replay semantics agree at the TTL boundary.
         expire(&mut records, &mut expired);
         if let Some(answer) = prior(&records, &expired, &request) {
+            if matches!(answer, Admission::Exhausted) {
+                tracing::error!(
+                    target: "gg_core::switch",
+                    "journal_capacity_exhausted: all {MAX_CONSUMED_IDS} switch operation IDs \
+                     are consumed; new switches are refused until an operator recovery"
+                );
+            }
             return answer;
         }
-        let status = ModelSwitchStatusResponse::new(
-            request.operation_id.clone(),
-            request.from_id.clone(),
-            request.to_id.clone(),
-        );
-        let record = Record {
-            request,
-            status,
-            finished_at: None,
-            finished_unix_s: None,
-        };
-        // Durable before admitted: a restart can never forget this ID.
+        let record = Record::running(request);
+        // Durable before admitted, and so before any model mutation: a
+        // restart can never forget this ID, and a failed append starts nothing.
         if let Err(reason) = self.persist(&record) {
             return Admission::Unavailable(reason);
         }
@@ -205,6 +186,8 @@ impl SwitchJournal {
             Store::Durable(file) => file
                 .append(&record.persisted())
                 .map_err(|e| format!("switch journal write failed: {e}")),
+            #[cfg(test)]
+            Store::FailWrites => Err("switch journal write failed: injected".into()),
         }
     }
 
@@ -232,6 +215,12 @@ impl SwitchJournal {
     /// refused (an ID could otherwise be reused after the next restart).
     pub(super) fn mark_unavailable(&self, reason: String) {
         *lock(&self.store) = Store::Unavailable(reason);
+    }
+
+    /// Test-only: make every later append fail.
+    #[cfg(test)]
+    pub(super) fn fail_writes(&self) {
+        *lock(&self.store) = Store::FailWrites;
     }
 }
 
