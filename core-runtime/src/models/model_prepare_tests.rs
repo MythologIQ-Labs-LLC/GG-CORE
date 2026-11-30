@@ -48,7 +48,7 @@ impl Model for Slots {
     fn prepared_slot_bytes(&self) -> Option<usize> {
         self.slot
     }
-    fn prepare_slots(&self, capacity: usize, _: &SlotAdmission) -> Result<(), InferenceError> {
+    fn prepare_slots(&self, capacity: usize, _: SlotAdmission) -> Result<(), InferenceError> {
         self.prepare_calls.fetch_add(1, Ordering::SeqCst);
         if self.fail_prepare {
             return Err(InferenceError::ModelError(
