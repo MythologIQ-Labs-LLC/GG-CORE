@@ -1,0 +1,69 @@
+name: Model custody mutation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'core-runtime/src/models/integrity*.rs'
+      - '.github/workflows/model-custody-mutation.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  fifo-mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: core-runtime
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      # No shared Rust cache: intentionally broken binaries must not be cached.
+      - name: Require watchdog failure with nonblocking protection removed
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_file=src/models/integrity_open.rs
+          test_name=models::integrity::open::tests::replacement_fifo_is_refused_at_actual_open_seam
+          scratch="$(mktemp -d)"
+          cp "$source_file" "$scratch/original.rs"
+          trap 'cp "$scratch/original.rs" "$source_file"; rm -rf "$scratch"' EXIT
+          python3 - "$source_file" <<'PY'
+          import pathlib
+          import sys
+
+          path = pathlib.Path(sys.argv[1])
+          source = path.read_bytes()
+          original = b"libc::O_NOFOLLOW | libc::O_NONBLOCK"
+          if source.count(original) != 1:
+              raise SystemExit("Expected exactly one production nonblocking flag expression")
+          path.write_bytes(source.replace(original, b"libc::O_NOFOLLOW"))
+          PY
+          set +e
+          cargo test --locked --lib "$test_name" -- --exact --nocapture > "$scratch/mutant.log" 2>&1
+          status=$?
+          set -e
+          cat "$scratch/mutant.log"
+          test "$status" -eq 101
+          grep -F "test $test_name ... FAILED" "$scratch/mutant.log"
+          grep -F 'FIFO open blocked or child failed:' "$scratch/mutant.log"
+          grep -F 'OPEN_SEAM_REACHED' "$scratch/mutant.log"
+          if grep -Fq 'NONREGULAR_REFUSED' "$scratch/mutant.log"; then
+            echo "Mutant unexpectedly reached refusal marker"
+            exit 1
+          fi
+          cp "$scratch/original.rs" "$source_file"
+          git diff --exit-code -- "$source_file"
+          cargo test --locked --lib "$test_name" -- --exact --nocapture > "$scratch/fixed.log" 2>&1 || {
+            cat "$scratch/fixed.log"
+            exit 1
+          }
+          cat "$scratch/fixed.log"
+          grep -F "test $test_name ... ok" "$scratch/fixed.log"
+          git diff --exit-code -- "$source_file"

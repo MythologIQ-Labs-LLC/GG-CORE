@@ -134,13 +134,20 @@ fn identity_detects_a_symlink_swapped_in_after_hashing() {
 /// Windows: create a file symlink, or report that this host forbids it
 /// (unprivileged, Developer Mode off). The refusal tests then skip loudly.
 #[cfg(windows)]
+/// Create a file symlink for a Windows custody test. Without symlink
+/// privilege the test must not report a vacuous pass: it fails unless the
+/// operator explicitly opts in to skipping with `GG_CORE_ALLOW_SYMLINK_SKIP=1`.
 fn windows_symlink(target: &std::path::Path, link: &std::path::Path) -> bool {
     match std::os::windows::fs::symlink_file(target, link) {
         Ok(()) => true,
-        Err(e) => {
-            eprintln!("SKIP: cannot create Windows symlink on this host: {e}");
+        Err(e) if std::env::var("GG_CORE_ALLOW_SYMLINK_SKIP").as_deref() == Ok("1") => {
+            eprintln!("SKIP (explicit opt-in): cannot create Windows symlink: {e}");
             false
         }
+        Err(e) => panic!(
+            "cannot create Windows symlink ({e}); grant symlink privilege or set \
+             GG_CORE_ALLOW_SYMLINK_SKIP=1 to skip explicitly"
+        ),
     }
 }
 
@@ -171,4 +178,29 @@ fn windows_identity_detects_a_symlink_swapped_in_after_hashing() {
         return;
     }
     assert!(check_identity_unchanged(&p, &identity).is_err());
+}
+
+#[test]
+fn directory_is_refused_by_shared_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = open_nofollow(dir.path()).unwrap_err().to_string();
+    assert!(error.contains("regular file"), "{error}");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_identity_refuses_link_to_same_hashed_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = hello_file(&dir);
+    let (_, identity) = hash_file(&p).unwrap();
+    let moved = dir.path().join("same-file.gguf");
+    std::fs::rename(&p, &moved).unwrap();
+    check_identity_unchanged(&moved, &identity).unwrap();
+    if !windows_symlink(&moved, &p) {
+        return;
+    }
+    let error = check_identity_unchanged(&p, &identity)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("reparse point"), "{error}");
 }
