@@ -172,7 +172,7 @@ pub(super) fn reconcile(records: Vec<PersistedRecord>, now: u64) -> Reconciled {
 /// refuses every new ID at admission, so trimming it cannot re-admit one.
 fn bound(out: &mut Reconciled) {
     out.live
-        .sort_by(|a, b| b.finished_unix_s.cmp(&a.finished_unix_s));
+        .sort_by_key(|r| std::cmp::Reverse(r.finished_unix_s));
     if out.live.len() > MAX_RECORDS {
         let excess = out.live.split_off(MAX_RECORDS);
         out.tombstones

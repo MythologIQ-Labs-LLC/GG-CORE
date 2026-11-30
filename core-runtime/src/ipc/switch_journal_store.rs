@@ -175,9 +175,10 @@ pub(super) fn ensure_dir(base: &Path) -> io::Result<PathBuf> {
 /// Atomically replace the journal with `records` (startup, pre-sandbox).
 pub(super) fn compact(dir: &Path, records: &[PersistedRecord]) -> io::Result<()> {
     let tmp = dir.join(TEMP_FILE);
-    match std::fs::remove_file(&tmp) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
+    if let Err(e) = std::fs::remove_file(&tmp) {
+        if e.kind() != io::ErrorKind::NotFound {
+            return Err(e);
+        }
     }
     let mut file = private_options().write(true).create_new(true).open(&tmp)?;
     for record in records {
