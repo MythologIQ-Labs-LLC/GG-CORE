@@ -21,6 +21,8 @@ use crate::memory::{ResidentGuard, ResourceLimits};
 
 #[path = "lifecycle_resident_blocking.rs"]
 mod blocking;
+#[path = "lifecycle_provenance.rs"]
+mod provenance;
 #[path = "lifecycle_resident_watch.rs"]
 mod release_watch;
 #[path = "lifecycle_resident_supervisor.rs"]
@@ -193,8 +195,9 @@ impl Resident {
         }
     }
 
-    pub(super) fn prepared_unreserved(&self) -> bool {
-        self.model.as_ref().is_some_and(|m| m.prepared_unreserved())
+    /// Reservation provenance under `limits` (see `lifecycle_provenance.rs`).
+    pub(super) fn provenance(&self, limits: Option<&ResourceLimits>) -> Result<(), LifecycleError> {
+        provenance::check(limits, self.model.as_deref(), self.guard.as_ref())
     }
 
     pub(super) fn clone_model(&self) -> Arc<dyn Model> {

@@ -12,7 +12,7 @@
 //! fail, and no interleaving can admit more than the limit.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use super::{LimitsInner, ResourceLimits};
 use crate::engine::InferenceError;
@@ -78,6 +78,42 @@ impl ResidentGuard {
         }
         self.bytes = new_bytes;
         Ok(())
+    }
+
+    /// True when this reservation is charged against exactly `limits`.
+    pub fn belongs_to(&self, limits: &ResourceLimits) -> bool {
+        Arc::ptr_eq(&self.inner, &limits.inner)
+    }
+}
+
+/// Provenance of a model's prepared execution slots: the limits (if any)
+/// their bytes were reserved against *before* they were allocated. Only
+/// this crate's admitted load path can construct one, so a public caller
+/// cannot claim an admission that never happened (#226 provenance).
+#[derive(Clone)]
+pub struct SlotAdmission {
+    limits: Option<Weak<LimitsInner>>,
+}
+
+impl SlotAdmission {
+    /// Slots whose bytes `guard` already holds.
+    pub(crate) fn reserved(guard: &ResidentGuard) -> Self {
+        Self {
+            limits: Some(Arc::downgrade(&guard.inner)),
+        }
+    }
+
+    /// Slots prepared with no limits in force (unaccounted embedding).
+    pub(crate) fn unlimited() -> Self {
+        Self { limits: None }
+    }
+
+    /// True only when the slots were reserved against exactly `limits`.
+    pub fn admitted_under(&self, limits: &ResourceLimits) -> bool {
+        self.limits
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .is_some_and(|inner| Arc::ptr_eq(&inner, &limits.inner))
     }
 }
 

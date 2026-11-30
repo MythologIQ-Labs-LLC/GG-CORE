@@ -8,6 +8,7 @@
 
 use crate::engine::{InferenceCapability, InferenceConfig, InferenceError};
 use crate::engine::{InferenceInput, InferenceOutput};
+use crate::memory::{ResourceLimits, SlotAdmission};
 
 /// A loaded inference model, independent of its file format / backend.
 #[async_trait::async_trait]
@@ -32,16 +33,23 @@ pub trait Model: Send + Sync {
     }
 
     /// Prepare `capacity` execution slots once, before registration and
-    /// after their bytes were reserved. Default: nothing to prepare.
-    fn prepare_slots(&self, _capacity: usize) -> Result<(), InferenceError> {
+    /// after their bytes were reserved. `admission` is the crate-issued
+    /// record of that reservation; the backend keeps it for
+    /// [`Self::slots_admitted_under`]. Default: nothing to prepare.
+    fn prepare_slots(
+        &self,
+        _capacity: usize,
+        _admission: &SlotAdmission,
+    ) -> Result<(), InferenceError> {
         Ok(())
     }
 
-    /// True when slots were prepared without a load-time reservation
-    /// (public constructors for unlimited/test use). A limits-bearing
-    /// lifecycle refuses such a model: its memory was never admitted.
-    fn prepared_unreserved(&self) -> bool {
-        false
+    /// False when this model holds prepared slots whose bytes were not
+    /// reserved against exactly `limits` before allocation (an unadmitted
+    /// public constructor, an unlimited load, or other limits). A
+    /// limits-bearing lifecycle refuses such a model. Default: no slots.
+    fn slots_admitted_under(&self, _limits: &ResourceLimits) -> bool {
+        true
     }
 
     /// True when dropping the last reference may block (for example, joining

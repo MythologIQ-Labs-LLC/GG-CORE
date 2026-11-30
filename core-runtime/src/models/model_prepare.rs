@@ -17,7 +17,7 @@ use std::sync::Arc;
 use super::lifecycle::LifecycleError;
 use super::model_ops::ModelOpError;
 use crate::engine::Model;
-use crate::memory::{ResidentGuard, ResourceLimits};
+use crate::memory::{ResidentGuard, ResourceLimits, SlotAdmission};
 
 /// How many contexts a load prepares, and how many ways its CPU threads
 /// are split (separate on purpose: plan v3 C).
@@ -77,8 +77,12 @@ pub(crate) fn admit_and_prepare(
     let mut guard = guard;
     let admitted = reserve(limits, &mut guard, total).map_err(ModelOpError::Lifecycle);
     let prepared = admitted.and_then(|()| {
+        // Provenance: the guard that now holds the slot bytes, or none.
+        let admission = guard
+            .as_ref()
+            .map_or_else(SlotAdmission::unlimited, SlotAdmission::reserved);
         model
-            .prepare_slots(n)
+            .prepare_slots(n, &admission)
             .map_err(|e| ModelOpError::Backend(e.to_string()))
     });
     if let Err(e) = prepared {

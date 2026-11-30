@@ -70,25 +70,56 @@ fn concurrent_leases_are_exclusive_and_the_extra_one_times_out() {
     assert!(pool.lease(NEVER, SHORT).is_ok());
 }
 
+/// Latency budget from stop *publication* to the lease returning: one 1 ms
+/// poll plus the ~16 ms Windows timer tick (plan v3 E), with scheduling slack.
+const STOP_BOUND: Duration = Duration::from_millis(50);
+
+/// Spin until `cond` holds; the 10 s cap only turns a hang into a failure.
+fn spin_until(cond: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !cond() {
+        assert!(start.elapsed() < Duration::from_secs(10), "never reached");
+        std::thread::yield_now();
+    }
+}
+
 #[test]
 fn a_stop_while_waiting_returns_within_the_platform_poll_bound() {
     let (items, _, _) = fakes(1, Duration::ZERO);
     let pool = SlotPool::new(items, None);
     let held = pool.lease(NEVER, SHORT).expect("held");
-    let stop = AtomicBool::new(false);
+    let (stop, checks, seen) = (
+        AtomicBool::new(false),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+    );
+    let published = std::sync::OnceLock::new();
+    let check = || {
+        checks.fetch_add(1, Ordering::SeqCst);
+        let raised = stop.load(Ordering::SeqCst);
+        seen.fetch_add(usize::from(raised), Ordering::SeqCst);
+        raised
+    };
     std::thread::scope(|s| {
         s.spawn(|| {
-            std::thread::sleep(Duration::from_millis(30));
+            // Wait-entry: the pool only consults `stop` once it has found no
+            // live slot and is about to wait, so one check proves the waiter
+            // is inside the wait loop. Time starts when the stop is published.
+            spin_until(|| checks.load(Ordering::SeqCst) >= 1);
+            published.set(Instant::now()).expect("published once");
             stop.store(true, Ordering::SeqCst);
         });
-        let raised = Instant::now();
-        let r = pool.lease(&|| stop.load(Ordering::SeqCst), Duration::from_secs(10));
+        let r = pool.lease(&check, Duration::from_secs(10));
+        let latency = published.get().expect("stop published").elapsed();
         assert_eq!(r.err(), Some(PoolError::Stopped));
-        // ~16 ms Windows timer tick (plan v3 E); 30 ms head start + 50 ms.
+        assert_eq!(
+            seen.load(Ordering::SeqCst),
+            1,
+            "returned on the first raised check"
+        );
         assert!(
-            raised.elapsed() < Duration::from_millis(80),
-            "{:?}",
-            raised.elapsed()
+            latency < STOP_BOUND,
+            "stop publication -> return took {latency:?}"
         );
     });
     drop(held);

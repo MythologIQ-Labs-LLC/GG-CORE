@@ -5,7 +5,7 @@
 //! (`generator_pool.rs`); speculative accessors live in
 //! `generator_speculative.rs` (Section 4 Razor).
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::engine::{
     GenerationResult, InferenceCapability, InferenceConfig, InferenceError, InferenceInput,
@@ -21,8 +21,10 @@ pub struct GgufGenerator {
     /// Prepared contexts, set exactly once before the model can be served.
     #[cfg(feature = "gguf")]
     pub(super) pool: std::sync::OnceLock<super::generator_pool::Pool>,
-    /// Prepared by a public, unadmitted constructor (plan v4 G).
-    pub(super) unreserved: AtomicBool,
+    /// Reservation provenance of the prepared contexts; unset when they were
+    /// prepared by the public, unadmitted [`Self::load`] (plan v4 G).
+    #[cfg(feature = "gguf")]
+    admission: std::sync::OnceLock<crate::memory::SlotAdmission>,
 }
 
 impl GgufGenerator {
@@ -35,14 +37,15 @@ impl GgufGenerator {
             inner: None,
             #[cfg(feature = "gguf")]
             pool: std::sync::OnceLock::new(),
-            unreserved: AtomicBool::new(false),
+            #[cfg(feature = "gguf")]
+            admission: std::sync::OnceLock::new(),
         }
     }
 
     /// Load a model and prepare `config.n_contexts` contexts **without**
-    /// memory admission (tests, unlimited embedding). A limits-bearing
-    /// lifecycle refuses the result; admitted loads use `load_unprepared`
-    /// followed by `Model::prepare_slots` after reserving (plan v4 §6).
+    /// memory admission (tests, unlimited embedding). It records no
+    /// admission, so every limits-bearing lifecycle refuses the result;
+    /// admitted loads go through `models::prepare_model_with_spec` (plan v4 §6).
     #[cfg(feature = "gguf")]
     pub fn load(
         model_id: String,
@@ -50,8 +53,7 @@ impl GgufGenerator {
         config: &super::GgufConfig,
     ) -> Result<Self, InferenceError> {
         let generator = Self::load_unprepared(model_id, path, config)?;
-        crate::engine::Model::prepare_slots(&generator, config.n_contexts as usize)?;
-        generator.unreserved.store(true, Ordering::SeqCst);
+        generator.prepare_pool(config.n_contexts as usize)?;
         Ok(generator)
     }
 
@@ -162,12 +164,24 @@ impl crate::engine::Model for GgufGenerator {
     }
 
     #[cfg(feature = "gguf")]
-    fn prepare_slots(&self, capacity: usize) -> Result<(), InferenceError> {
-        self.prepare_pool(capacity)
+    fn prepare_slots(
+        &self,
+        capacity: usize,
+        admission: &crate::memory::SlotAdmission,
+    ) -> Result<(), InferenceError> {
+        self.prepare_pool(capacity)?;
+        // `prepare_pool` succeeds once per instance, so this set cannot race.
+        let _ = self.admission.set(admission.clone());
+        Ok(())
     }
 
-    fn prepared_unreserved(&self) -> bool {
-        self.unreserved.load(Ordering::SeqCst)
+    #[cfg(feature = "gguf")]
+    fn slots_admitted_under(&self, limits: &crate::memory::ResourceLimits) -> bool {
+        self.pool.get().is_none()
+            || self
+                .admission
+                .get()
+                .is_some_and(|a| a.admitted_under(limits))
     }
 
     #[cfg(feature = "gguf")]

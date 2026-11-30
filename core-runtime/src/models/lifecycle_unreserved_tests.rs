@@ -23,8 +23,8 @@ impl Model for Unreserved {
     fn memory_usage(&self) -> usize {
         100
     }
-    fn prepared_unreserved(&self) -> bool {
-        true
+    fn slots_admitted_under(&self, _: &crate::memory::ResourceLimits) -> bool {
+        false
     }
     async fn infer(
         &self,

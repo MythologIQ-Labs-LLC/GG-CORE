@@ -1,7 +1,7 @@
 //! Real-model regressions for prepared, reused contexts (plan v4 tests
 //! 1-6, 8). Skip on an LFS pointer unless GG_CORE_REQUIRE_REAL_MODEL=1.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -128,17 +128,30 @@ fn a_cancel_while_waiting_for_a_lease_creates_nothing() {
     let pool = g.pool.get().expect("prepared").pool();
     let held = pool.lease(&|| false, MAX_LEASE_WAIT).expect("held");
     let flag = AtomicBool::new(false);
+    let checks = AtomicUsize::new(0);
     let before = contexts_created_here();
     std::thread::scope(|s| {
         s.spawn(|| {
-            std::thread::sleep(Duration::from_millis(50));
+            // Wait-entry: check 1 is setup; check 2 is the lease's first poll,
+            // taken only after it found no live slot. Publish the stop then.
+            let start = Instant::now();
+            while checks.load(Ordering::SeqCst) < 2 {
+                assert!(start.elapsed() < Duration::from_secs(10), "never waited");
+                std::thread::yield_now();
+            }
             flag.store(true, Ordering::SeqCst);
         });
-        let stop = || flag.load(Ordering::SeqCst);
+        let stop = || {
+            checks.fetch_add(1, Ordering::SeqCst);
+            flag.load(Ordering::SeqCst)
+        };
         let r = g
             .run_unary("waits", &greedy(4), Some(&stop))
             .expect("stopped");
-        assert_eq!(r.finish_reason, FinishReason::Cancelled);
+        assert_eq!(
+            (r.finish_reason, r.tokens_generated),
+            (FinishReason::Cancelled, 0)
+        );
     });
     assert_eq!(contexts_created_here(), before);
     drop(held);
