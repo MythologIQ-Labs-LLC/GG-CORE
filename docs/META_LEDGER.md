@@ -11629,3 +11629,21 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `7845eb655fac2b3584e3bacb4cc0a37dfa05d432c15c6f1e13d7f13d47d1aa5a`
 
 **Decision**: Source correction and regression controls staged. Linux OS primitive reproduced blocking old open and nonblocking refusal; compiled Rust tests NOT RUN (toolchain unavailable). No independent review, merge, native or release qualification. Renumber against actual integrated ledger before merge.
+
+---
+
+### Entry #217: VERIFY PREPARATION — mapped FIFO marker handling (#50)
+
+**Entry ID**: `693a778c2cba`
+**Timestamp**: 2026-11-30
+**Phase**: VERIFY PREPARATION
+**Author**: ChatGPT
+**Risk Grade**: L3 test-only
+
+**Content Hash** (SHA256 of core-runtime/src/models/loader_tests.rs): `a277dad9584f58d12bcc58b4810cdd013203b8e1a7d0829d58ec318edb808fc7`
+
+**Previous Hash**: `7845eb655fac2b3584e3bacb4cc0a37dfa05d432c15c6f1e13d7f13d47d1aa5a`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `693a778c2cba976f6c6e2e794c4ee292f9d231ed69477937dcd0aaa8ac8c0866`
+
+**Decision**: Static review corrected libtest marker matching to allow the test-name prefix, as in the existing custody mutation test. Require successful exact child exit and both markers. No compiled test execution; no qualification verdict.

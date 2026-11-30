@@ -138,11 +138,11 @@ mod mapped_fifo {
             .expect("start mapped FIFO child");
         let status = wait_bounded(&mut child);
         let output = std::fs::read_to_string(&log).unwrap();
-        assert!(output.lines().any(|line| line == REACHED), "{output}");
+        assert!(output.lines().any(|line| line.contains(REACHED)), "{output}");
         assert!(
             status.is_some_and(|status| status.success()),
             "mapping FIFO blocked or child failed: {output}"
         );
-        assert!(output.lines().any(|line| line == REFUSED), "{output}");
+        assert!(output.lines().any(|line| line.contains(REFUSED)), "{output}");
     }
 }
