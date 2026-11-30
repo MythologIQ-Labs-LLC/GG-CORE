@@ -42,10 +42,15 @@ fn other_limits() -> ResourceLimits {
 }
 
 fn loader_for(path: &std::path::Path) -> (ModelLoader, String) {
-    // The loader confines to a canonical base (its own path-confinement rule).
-    let base = std::fs::canonicalize(path.parent().expect("fixture dir")).expect("base");
-    let rel = path.file_name().and_then(|n| n.to_str()).expect("name");
-    (ModelLoader::new(base), rel.to_string())
+    // The loader confines to `<base>/models/`: base is the fixture's
+    // grandparent, and the request is the daemon-style `models/<file>`.
+    let absolute = std::env::current_dir().expect("cwd").join(path);
+    let base = absolute.parent().and_then(|d| d.parent()).expect("root");
+    let name = path.file_name().and_then(|n| n.to_str()).expect("name");
+    (
+        ModelLoader::new(base.to_path_buf()),
+        format!("models/{name}"),
+    )
 }
 
 fn refused<T: std::fmt::Debug>(r: Result<T, ModelOpError>) {

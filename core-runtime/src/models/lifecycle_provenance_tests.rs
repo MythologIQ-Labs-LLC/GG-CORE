@@ -141,9 +141,9 @@ async fn one_models_reservation_cannot_admit_another_models_slots() {
     let (lifecycle, limits) = setup(1_000);
     let (model_a, guard_a) = prepared(Some(&limits));
     let (model_b, guard_b) = prepared(Some(&limits));
-    refused(&lifecycle, Arc::clone(&model_b), guard_a).await;
-    drop(model_a);
-    drop((model_b, guard_b));
+    // B moves in as sole owner, so its refusal releases guard A at once.
+    refused(&lifecycle, model_b, guard_a).await;
+    drop((model_a, guard_b));
     assert_eq!(limits.current_memory(), 0);
 }
 
