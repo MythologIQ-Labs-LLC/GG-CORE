@@ -42,7 +42,8 @@ fn other_limits() -> ResourceLimits {
 }
 
 fn loader_for(path: &std::path::Path) -> (ModelLoader, String) {
-    let base = path.parent().expect("fixture dir").to_path_buf();
+    // The loader confines to a canonical base (its own path-confinement rule).
+    let base = std::fs::canonicalize(path.parent().expect("fixture dir")).expect("base");
     let rel = path.file_name().and_then(|n| n.to_str()).expect("name");
     (ModelLoader::new(base), rel.to_string())
 }
@@ -76,7 +77,7 @@ fn public_unadmitted_constructors_are_refused_under_limits() {
         assert!(matches!(r, Err(LifecycleError::LoadFailed(_))), "{r:?}");
 
         let manual = GgufGenerator::load_unprepared("b".into(), path, &cfg()).expect("weights");
-        Model::prepare_slots(&manual, 1, &SlotAdmission::unlimited()).expect("prepared");
+        Model::prepare_slots(&manual, 1, SlotAdmission::unlimited()).expect("prepared");
         let r = lifecycle
             .load("b".into(), meta("b", 0), Arc::new(manual))
             .await;
@@ -109,6 +110,14 @@ fn only_the_lifecycle_limits_admit_a_prepared_model() {
         refused(register_prepared(&lifecycle, prepare(None, "none")).await);
         refused(register_prepared(&lifecycle, prepare(Some(&other), "other")).await);
         assert_eq!((limits.current_memory(), other.current_memory()), (0, 0));
+
+        // Detached: the real generator's admission names only its own guard,
+        // never another in-limits reservation or none.
+        let own = prepare(Some(&limits), "swap");
+        let swapped = limits.reserve_resident(1).expect("swap");
+        assert!(!own.model.slots_admitted_by(Some(&swapped)));
+        assert!(!own.model.slots_admitted_by(None));
+        drop((own, swapped));
 
         let own = prepare(Some(&limits), "own");
         let bytes = own.model.memory_usage();

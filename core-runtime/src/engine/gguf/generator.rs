@@ -167,21 +167,18 @@ impl crate::engine::Model for GgufGenerator {
     fn prepare_slots(
         &self,
         capacity: usize,
-        admission: &crate::memory::SlotAdmission,
+        admission: crate::memory::SlotAdmission,
     ) -> Result<(), InferenceError> {
         self.prepare_pool(capacity)?;
         // `prepare_pool` succeeds once per instance, so this set cannot race.
-        let _ = self.admission.set(admission.clone());
+        let _ = self.admission.set(admission);
         Ok(())
     }
 
     #[cfg(feature = "gguf")]
-    fn slots_admitted_under(&self, limits: &crate::memory::ResourceLimits) -> bool {
+    fn slots_admitted_by(&self, reservation: Option<&crate::memory::ResidentGuard>) -> bool {
         self.pool.get().is_none()
-            || self
-                .admission
-                .get()
-                .is_some_and(|a| a.admitted_under(limits))
+            || reservation.is_some_and(|g| self.admission.get().is_some_and(|a| a.held_by(g)))
     }
 
     #[cfg(feature = "gguf")]

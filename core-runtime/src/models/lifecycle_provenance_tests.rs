@@ -1,15 +1,17 @@
 //! Negative controls for reservation provenance (#226 finding 2), with a
 //! fake that keeps its `SlotAdmission` exactly as `GgufGenerator` does.
+//! Forgery and replay (`Clone`) are compile-time refusals: see the
+//! `compile_fail` doctests on `memory::SlotAdmission`.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use super::super::super::resident_tests::{meta, setup};
-use super::super::super::LifecycleError;
+use super::super::super::{LifecycleError, ModelLifecycle};
 use crate::engine::{
     InferenceCapability, InferenceConfig, InferenceError, InferenceInput, InferenceOutput, Model,
 };
-use crate::memory::{ResourceLimits, ResourceLimitsConfig, SlotAdmission};
+use crate::memory::{ResidentGuard, ResourceLimits, ResourceLimitsConfig, SlotAdmission};
 use crate::models::admit_and_prepare;
 
 const SIZE: usize = 100;
@@ -35,17 +37,14 @@ impl Model for Slotted {
     fn prepared_slot_bytes(&self) -> Option<usize> {
         Some(SLOT)
     }
-    fn prepare_slots(&self, n: usize, admission: &SlotAdmission) -> Result<(), InferenceError> {
+    fn prepare_slots(&self, n: usize, admission: SlotAdmission) -> Result<(), InferenceError> {
         self.prepared.store(n, Ordering::SeqCst);
-        let _ = self.admission.set(admission.clone());
+        let _ = self.admission.set(admission);
         Ok(())
     }
-    fn slots_admitted_under(&self, limits: &ResourceLimits) -> bool {
+    fn slots_admitted_by(&self, reservation: Option<&ResidentGuard>) -> bool {
         self.prepared.load(Ordering::SeqCst) == 0
-            || self
-                .admission
-                .get()
-                .is_some_and(|a| a.admitted_under(limits))
+            || reservation.is_some_and(|g| self.admission.get().is_some_and(|a| a.held_by(g)))
     }
     async fn infer(
         &self,
@@ -70,55 +69,82 @@ fn other_limits() -> ResourceLimits {
     })
 }
 
-fn slotted() -> Arc<dyn Model> {
-    Arc::new(Slotted::default())
+/// A slotted model prepared (two slots) under `limits`, with its guard.
+fn prepared(limits: Option<&ResourceLimits>) -> (Arc<dyn Model>, Option<ResidentGuard>) {
+    admit_and_prepare(Arc::new(Slotted::default()), limits, None, 2).expect("prepare")
 }
 
-fn assert_refused<T: std::fmt::Debug>(r: Result<T, LifecycleError>) {
+async fn refused(lc: &ModelLifecycle, model: Arc<dyn Model>, guard: Option<ResidentGuard>) {
+    let r = lc
+        .load_reserved("m".into(), meta("m", 100), model, guard)
+        .await;
     assert!(matches!(r, Err(LifecycleError::LoadFailed(_))), "{r:?}");
+    assert!(!lc.is_loaded("m").await);
 }
 
 /// `prepare_model_with_spec(None, ..)` core: slots prepared with no limits.
 #[tokio::test(flavor = "current_thread")]
 async fn slots_prepared_without_limits_are_refused_under_limits() {
     let (lifecycle, limits) = setup(1_000);
-    let (model, guard) = admit_and_prepare(slotted(), None, None, 2).expect("unlimited prepare");
+    let (model, guard) = prepared(None);
     assert!(guard.is_none());
-    assert_refused(
-        lifecycle
-            .load_reserved("m".into(), meta("m", 100), model, None)
-            .await,
+    refused(&lifecycle, model, None).await;
+    let late = limits
+        .reserve_resident(SIZE + 2 * SLOT)
+        .expect("after the fact");
+    refused(&lifecycle, prepared(None).0, Some(late)).await;
+    assert_eq!(
+        limits.current_memory(),
+        0,
+        "nothing charged after allocation"
     );
-    assert_eq!(limits.current_memory(), 0, "nothing charged after the fact");
-    assert!(!lifecycle.is_loaded("m").await);
 }
 
 /// Slots reserved against other limits never satisfy this lifecycle, with
-/// or without that foreign reservation passed in.
+/// the foreign reservation or without it.
 #[tokio::test(flavor = "current_thread")]
 async fn slots_reserved_against_other_limits_are_refused() {
     let (lifecycle, limits) = setup(1_000);
     let other = other_limits();
-    let (model, guard) = admit_and_prepare(slotted(), Some(&other), None, 2).expect("prepare");
+    let (model, guard) = prepared(Some(&other));
     assert_eq!(other.current_memory(), SIZE + 2 * SLOT);
-    assert_refused(
-        lifecycle
-            .load_reserved("m".into(), meta("m", 100), model, guard)
-            .await,
-    );
+    refused(&lifecycle, model, guard).await;
     assert_eq!(
         other.current_memory(),
         0,
-        "foreign reservation returned with the model"
+        "foreign charge returned with the model"
     );
-    let (model, guard) = admit_and_prepare(slotted(), Some(&other), None, 2).expect("prepare");
-    drop(guard); // the foreign charge is gone; the admission still names `other`
-    assert_refused(
-        lifecycle
-            .load_reserved("m".into(), meta("m", 100), model, None)
-            .await,
-    );
+    let (model, guard) = prepared(Some(&other));
+    drop(guard);
+    refused(&lifecycle, model, None).await;
     assert_eq!((limits.current_memory(), other.current_memory()), (0, 0));
+}
+
+/// Detachment: once the reservation that admitted the slots is dropped or
+/// swapped for another in-limits guard, the admission matches nothing.
+#[tokio::test(flavor = "current_thread")]
+async fn a_dropped_or_swapped_reservation_detaches_the_admission() {
+    let (lifecycle, limits) = setup(1_000);
+    let (model, guard) = prepared(Some(&limits));
+    drop(guard);
+    refused(&lifecycle, model, None).await;
+    let (model, guard) = prepared(Some(&limits));
+    let swapped = limits.reserve_resident(SIZE + 2 * SLOT).expect("swap");
+    drop(guard);
+    refused(&lifecycle, model, Some(swapped)).await;
+    assert_eq!(limits.current_memory(), 0);
+}
+
+/// Reuse: model A's admitted reservation cannot carry model B's slots.
+#[tokio::test(flavor = "current_thread")]
+async fn one_models_reservation_cannot_admit_another_models_slots() {
+    let (lifecycle, limits) = setup(1_000);
+    let (model_a, guard_a) = prepared(Some(&limits));
+    let (model_b, guard_b) = prepared(Some(&limits));
+    refused(&lifecycle, Arc::clone(&model_b), guard_a).await;
+    drop(model_a);
+    drop((model_b, guard_b));
+    assert_eq!(limits.current_memory(), 0);
 }
 
 /// A pre-load reservation charged to other limits is refused even for a
@@ -127,13 +153,9 @@ async fn slots_reserved_against_other_limits_are_refused() {
 async fn a_foreign_weights_reservation_is_refused() {
     let (lifecycle, limits) = setup(1_000);
     let other = other_limits();
-    let (model, _) = admit_and_prepare(slotted(), Some(&other), None, 0).expect("no slots");
+    let weights = Arc::new(Slotted::default());
     let foreign = other.reserve_resident(SIZE).expect("foreign");
-    assert_refused(
-        lifecycle
-            .load_reserved("m".into(), meta("m", 100), model, Some(foreign))
-            .await,
-    );
+    refused(&lifecycle, weights, Some(foreign)).await;
     assert_eq!((limits.current_memory(), other.current_memory()), (0, 0));
 }
 
@@ -141,7 +163,7 @@ async fn a_foreign_weights_reservation_is_refused() {
 #[tokio::test(flavor = "current_thread")]
 async fn slots_reserved_against_the_lifecycle_limits_register() {
     let (lifecycle, limits) = setup(1_000);
-    let (model, guard) = admit_and_prepare(slotted(), Some(&limits), None, 2).expect("prepare");
+    let (model, guard) = prepared(Some(&limits));
     lifecycle
         .load_reserved("m".into(), meta("m", 100), model, guard)
         .await
@@ -151,15 +173,19 @@ async fn slots_reserved_against_the_lifecycle_limits_register() {
     assert_eq!(limits.current_memory(), 0);
 }
 
-/// An admission outlives nothing: once its limits are gone it matches none.
+/// Identity, not limits or size: an admission matches only its own guard,
+/// through a resize, and never after that guard is gone.
 #[test]
-fn an_admission_never_matches_other_or_dropped_limits() {
-    let a = other_limits();
-    let guard = a.reserve_resident(1).expect("reserve");
-    let admission = SlotAdmission::reserved(&guard);
-    assert!(admission.admitted_under(&a) && admission.admitted_under(&a.clone()));
-    assert!(!admission.admitted_under(&other_limits()));
-    assert!(!SlotAdmission::unlimited().admitted_under(&a));
-    drop((guard, a));
-    assert!(!admission.admitted_under(&other_limits()));
+fn an_admission_matches_only_its_own_live_reservation() {
+    let limits = other_limits();
+    let mut own = limits.reserve_resident(10).expect("own");
+    let twin = limits.reserve_resident(10).expect("twin");
+    let admission = SlotAdmission::reserved(&own);
+    own.resize(40).expect("resize keeps identity");
+    assert!(admission.held_by(&own));
+    assert!(!admission.held_by(&twin));
+    assert!(!SlotAdmission::unlimited().held_by(&own));
+    drop(own);
+    let after = limits.reserve_resident(10).expect("after");
+    assert!(!admission.held_by(&after) && !admission.held_by(&twin));
 }

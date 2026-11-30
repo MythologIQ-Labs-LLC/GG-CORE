@@ -2,12 +2,12 @@
 //!
 //! A limits-bearing lifecycle registers a model only when every byte it
 //! already holds was admitted against *its* limits before allocation:
-//! - prepared slots must carry a [`crate::memory::SlotAdmission`] issued
-//!   under exactly these limits (refuses the public unadmitted
-//!   `GgufGenerator::load`, `load_unprepared` + `prepare_slots` outside the
-//!   crate, and `prepare_model_with_spec(None, ..)`);
 //! - a pre-load reservation must be charged to these same limits, or this
-//!   lifecycle's budget would never see the model.
+//!   lifecycle's budget would never see the model;
+//! - prepared slots must carry a [`crate::memory::SlotAdmission`] issued
+//!   from exactly the reservation being registered (refuses the public
+//!   unadmitted `GgufGenerator::load`, `load_unprepared` + `prepare_slots`,
+//!   `prepare_model_with_spec(None, ..)`, and a dropped or swapped guard).
 //!
 //! Charging the budget *after* allocation is not admission: the refusal is
 //! explicit, so the caller loads through `models::prepare_model_with_spec`
@@ -30,11 +30,12 @@ pub(super) fn check(
     let Some(limits) = limits else {
         return Ok(()); // unaccounted lifecycle: nothing to bypass
     };
-    if model.is_some_and(|m| !m.slots_admitted_under(limits)) {
-        return Err(LifecycleError::LoadFailed(UNADMITTED_SLOTS.into()));
-    }
     if guard.is_some_and(|g| !g.belongs_to(limits)) {
         return Err(LifecycleError::LoadFailed(FOREIGN_RESERVATION.into()));
+    }
+    // The slots' admission must name this exact (now in-limits) guard.
+    if model.is_some_and(|m| !m.slots_admitted_by(guard)) {
+        return Err(LifecycleError::LoadFailed(UNADMITTED_SLOTS.into()));
     }
     Ok(())
 }

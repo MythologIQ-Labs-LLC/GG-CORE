@@ -82,7 +82,7 @@ pub(crate) fn admit_and_prepare(
             .as_ref()
             .map_or_else(SlotAdmission::unlimited, SlotAdmission::reserved);
         model
-            .prepare_slots(n, &admission)
+            .prepare_slots(n, admission)
             .map_err(|e| ModelOpError::Backend(e.to_string()))
     });
     if let Err(e) = prepared {

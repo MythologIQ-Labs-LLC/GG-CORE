@@ -37,3 +37,50 @@
 - **R5 timing:** the S3 trace is emitted before the reset in the lease drop.
 - **Leases in the daemon:** daemon leases stay within the concurrency slots.
 - **Resident release:** it still waits for the last `Arc<dyn Model>`.
+
+## Post-qualification findings (2026-11-30)
+
+The `8f0e267` qualification (gate, N7 R1-R8 on the second, contention-free attempt, probes) is kept as **historical evidence**. It does not cover the corrections below.
+
+**Condition 4 is satisfied.** On 2026-11-30 the owner accepted the worker-binding interpretation: exclusive prepared-context leases, with capacity equal to the worker-loop count and no static worker affinity.
+
+### Finding 1: macOS wait-cancel timing oracle (test-only)
+
+- **Failure:** hosted macOS job 141930234211 failed `a_stop_while_waiting_returns_within_the_platform_poll_bound` at 102.56 ms.
+- **Cause:** the test started its clock before a 30 ms sleep on another thread, so that thread's oversleep counted against the 80 ms bound. It measured the scheduler, not the pool.
+- **Correction:** time now starts when the stop is actually published. Publication happens only after the waiter is confirmed inside the lease loop; its first stop check proves that. The bound is the same 50 ms net budget.
+- **New assertion:** the lease returns on the first check that observes the stop.
+- **Real-model test:** the wait-cancel test publishes only after wait entry too.
+- **Unchanged:** production code and N7 thresholds.
+
+### Finding 2: reservation provenance (admission defect, confirmed)
+
+- **Bypassing paths:** public `GgufGenerator::load_unprepared` + `Model::prepare_slots`, and `prepare_model_with_spec(None)` followed by `register_prepared` into a limits-bearing lifecycle.
+- **What went wrong:** both left `prepared_unreserved()` false, so the lifecycle accepted contexts allocated *before* any reservation and charged them afterwards. This broke I2.
+- **Related gap:** a pre-load reservation charged to *other* limits was also accepted, so the lifecycle's own budget never saw the model.
+- **Correction:**
+  - The opt-in flag is replaced by a crate-issued `memory::SlotAdmission`, which `Model::prepare_slots` takes **by value** and the backend keeps.
+  - The admitted load path issues it from the exact `ResidentGuard` that holds the slot bytes, after resizing that guard to cover the pool.
+  - A limits-bearing lifecycle (`lifecycle_provenance.rs`) refuses:
+    - a reservation charged to other limits;
+    - prepared slots whose admission is not held by exactly the guard being registered.
+- **Properties verified:**
+  - **Unforgeable:** private fields and only `pub(crate)` constructors. A `compile_fail` doctest shows outside code cannot call `SlotAdmission::unlimited()`.
+  - **Not replayable:** not `Clone` or `Copy`, and consumed by `prepare_slots`. A `compile_fail` doctest shows `.clone()` is refused. Model A's reservation cannot admit model B's slots.
+  - **Not detachable:** it matches its guard by identity (a per-reservation `Arc` token), not by limits or size. A resize keeps the identity. Dropping the guard, or swapping in another guard from the same limits, leaves an admission that matches nothing. `Weak` keeps the token allocation alive, so its address cannot be reused.
+- **Negative controls:**
+  - Fake model (`lifecycle_provenance_tests.rs`):
+    - prepared without limits, including with a reservation taken after allocation;
+    - prepared against foreign limits, with or without the foreign guard;
+    - a dropped or swapped reservation;
+    - model A's reservation carrying model B's slots;
+    - a foreign weights reservation;
+    - admission identity through a resize and after drop.
+  - Real GGUF (`lifecycle_provenance_real_tests.rs`):
+    - public `load`;
+    - `load_unprepared` + `prepare_slots`;
+    - `prepare_model_with_spec(None)`;
+    - `prepare_model_with_spec(other)`;
+    - the real generator's admission refusing a swapped guard and no guard.
+  - Positive control: the lifecycle's own limits register the model and release it fully.
+- **Evidence:** the VM check of the first correction (`3402399`) caught a fixture-path error in the new real test (the loader's base path was not canonical) before qualification. The re-run is recorded with the corrected head's qualification.
