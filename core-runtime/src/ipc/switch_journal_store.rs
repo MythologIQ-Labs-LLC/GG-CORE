@@ -39,7 +39,9 @@ const FORMAT_VERSION: u8 = 1;
 
 #[path = "switch_journal_read.rs"]
 mod read;
-pub(super) use read::{read_journal, Loaded, MAX_FILE_BYTES, MAX_LINE_BYTES};
+#[cfg(test)]
+pub(super) use read::MAX_FILE_BYTES;
+pub(super) use read::{read_journal, MAX_LINE_BYTES};
 
 #[path = "switch_journal_store_os.rs"]
 mod os;

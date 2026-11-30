@@ -147,7 +147,6 @@ fn onnx_embedder_as_any_downcasts_to_concrete() {
 #[test]
 fn dispatch_uses_the_graph_declared_embedding_width() {
     use crate::engine::onnx::{load_onnx_model, OnnxConfig, OnnxEmbedder};
-    use crate::engine::Model;
 
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/models/onnx/tiny-embedder/model.onnx");

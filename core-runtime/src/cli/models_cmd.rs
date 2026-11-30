@@ -65,8 +65,8 @@ pub fn format_models(response: &ModelsListResponse) -> String {
     let rule = "-".repeat(TABLE_WIDTH);
     let _ = writeln!(
         out,
-        "{:<30} {:<12} {:>14} {:>12} {:>12} {:>10}  {}",
-        "NAME", "STATE", "MEMORY (MB)", "REQUESTS", "AVG LAT (ms)", "HANDLE", "ID"
+        "{:<30} {:<12} {:>14} {:>12} {:>12} {:>10}  ID",
+        "NAME", "STATE", "MEMORY (MB)", "REQUESTS", "AVG LAT (ms)", "HANDLE"
     );
     let _ = writeln!(out, "{rule}");
     for m in &response.models {
