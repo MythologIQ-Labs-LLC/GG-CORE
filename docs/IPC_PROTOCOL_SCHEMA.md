@@ -154,6 +154,7 @@ All sessions begin with a handshake exchange:
   "models": [
     {
       "handle_id": 1,
+      "model_id": "local-model",
       "name": "phi-3-mini",
       "format": "gguf",
       "size_bytes": 2147483648,
@@ -170,8 +171,9 @@ All sessions begin with a handshake exchange:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| handle_id | u64 | Internal model handle |
-| name | string | Model identifier |
+| handle_id | u64 | Internal model handle (the `expected_handle` of a cold switch) |
+| model_id | string, optional | Lifecycle model ID (the `from_id` of a cold switch). Additive (WS2): sent only to authenticated sessions and only for loaded (not unloading) models; absent from older daemons. It differs from `name` when a model was loaded with an explicit ID. |
+| name | string | Display name (the model file stem) |
 | format | string | Model format (gguf, onnx) |
 | size_bytes | u64 | File size on disk |
 | memory_bytes | u64 | Runtime memory usage |
@@ -337,13 +339,34 @@ The model-switch implementation introduced on `feat/v1-switch-ipc-20261114-no-ci
 { "type": "model_switch_status_response",
   "operation_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "phase": "loaded_unverified", "ready": false, "from_id": "a", "to_id": "b",
-  "to_handle": 43,
-  "detail": "registered; task-specific inference readiness is not yet verified" }
+  "to_handle": 43, "to_backend": "onnx", "to_capabilities": ["embedding"],
+  "detail": "registered; target backend onnx; capabilities embedding; task-specific inference readiness is not yet verified" }
 ```
+
+**Target profile (WS2, additive):** with `loaded_unverified` the status also carries `to_backend` (`gguf` or `onnx`, the backend the canonical loader selected for exactly the verified bytes) and `to_capabilities` (the tasks the loaded target serves). A switch may change the served task, for example from GGUF text generation to an ONNX embedder; these fields, repeated in `detail`, make that explicit. Both are optional and omitted in every other phase, so older clients still parse the response and newer clients still parse an older daemon's.
 
 **Status phases:** `running`, `refused`, `release_pending`, `loaded_unverified`, `rolled_back_unverified`, `rollback_failed`, `unknown`. **No phase presently means operationally ready.** In particular, `loaded_unverified` is not `switched/ready`; a bounded real task-appropriate smoke inference and serving admission/readiness gating are release blockers. Do not market or script this as a completed supported model switch.
 
-**Retry and bounds:** repeating an identical operation ID and request returns the existing status without a second switch; a conflicting payload returns 409. A 64-record journal refuses when full (429), retains active records, and expires completed status after ten minutes. The journal is process-local, so after daemon restart a missing operation returns 404 and the client must reconcile models/release state, **not blindly retry a transition**. An invalid operation ID or oversized wait returns 400; no handshake returns 401. A status lookup returns 404 for unknown/expired IDs. `release_wait_ms` must be between 1 and 120000 inclusive.
+**Retry and bounds:** repeating an identical operation ID and request returns the existing status without a second switch; a conflicting payload returns 409. A 64-record journal refuses when full (429), retains active records, and expires completed status after ten minutes; an expired ID stays consumed (409). An invalid operation ID or oversized wait returns 400; no handshake returns 401. A status lookup returns 404 for unknown/expired IDs. `release_wait_ms` must be between 1 and 120000 inclusive. The release policy is not on the wire: the daemon always unloads the source and then waits for its release (an expired wait is `release_pending`).
+
+**Restart (WS2, conservative replay):** the daemon keeps the journal in `<base_path>/state/switch-journal.log` (owner-only; one SHA-256-checked record per line; a record that fails its digest is skipped with a security warning). An admission is written durably *before* the switch starts and every outcome after it. After a daemon restart:
+- a persisted operation's status is returned, not 404, and its ID can never start another switch (repeat: the persisted status; different payload or expired: 409);
+- an operation that was still `running` is **never re-executed**: it reads terminal `unknown` with detail `interrupted by daemon restart; not re-executed; verify loaded models`. The client must check `models_request` (loaded and unloading instances). The daemon does **not** reload the source model automatically after a restart; that is an open owner decision;
+- the ten-minute TTL, the 64-record bound and the tombstone bound are kept across restarts (wall-clock completion time is persisted).
+
+If the state directory cannot be created, read or compacted at startup, the daemon still starts but refuses new switches with **503** (a consumed ID could otherwise be reused after the next restart); loads, unloads and inference are unaffected. Embedded (FFI/Python) runtimes that never restore the journal keep the process-local journal. The SHA-256 detects corruption and torn writes; it is not authentication against someone who can write the daemon's state directory.
+
+**CLI (`gg-core-cli models switch` / `switch-status`):** `models switch <from_id> <expected_handle> <to_path> <to_id> [--wait-ms N] [--operation-id HEX64]` generates the operation ID from the OS CSPRNG when none is given and prints it before sending, then polls status on fresh authenticated sessions (bounded total wait) until the phase is not `running`. `models switch-status <operation_id> [--wait-ms N]` reads one status, or polls up to N ms. `models list` shows `HANDLE` and `ID` columns for the arguments. Exit codes:
+
+| Exit | Meaning |
+|------|---------|
+| 0 | `loaded_unverified` (target registered; readiness not verified) |
+| 1 | `refused`, or a protocol/authentication error (including 404/409/429/503) |
+| 3 | connection failure or timeout, or still `running` when the client stopped waiting |
+| 4 | `release_pending` (source unloaded, target not loaded; no model serves) |
+| 5 | `rolled_back_unverified` (target failed; source restored from its verified bytes) |
+| 6 | `rollback_failed` (target failed; source not restored) |
+| 7 | `unknown` (for example interrupted by a daemon restart) |
 
 A client must not treat a missing response as proof the operation was cancelled: the daemon completes an admitted switch independently. This path does not add HTTP, cloud authority or a new model-loader implementation.
 

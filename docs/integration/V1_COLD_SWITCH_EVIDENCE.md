@@ -70,3 +70,44 @@
 - Repeated-cycle handle stability.
 - Linux and macOS.
 - GPU.
+
+## WS2 completion (2026-11-30)
+
+> **Status: source only. Nothing in this section is compiled, tested or qualified yet.** The authoring host's WDAC policy blocks Cargo build scripts, so the code below was written and `cargo fmt`-formatted only. It must be built, linted and tested in the offline qualification VM before any claim rests on it. No results are reported here.
+
+**Branch:** `ws2/switch-completion-20261130`, from draft PR #211 head `50069a7b` merged with #226 corrected head `a364be4a` (worker-owned reusable GGUF contexts, `SlotAdmission` provenance).
+
+**Merge with #226.** #226 owns admission, preparation and lifecycle provenance; #211 owns switching. The switch target loader (`CanonicalPreparer`) now calls `prepare_model_with_spec(PoolSpec::daemon(workers))` explicitly, so B's prepared contexts carry a `SlotAdmission` issued from B's own reservation and B's registration under limits passes `lifecycle_provenance::check` unchanged. Rollback restores A through the same preparer and the same check.
+
+### Implemented
+1. **Authenticated CLI switching.** `gg-core-cli models switch <from_id> <expected_handle> <to_path> <to_id> [--wait-ms N] [--operation-id HEX64]` and `models switch-status <operation_id> [--wait-ms N]` (`cli/models_switch_cmd.rs` and sidecars). They use `CORE_AUTH_TOKEN` through the existing authenticated client; `to_path` stays daemon-relative and is validated server-side. Without `--operation-id` the CLI draws 32 bytes from the OS CSPRNG (`rand::rngs::OsRng`, already a dependency) and prints the ID before sending. It then polls on fresh authenticated sessions, within a bounded total wait (two release waits plus two load budgets), until the phase is not `running`. Exit codes: 0 `loaded_unverified`; 1 `refused` or a protocol/auth error; 3 connection/timeout or still running; 4 `release_pending`; 5 `rolled_back_unverified`; 6 `rollback_failed`; 7 `unknown`. `models list` now shows `HANDLE` and `ID` columns (appended after the historical ones), and the listing carries an additive `model_id` for authenticated sessions, because the display name is the file stem and can differ from the ID a switch needs.
+2. **GGUF→ONNX transitions, reported truthfully.** No refusal was added: a task change is an intended capability. `ModelSource` records the backend the canonical plan selected for the verified bytes; the switch outcome carries a `TargetProfile` (backend plus `Model::capabilities()` of exactly the registered instance). The status response gains optional `to_backend` and `to_capabilities`, also stated in `detail`. Both are omitted in every other phase; a compatibility test parses new responses with the pre-WS2 shape and old responses with the new type.
+3. **Rollback.** The automatic restore-from-verified-source semantics are unchanged. No new rollback policy; `DrainBeforeUnload` is still not selectable.
+4. **Conservative restart replay.** The journal persists to `<base_path>/state/switch-journal.log` (owner-only directory, one `<sha256> <json>` record per line). At startup, before preload and before the process sandbox, `Runtime::restore_switch_journal` (called once from `runtime_init::preload_models`) reads the file, skips records that fail their digest with a `gg_core::security` warning, turns every operation persisted as `running` into terminal `unknown` with detail "interrupted by daemon restart; not re-executed; verify loaded models", converts expired records to tombstones, keeps the 64-record, 10-minute TTL and 1024-tombstone bounds, and compacts by temp file + fsync + rename. Afterwards each admission is appended **before** the switch starts and each outcome after it, through a handle opened `O_APPEND|O_DSYNC` (`FILE_FLAG_WRITE_THROUGH` on Windows). This matters on Linux: the qualified seccomp allowlist has no `fsync`, `rename` or `mkdir`, so those run only before the sandbox, and the allowlist is **not** widened. Status lookups after a restart return the persisted status, not 404; a reused ID is refused (409). Nothing is ever re-executed. If the state cannot be restored, the daemon still starts and refuses new switches with 503.
+
+### Tests added (not yet run)
+- **CLI** (`cli/models_switch_cmd_tests.rs`): argument parsing (arity, handle, wait bounds, repeated and unknown flags), no release-policy option, operation-ID validation, CSPRNG IDs, `switch-status` parsing, phase → exit code and wire name for every phase, status identity check, poll budget, and the `flag_u64` contract moved out of `main.rs`. `models list` table test for the HANDLE and ID columns.
+- **Cross-backend, model-free** (`models/transition_backend_tests.rs`): GGUF→ONNX→GGUF reports each target's backend and capabilities and returns the budget; an ONNX target load failure restores the GGUF source; an ONNX target failing its registration check is retired before the GGUF source returns; a GGUF source rewritten on disk during an ONNX switch ends `rollback_failed` with `SOURCE_CHANGED` and loads nothing.
+- **Cross-backend, real model** (`models/transition_cross_backend_real_tests.rs`, `#[cfg(all(test, feature = "gguf", feature = "onnx"))]`): the Qwen GGUF fixture (via `engine::gguf::test_fixture`) to the committed tiny ONNX embedder (`tests/fixtures/models/onnx/tiny-embedder`, with a generated model-specific manifest and sha256) and back, then a broken ONNX target that must restore the GGUF source. Skips cleanly without either fixture; `GG_CORE_REQUIRE_REAL_MODEL=1` makes a missing GGUF fail.
+- **S9 policy**: the IPC conversion and `ColdSwitchRequest::operator` always use `UnloadThenWait`; the wire request has no policy field; an operator request with an expired wait ends `release_pending`.
+- **Restart** (`ipc/switch_journal_store_tests.rs`, `ipc/switch_reconcile_tests.rs`, `ipc/switch_reconcile_handler_tests.rs`): line integrity and torn writes, file bounds, owner-only modes (Unix), persistence round trip, a tampered record rejected, interrupted → `unknown` (exit 7) and never re-admitted, tombstones surviving two restarts, TTL measured across the restart, capacity across restart, 503 when the state directory cannot be restored, and through the handler a reused ID refused with 409 while the persisted status is served instead of 404.
+
+### S9 status: still owner-gated
+S9 (#137: "held A stream with release_wait_ms=1000: B never loaded and A serves afterwards") passes only under `DrainBeforeUnload`, which the owner has not authorized. `ReleasePolicy::UnloadThenWait` stays the default and the only policy reachable from IPC, the CLI, config or the environment. Under it, S9's scenario ends `release_pending` (no model serves until an explicit load), as the new tests pin.
+
+### Open owner question: auto-restore of A after a restart
+After a daemon restart an interrupted switch is reported `unknown` and nothing is reloaded. Whether the daemon should instead reload A automatically from its recorded, re-hashed source (when A is not loaded and B is not registered) is an owner decision. It is not implemented and not a default. Trade-off: auto-restore shortens the outage, but it acts on stale intent across a restart and could load a model the operator has since replaced.
+
+### Known limits
+- The journal's SHA-256 detects corruption and torn appends; it does not authenticate against anyone who can write the daemon's state directory.
+- Durability of a record's directory entry on first creation relies on the pre-sandbox compaction (`fsync` of the directory, best effort on Unix).
+- Once 1024 consumed IDs are tombstoned, new switches are refused (429) across restarts until an operator removes the state file; this is the existing in-memory bound made durable.
+- A record skipped for a failed digest loses its tombstone, so that one ID could be admitted again.
+
+### Still not established
+- Compiled and tested behaviour of everything in this section.
+- Real GGUF↔ONNX switching (the real-model test exists but has not run).
+- The CLI end to end against a packaged daemon, and restart replay against a real daemon restart.
+- Journal appends under the Linux seccomp daemon (`O_DSYNC` `write` only, by design).
+- 1, 4 and 8 concurrent clients during a switch; repeated-cycle handle stability.
+- Linux and macOS; GPU.
