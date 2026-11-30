@@ -11585,3 +11585,24 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `fa9dc7189ef5bb65036ea9fcf3b4997710f7c9d01a80fe2ee9755c9a986a8805`
 
 **Decision**: First Helm run 46308824759 failed with unbound variable cpu at line 19 of the matrix. The connector-side string replacement incorrectly interpreted five regex end anchors as replacement metacharacters, damaging test arguments. Restore exact intended anchored assertions by literal slicing; production guard and negative cases unchanged. Prior failure retained, fresh Helm and benchmark checks required. No release GO.
+
+---
+
+### Entry #215: GATE TRIBUNAL — mapped model custody (#50)
+
+**Entry ID**: `bd4a8aef090a`
+**Timestamp**: 2026-11-30
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L3
+**Verdict**: PASS
+
+**Target**: `f80efc4b633139710006c300e04f245753b7b5a3`, plan SHA256 `44e2cdadbcf22be4ff916f9b0b8c20e15d7bf2a485f4fdda57bc7a9c0fa1baff`.
+
+**Content Hash** (SHA256 of report): `8ae98c524922f5970b3bb95c81f787ad3d3813fe5afbf1681f86edd94a619118`
+
+**Previous Hash**: `fa9dc7189ef5bb65036ea9fcf3b4997710f7c9d01a80fe2ee9755c9a986a8805`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `bd4a8aef090a79df52485d2d155a66589b1fbf1051dbcc0abca0dda9008197fa`
+
+**Decision**: Scope-limited implementation allowed; prospective #314-based ledger only. Independent review and compiled regressions required. Report docs/integration/V1_MAPPED_MODEL_CUSTODY_AUDIT.md. No release GO.
