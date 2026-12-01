@@ -136,3 +136,40 @@ After a daemon restart the daemon **never** restores model A automatically and *
 - Journal appends under the Linux seccomp daemon (`O_DSYNC` `write` only, by design).
 - 1, 4 and 8 concurrent clients during a switch; repeated-cycle handle stability.
 - Linux and macOS; GPU.
+
+## WS2 VM qualification (2026-12-01, `ggcore-qual`, offline Windows Server 2025)
+
+Development checks on `0e67623`, plus the later durability and FFI fixes at `b605cd8`/`e68952e`:
+
+**Clippy and library tests**
+- Clippy `-D warnings` is clean on gguf, default, gguf+advanced, ffi+gguf, python+gguf and onnx+gguf.
+- Library tests (gguf, onnx, ffi) at `b605cd8`: 1240 passed and 4 failed. The 4 failures were #211 fence tests, caused by a WS2 test-support regression: the fake target refused inference. That was fixed in `0e67623`, and the affected tests then passed (171 passed, 0 failed).
+
+**Real-model tests (ran; neither reported NOT RUN)**
+- `ipc::server::switch_tests::real::real_switches_serve_authenticated_typed_and_generation_inference`: GGUF→ONNX followed by an authenticated typed embedding; ONNX→GGUF followed by authenticated generation; then a rollback from a broken ONNX target followed by generation on the restored source.
+- `models::transition::cross_backend_real_tests::real_gguf_to_onnx_to_gguf_and_rollback_from_a_broken_onnx`.
+
+**Native switching acceptance**
+- Run with `Invoke-ColdSwitchWS2.ps1` on the release exe of `0e67623` (sha256 `58d7b3952ee6…3f10`), over real authenticated named-pipe IPC:
+  - **Attempt 1:** S1–S8, S10–S14 PASS. S9 was OWNER-GATED, and S9B NOT RUN: with prepared contexts, the 300-token held stream finished inside the 3 s window, so the setup precondition failed. The behaviour observed in that attempt still matched the baseline: `release_pending`, then released, then recovery.
+  - **Attempt 2:** S9B's held stream now asks for 2000 tokens. This is a setup change only; the criteria are unchanged. S1–S8, S9B and S10–S14 PASS, and S9 stays OWNER-GATED.
+- The verdict is NOT PASS by construction while S9 is owner-gated.
+- Newly pre-stated for WS2:
+  - **S12:** an authenticated `models switch` and `switch-status` through the CLI.
+  - **S13:** after the daemon is killed and restarted on the same base path, `switch-status` returns the persisted `loaded_unverified`, without re-executing the switch.
+  - **S14:** after the restart, an operation ID reused for a different target is refused with 409.
+- Evidence: `D:\ggcore-qual-evidence\sw-ws2-0e67623-20261201-{093537,094347}`.
+
+**Journal durability, as claimed and as not claimed**
+- At startup, before the sandbox is applied, the daemon fsyncs and propagates errors for three things: the state directory's parent, the compacted rename, and a newly created journal (`e68952e`).
+- After the sandbox is applied, appends go only to the descriptor opened with `O_APPEND|O_DSYNC`. On Windows that descriptor is opened with `FILE_FLAG_WRITE_THROUGH`.
+- A Linux x86_64 test (`switch_journal_seccomp_tests.rs`) checks that the append path stays within the daemon's real seccomp filter and that the descriptor carries `O_DSYNC`:
+  - a child process prepares the journal as startup does;
+  - it installs the filter (seccomp-only), checks `F_GETFL`, and appends;
+  - the parent reads the record back.
+- **Not yet executed.** No Linux environment is available offline; the test needs a Linux CI run, which requires owner authorization.
+- None of this proves power-loss durability of the storage device.
+
+**Remaining S9 limitation (accurate statement)**
+- Under the approved unload-then-wait policy, a switch whose release wait expires while A is still held ends `release_pending`, and no model serves until an explicit load.
+- Meeting S9 as originally stated requires the drain-before-unload admission fence. That remains dormant until the owner authorizes it.
