@@ -11608,3 +11608,26 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `c706736b8e8ec49e0d4e0b8c77cb564172d68f404debb84b0630b1bd75df03e7`
 
 **Decision**: Address Codex P1 finding 4742531771. Both static test files now inspect bluegreen-deployment.yaml, not service-only template. The monitoring source guard had also become vacuous for blue/green serving pods. JavaScript equivalents of all eight static assertions against exact repository text reproduce two failing baseline checks and pass 8/8 with corrected target; three injected mutations (missing auth reference, token automount, HTTP scrape annotation) rejected. These are source-text checks, not compiled Rust execution. No assertions weakened, production/template/workflow changes, new dependencies or hosted CI. Final independent review and compiled full CI required. Prospective ledger entry; later mapped-loader branch must reconcile its competing numbering after actual integration.
+
+---
+
+### Entry #216: REMEDIATION — Helm source guard false positives (#164)
+
+**Entry ID**: `b98999a1fe8e`
+**Timestamp**: 2026-12-01
+**Phase**: REMEDIATE
+**Author**: ChatGPT
+**Risk Grade**: L2 test-only
+
+**Files Modified** (SHA256 of concatenated file bytes in listed order):
+
+- core-runtime/tests/k8s_chart_auth_contract.rs
+- core-runtime/tests/k8s_chart_optional_monitoring.rs
+
+**Content Hash**: `7648e32deb930f54c0ca3f5a594bf938bd9f330a81d27bfc8d0c2a1b3172946e`
+
+**Previous Hash**: `c706736b8e8ec49e0d4e0b8c77cb564172d68f404debb84b0630b1bd75df03e7`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `b98999a1fe8e4ce0fb8b0de311c43f11e4ca727456837d6a3c3cbfd6d1eed74f`
+
+**Decision**: Independent review 7317702897 compiled and passed eight tests and ten mutations on predecessor ab9c0b71. Address two directly related weak assertions: require selector and pod labels in each deployment and one explicit disabled flag at the expected indentation in each monitoring block. Equivalent source-text checks passed for all three deployment files and monitoring values; four mutations rejected (removed pod/selector labels, enabled flag masked by nested false, duplicate flag). Compiled execution of this successor remains pending. Static guards are not YAML semantic or installed security proof. Broader preexisting chart hardening findings remain #164 scope; no template, runtime or workflow edits. No new CI allocation or release GO. Prospective ledger only.
