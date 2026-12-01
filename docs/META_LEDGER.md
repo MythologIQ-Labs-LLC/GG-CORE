@@ -11585,3 +11585,26 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `fa9dc7189ef5bb65036ea9fcf3b4997710f7c9d01a80fe2ee9755c9a986a8805`
 
 **Decision**: First Helm run 46308824759 failed with unbound variable cpu at line 19 of the matrix. The connector-side string replacement incorrectly interpreted five regex end anchors as replacement metacharacters, damaging test arguments. Restore exact intended anchored assertions by literal slicing; production guard and negative cases unchanged. Prior failure retained, fresh Helm and benchmark checks required. No release GO.
+
+---
+
+### Entry #215: REMEDIATION — extracted Helm deployment source guards (#164)
+
+**Entry ID**: `c706736b8e8e`
+**Timestamp**: 2026-12-01
+**Phase**: REMEDIATE
+**Author**: ChatGPT
+**Risk Grade**: L2 test-only
+
+**Files Modified** (SHA256 of concatenated file bytes in the listed order):
+
+- core-runtime/tests/k8s_chart_auth_contract.rs
+- core-runtime/tests/k8s_chart_optional_monitoring.rs
+
+**Content Hash**: `7e37054ab1d3d04babe0eb98ea4691e2704ec003d0178a1d2d30bc8d89ca0495`
+
+**Previous Hash**: `fa9dc7189ef5bb65036ea9fcf3b4997710f7c9d01a80fe2ee9755c9a986a8805`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `c706736b8e8ec49e0d4e0b8c77cb564172d68f404debb84b0630b1bd75df03e7`
+
+**Decision**: Address Codex P1 finding 4742531771. Both static test files now inspect bluegreen-deployment.yaml, not service-only template. The monitoring source guard had also become vacuous for blue/green serving pods. JavaScript equivalents of all eight static assertions against exact repository text reproduce two failing baseline checks and pass 8/8 with corrected target; three injected mutations (missing auth reference, token automount, HTTP scrape annotation) rejected. These are source-text checks, not compiled Rust execution. No assertions weakened, production/template/workflow changes, new dependencies or hosted CI. Final independent review and compiled full CI required. Prospective ledger entry; later mapped-loader branch must reconcile its competing numbering after actual integration.

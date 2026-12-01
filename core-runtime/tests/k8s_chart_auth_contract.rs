@@ -5,7 +5,7 @@ const HELPERS: &str = include_str!("../../k8s/helm/gg-core/templates/_helpers.tp
 const VALUES: &str = include_str!("../../k8s/helm/gg-core/values.yaml");
 const NORMAL: &str = include_str!("../../k8s/helm/gg-core/templates/deployment.yaml");
 const CANARY: &str = include_str!("../../k8s/helm/gg-core/templates/canary-deployment.yaml");
-const BLUEGREEN: &str = include_str!("../../k8s/helm/gg-core/templates/bluegreen-service.yaml");
+const BLUEGREEN: &str = include_str!("../../k8s/helm/gg-core/templates/bluegreen-deployment.yaml");
 const GUIDE: &str = include_str!("../../docs/operations/QUICKSTART.md");
 
 #[test]

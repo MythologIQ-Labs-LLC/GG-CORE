@@ -6,7 +6,7 @@ const RBAC: &str = include_str!("../../k8s/helm/gg-core/templates/rbac.yaml");
 const GRAFANA: &str = include_str!("../../k8s/helm/gg-core/templates/grafana-dashboard.yaml");
 const PROMETHEUS: &str = include_str!("../../k8s/helm/gg-core/templates/prometheus-rules.yaml");
 const CANARY: &str = include_str!("../../k8s/helm/gg-core/templates/canary-deployment.yaml");
-const BLUEGREEN: &str = include_str!("../../k8s/helm/gg-core/templates/bluegreen-service.yaml");
+const BLUEGREEN: &str = include_str!("../../k8s/helm/gg-core/templates/bluegreen-deployment.yaml");
 
 #[test]
 fn unqualified_monitoring_is_disabled_by_default() {
