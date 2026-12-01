@@ -4,7 +4,8 @@
 //! - Unix: created `0700`/`0600`; every open is `O_NOFOLLOW`; each opened
 //!   descriptor is checked with `fstat` (kind, no group/world write, owner
 //!   is the euid); appends are `O_DSYNC` so no `fsync` is needed under the
-//!   seccomp allowlist; the directory is fsynced after the startup rename.
+//!   seccomp allowlist; the directory is fsynced (fail closed) after the
+//!   startup creation and rename.
 //! - Windows: the directory is created with a protected, owner-only DACL
 //!   (`switch_journal_store_win.rs`) that files inherit; appends are
 //!   `FILE_FLAG_WRITE_THROUGH`; the startup rename is `MoveFileExW` with
@@ -144,13 +145,18 @@ pub(super) fn rename_durable(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::rename(from, to)
 }
 
-/// Best effort: persist the rename's directory entry (startup only).
+/// Persist directory entries (a created file or directory, a rename) by
+/// fsyncing the directory. Startup only, before the sandbox (no fsync in
+/// the seccomp allowlist). A failure is an error: the journal fails closed
+/// rather than appending to an entry that may not survive a crash.
 #[cfg(unix)]
-pub(super) fn sync_dir(dir: &Path) {
-    if let Ok(handle) = File::open(dir) {
-        let _ = handle.sync_all();
-    }
+pub(super) fn sync_dir(dir: &Path) -> io::Result<()> {
+    File::open(dir)?.sync_all()
 }
 
+/// Windows: directory entries are made durable by write-through creation
+/// and MOVEFILE_WRITE_THROUGH; there is no directory handle to flush.
 #[cfg(not(unix))]
-pub(super) fn sync_dir(_dir: &Path) {}
+pub(super) fn sync_dir(_dir: &Path) -> io::Result<()> {
+    Ok(())
+}

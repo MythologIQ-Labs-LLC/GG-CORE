@@ -145,7 +145,10 @@ pub(super) fn ensure_dir(base: &Path) -> io::Result<PathBuf> {
                 "switch state path exists and is not a real directory",
             ))
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => os::create_private_dir(&dir)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            os::create_private_dir(&dir)?;
+            os::sync_dir(base)?;
+        }
         Err(e) => return Err(e),
     }
     os::check_private_dir(&dir)?;
@@ -189,8 +192,7 @@ pub(super) fn compact(dir: &Path, records: &[PersistedRecord]) -> io::Result<()>
     file.sync_all()?;
     drop(file);
     os::rename_durable(&tmp, &dir.join(JOURNAL_FILE))?;
-    os::sync_dir(dir);
-    Ok(())
+    os::sync_dir(dir)
 }
 
 /// The append-only handle plus the exclusive lock, opened before the
@@ -207,6 +209,9 @@ impl JournalFile {
         os::durable_append_flags(&mut options);
         let file = options.open(dir.join(JOURNAL_FILE))?;
         os::check_private_file(&file)?;
+        // A newly created journal's entry must be durable before the first
+        // O_DSYNC append (which persists data and size, not the entry).
+        os::sync_dir(dir)?;
         Ok(Self { file, _lock: lock })
     }
 
@@ -215,6 +220,10 @@ impl JournalFile {
         self.file.write_all(encode_line(record)?.as_bytes())
     }
 }
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[path = "switch_journal_seccomp_tests.rs"]
+mod seccomp_tests;
 
 #[cfg(test)]
 #[path = "switch_journal_store_tests.rs"]
