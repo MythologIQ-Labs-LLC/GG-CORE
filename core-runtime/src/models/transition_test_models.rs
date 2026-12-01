@@ -62,6 +62,15 @@ impl Model for Tasked {
         _: &InferenceInput,
         _: &InferenceConfig,
     ) -> Result<InferenceOutput, EngineError> {
+        // A text-generation fake serves like [`Weights`] (the fence tests run
+        // inference on A); other tasks are registration-only stand-ins.
+        if self.caps.contains(&InferenceCapability::TextGeneration) {
+            return Ok(InferenceOutput::Generation(GenerationResult {
+                text: String::new(),
+                tokens_generated: 0,
+                finish_reason: crate::engine::FinishReason::MaxTokens,
+            }));
+        }
         Err(EngineError::ModelError(
             "fake target serves no inference".into(),
         ))
