@@ -73,6 +73,11 @@ pub(super) fn load_error_code(error: crate::models::ModelOpError) -> CoreErrorCo
             set_last_error(format!("{e}"));
             CoreErrorCode::ModelLoadFailed
         }
+        // Operator mutation authority (#211); the FFI ABI has no busy code.
+        e @ ModelOpError::Busy => {
+            set_last_error(e.to_string());
+            CoreErrorCode::ModelLoadFailed
+        }
     }
 }
 
