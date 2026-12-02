@@ -11670,3 +11670,21 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `6f8c2d15c0b904b20392be4da5446ab9a1485f36d4e577ebdb28c7d5027db41d`
 
 **Decision**: Stage registry-backed patch update only. No policy weakening or CI authorization. Independent review and actual resolver/locked compilation required. Prospective integration ledger.
+
+---
+
+### Entry #219: IMPLEMENTATION — pin-project-lite soundness update (#314)
+
+**Entry ID**: `6088eb86dab0`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: IMPLEMENT
+**Author**: ChatGPT
+**Risk Grade**: L3
+
+**Content Hash** (SHA256 of core-runtime/Cargo.lock): `12ae817a989a5c5855753286602d494feba64749ff35ffe08a5af49e5889e26e`
+
+**Previous Hash**: `6f8c2d15c0b904b20392be4da5446ab9a1485f36d4e577ebdb28c7d5027db41d`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `6088eb86dab0e0a1b0411b784277bfd53be6881db062c37ce49a10fcf7eddb51`
+
+**Decision**: Replaced exactly one registry package's version and checksum (0.2.16 to 0.2.19) with verified index values. All other lock bytes unchanged. No runtime dependency additions in registry record, no policy exceptions. Source-only lock edit; Cargo resolver, independent review, locked builds and cargo-deny remain pending. No CI initiated. Prospective ledger; downstream WS1/WS2 dependency impact must be reconciled and requalified as applicable.
