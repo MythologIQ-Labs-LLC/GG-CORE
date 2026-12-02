@@ -74,7 +74,9 @@ class Journey:
 
     def serve(self):
         args = [str(self.binary), "serve", "--model", self.a["path"], "--model-id", self.a["id"]]
-        self.daemon = subprocess.Popen(args, cwd=str(self.stage), env=self.env,
+        extra = {k: str(v) for k, v in self.spec.get("daemon_env", {}).items()
+                 if k.startswith("GG_CORE_") and k != "GG_CORE_SOCKET_PATH"}
+        self.daemon = subprocess.Popen(args, cwd=str(self.stage), env=dict(self.env, **extra),
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         cli.wait_ready(self.binary, self.env, self.daemon, [self.a["id"]], 300)
 
