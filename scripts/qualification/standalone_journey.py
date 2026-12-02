@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
 """Integrated standalone operator journey through the packaged CLI (#161, C2).
 
-serve -> ready -> infer/stream -> bounded concurrency -> client-abort slot
-reclaim -> auth and path refusals -> optional typed ONNX -> authenticated
-A->B->A switch -> hard daemon kill -> restart -> persisted switch status and
-reused-operation refusal. Offline; only staged, hash-pinned inputs. The
-redacted receipt holds step codes, never prompts, outputs, tokens or paths.
-A missing optional fixture is NOT_RUN, never PASS.
+serve, infer/stream, concurrency, client-abort reclaim, auth/path refusals, typed ONNX,
+A->B->A switch, hard kill + restart, persisted status, reused-operation refusal. Offline,
+hash-pinned inputs; redacted receipt (codes only). Missing optional fixture = NOT_RUN.
 """
 import argparse
 import hashlib
@@ -58,7 +55,7 @@ def verify_spec(spec, stage):
 class Journey:
     def __init__(self, binary, spec, stage, env):
         self.binary, self.spec, self.stage, self.env = binary, spec, stage, env
-        self.results, self.daemon, self.ops = {}, None, {}
+        self.results, self.daemon, self.ops, self.daemon_log = {}, None, {}, None
         self.a, self.b = spec["model_a"], spec["model_b"]
 
     def run(self, name, fn):
@@ -76,8 +73,9 @@ class Journey:
         args = [str(self.binary), "serve", "--model", self.a["path"], "--model-id", self.a["id"]]
         extra = {k: str(v) for k, v in self.spec.get("daemon_env", {}).items()
                  if k.startswith("GG_CORE_") and k != "GG_CORE_SOCKET_PATH"}
+        log = open(self.daemon_log, "ab") if self.daemon_log else subprocess.DEVNULL
         self.daemon = subprocess.Popen(args, cwd=str(self.stage), env=dict(self.env, **extra),
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                       stdout=log, stderr=log)
         cli.wait_ready(self.binary, self.env, self.daemon, [self.a["id"]], 300)
 
     def identity(self):
@@ -201,11 +199,14 @@ class Journey:
                 self.daemon.wait(timeout=30)
 
 
+PIPE_PREFIX = "\\\\.\\pipe\\ggjourney-"  # \\.\pipe\ggjourney-
+
+
 def client_env(temp):
     env = {k: v for k, v in os.environ.items()
            if k != "CORE_AUTH_TOKEN" and not k.startswith("GG_CORE_")}
     env["CORE_AUTH_TOKEN"] = secrets.token_hex(32)
-    env["GG_CORE_SOCKET_PATH"] = (r"\.\pipe\ggjourney-" + secrets.token_hex(8)
+    env["GG_CORE_SOCKET_PATH"] = (PIPE_PREFIX + secrets.token_hex(8)
                                   if os.name == "nt" else str(Path(temp) / "gg-core.sock"))
     return env
 
@@ -220,6 +221,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--spec", required=True, type=Path)
     parser.add_argument("--receipt", required=True, type=Path)
+    parser.add_argument("--daemon-log", type=Path, help="local daemon output (not in receipt)")
     args = parser.parse_args(argv)
     spec = json.loads(args.spec.read_text(encoding="utf-8"))
     stage = args.spec.parent.resolve()
@@ -229,6 +231,7 @@ def main(argv=None):
         receipt["binary_sha256"] = spec["binary_sha256"]
         with tempfile.TemporaryDirectory(prefix="ggjourney-") as temp:
             journey = Journey(binary, spec, stage, client_env(temp))
+            journey.daemon_log = args.daemon_log
             try:
                 receipt["steps"] = journey.run_all()
             finally:

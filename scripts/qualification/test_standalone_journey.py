@@ -54,6 +54,18 @@ class Verdict(unittest.TestCase):
         self.assertEqual(sj.verdict({"a": "PASS"}), "PASS")
 
 
+class ClientEnv(unittest.TestCase):
+    def test_endpoint_and_scrubbed_secrets(self):
+        import os
+        env = sj.client_env("tmpdir")
+        if os.name == "nt":
+            path = env["GG_CORE_SOCKET_PATH"]
+            self.assertEqual(path[:2], chr(92) * 2, "Windows pipe needs the \\\\.\\ prefix")
+            self.assertTrue(path.startswith(chr(92) * 2 + "." + chr(92) + "pipe" + chr(92)))
+        self.assertEqual(len(env["CORE_AUTH_TOKEN"]), 64)
+        self.assertFalse(any(k.startswith("GG_CORE_") and k != "GG_CORE_SOCKET_PATH" for k in env))
+
+
 class Gating(unittest.TestCase):
     def journey(self, failing=()):
         j = sj.Journey.__new__(sj.Journey)
