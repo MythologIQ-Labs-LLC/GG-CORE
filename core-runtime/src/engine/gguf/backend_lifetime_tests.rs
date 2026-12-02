@@ -65,3 +65,20 @@ fn loads_from_several_threads_share_one_backend() {
         );
     }
 }
+
+#[test]
+fn zero_context_refuses_before_native_model_loading() {
+    let config = GgufConfig {
+        n_ctx: 0,
+        ..GgufConfig::default()
+    };
+    let dir = tempfile::tempdir().expect("temporary fixture directory");
+    let missing = dir.path().join("never-created.gguf");
+    match LlamaBackendInner::load(&missing, &config) {
+        Err(crate::engine::InferenceError::InputValidation(message)) => {
+            assert!(message.contains("nonzero context size"), "{message}");
+        }
+        Err(other) => panic!("wrong refusal: {other:?}"),
+        Ok(_) => panic!("zero context accepted"),
+    }
+}
