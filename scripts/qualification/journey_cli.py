@@ -1,0 +1,114 @@
+"""Public-CLI helpers for the integrated standalone journey (#161).
+
+Every call goes through the packaged ``gg-core-cli`` binary, never a library,
+so the journey exercises the operator contract. Helpers return stable,
+non-sensitive codes; prompts, generated text and tokens never leave here.
+"""
+import json
+import subprocess
+import threading
+import time
+
+
+class JourneyError(Exception):
+    """A step failed with a stable, non-sensitive code."""
+
+
+def invoke(binary, env, args, timeout=120):
+    try:
+        return subprocess.run([str(binary), *args], env=env, capture_output=True,
+                              timeout=timeout, check=False, cwd=str(binary.parent))
+    except subprocess.TimeoutExpired as exc:
+        raise JourneyError("command-timeout-" + args[0]) from exc
+
+
+def parse_models(payload):
+    """Return {name: (handle, state)} from an authenticated ``models list --json``."""
+    try:
+        report = json.loads(payload)
+    except (ValueError, UnicodeError) as exc:
+        raise JourneyError("models-list-invalid-json") from exc
+    models = report.get("models") if isinstance(report, dict) else None
+    if not isinstance(models, list):
+        raise JourneyError("models-list-shape")
+    out = {}
+    for entry in models:
+        if not isinstance(entry, dict):
+            raise JourneyError("models-list-entry")
+        name, handle = entry.get("name"), entry.get("handle_id")
+        if not isinstance(name, str) or type(handle) is not int or handle < 1:
+            raise JourneyError("models-list-entry")
+        if name in out:
+            raise JourneyError("models-list-duplicate-name")
+        out[name] = (handle, entry.get("state"))
+    return out
+
+
+def list_models(binary, env):
+    result = invoke(binary, env, ["models", "list", "--json"], timeout=15)
+    if result.returncode != 0:
+        raise JourneyError("models-list-refused")
+    return parse_models(result.stdout)
+
+
+def wait_ready(binary, env, daemon, names, timeout, sleep=time.sleep, clock=time.monotonic):
+    """Poll until exactly ``names`` are listed and every one is ready."""
+    deadline, last = clock() + timeout, "not-listed"
+    while True:
+        if daemon is not None and daemon.poll() is not None:
+            raise JourneyError("daemon-exited-before-ready")
+        if clock() >= deadline:
+            raise JourneyError("ready-timeout-" + last)
+        try:
+            listed = list_models(binary, env)
+            if set(listed) == set(names) and all(s == "ready" for _, s in listed.values()):
+                return listed
+            last = "set-or-state-mismatch"
+        except JourneyError as exc:
+            last = str(exc)
+        sleep(1)
+
+
+def infer(binary, env, model, max_tokens=24, stream=False, timeout=180):
+    args = ["infer", "--model", model, "--prompt", "Name three colors.",
+            "--max-tokens", str(max_tokens)]
+    if stream:
+        args.append("--stream")
+    result = invoke(binary, env, args, timeout=timeout)
+    return result.returncode, len(result.stdout.strip())
+
+
+def require_infer(binary, env, model, code, **kw):
+    rc, size = infer(binary, env, model, **kw)
+    if rc != 0 or size == 0:
+        raise JourneyError(code)
+
+
+def abort_stream(binary, env, model, first_output_timeout=120):
+    """Start a long stream, kill the client once output arrives (client abort)."""
+    args = [str(binary), "infer", "--model", model, "--prompt", "Count slowly from one.",
+            "--max-tokens", "2000", "--stream"]
+    proc = subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            cwd=str(binary.parent))
+    first = []
+    reader = threading.Thread(target=lambda: first.append(proc.stdout.read(1)), daemon=True)
+    reader.start()
+    try:
+        reader.join(first_output_timeout)
+        if not first or not first[0]:
+            raise JourneyError("abort-stream-no-output")
+        if proc.poll() is not None:
+            raise JourneyError("abort-stream-ended-before-abort")
+        return True
+    finally:
+        proc.kill()
+        proc.wait(timeout=30)
+        proc.stdout.close()
+
+
+def refused(result, phrases=()):
+    """A refusal: non-zero exit and, when given, one stable phrase in stderr."""
+    if result.returncode == 0:
+        return False
+    text = result.stderr.decode("utf-8", "replace").lower()
+    return not phrases or any(p in text for p in phrases)

@@ -1,0 +1,96 @@
+"""Negative controls for the standalone journey harness (no binary needed)."""
+import json
+import subprocess
+import unittest
+
+import journey_cli as cli
+import standalone_journey as sj
+
+
+def listing(*entries):
+    return json.dumps({"models": [dict(name=n, handle_id=h, state=s) for n, h, s in entries]}).encode()
+
+
+class ParseModels(unittest.TestCase):
+    def test_accepts_ready_listing(self):
+        self.assertEqual(cli.parse_models(listing(("qa", 1, "ready"))), {"qa": (1, "ready")})
+
+    def test_rejects_malformed(self):
+        for bad in (b"not json", b"{}", json.dumps({"models": [1]}).encode(),
+                    listing(("qa", 0, "ready")), listing(("qa", 1, "ready"), ("qa", 2, "ready"))):
+            with self.assertRaises(cli.JourneyError):
+                cli.parse_models(bad)
+
+
+class Refused(unittest.TestCase):
+    def res(self, code, err=b""):
+        return subprocess.CompletedProcess([], code, b"", err)
+
+    def test_zero_exit_is_never_a_refusal(self):
+        self.assertFalse(cli.refused(self.res(0, b"authentication failed")))
+
+    def test_phrase_required_when_given(self):
+        self.assertFalse(cli.refused(self.res(1, b"other"), ("authentication failed",)))
+        self.assertTrue(cli.refused(self.res(1, b"Authentication FAILED"), ("authentication failed",)))
+
+
+class WaitReady(unittest.TestCase):
+    def test_timeout_reports_last_reason(self):
+        clock = iter(range(0, 100, 10))
+        orig = cli.list_models
+        cli.list_models = lambda b, e: {"qa": (1, "loading")}
+        try:
+            with self.assertRaisesRegex(cli.JourneyError, "ready-timeout-set-or-state-mismatch"):
+                cli.wait_ready(None, None, None, ["qa"], 25, sleep=lambda s: None,
+                               clock=lambda: next(clock))
+        finally:
+            cli.list_models = orig
+
+
+class Verdict(unittest.TestCase):
+    def test_not_run_is_not_pass(self):
+        self.assertEqual(sj.verdict({"a": "PASS", "b": "NOT_RUN:no-onnx-fixture"}), "INCOMPLETE")
+        self.assertEqual(sj.verdict({"a": "PASS", "b": "FAIL:x"}), "FAIL")
+        self.assertEqual(sj.verdict({"a": "PASS"}), "PASS")
+
+
+class Gating(unittest.TestCase):
+    def journey(self, failing=()):
+        j = sj.Journey.__new__(sj.Journey)
+        j.results, j.ops, j.daemon, j.binary, j.env = {}, {}, None, None, {}
+        j.a = j.b = {"id": "qa", "path": "p"}
+        def step(name):
+            def run():
+                if name in failing:
+                    raise cli.JourneyError("boom")
+            return run
+        for attr in ("identity", "serve", "probes", "concurrency", "abort_reclaim", "auth_refusals",
+                     "path_refusals", "typed_onnx", "restart_status", "reused_operation"):
+            setattr(j, attr, step(attr))
+        j.switch = lambda s, d, k: step("switch")()
+        cli_require = cli.require_infer
+        cli.require_infer = lambda *a, **k: None
+        self.addCleanup(setattr, cli, "require_infer", cli_require)
+        return j
+
+    def test_failed_switch_blocks_dependents_as_not_run(self):
+        r = self.journey(failing=("switch",)).run_all()
+        self.assertEqual(r["switch_forward"], "FAIL:boom")
+        self.assertEqual(r["switch_back"], "NOT_RUN:needs-switch_forward")
+        self.assertEqual(r["reused_operation"], "NOT_RUN:needs-restart_status")
+        self.assertEqual(sj.verdict(r), "FAIL")
+
+    def test_daemon_not_ready_blocks_everything_after(self):
+        r = self.journey(failing=("serve",)).run_all()
+        self.assertEqual(r["ready"], "FAIL:boom")
+        self.assertTrue(all(v == "NOT_RUN:daemon-not-ready" for k, v in r.items()
+                            if k not in ("identity", "ready")))
+
+    def test_all_pass(self):
+        r = self.journey().run_all()
+        self.assertEqual(list(r), list(sj.SEQUENCE))
+        self.assertEqual(sj.verdict(r), "PASS")
+
+
+if __name__ == "__main__":
+    unittest.main()
