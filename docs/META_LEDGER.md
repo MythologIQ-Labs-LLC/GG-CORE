@@ -11869,3 +11869,22 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `d0056ddb4202775d083be0c2c8d2cec1b5f56ab2121f2e1cbcd777426a97d7a2`
 
 **Decision**: History-preserving merges onto develop `df7ecb9`: #226 `0d24341` (automatic, tree equals prospective `d1066a4`), #50 `a71cecf` (ledger #215-#220 renumbered #221-#226), WS2 `da5aa20` (one `backend_dispatch.rs` conflict; #312 custody kept). Targeted Windows gates on exact C1 `50c8b70` and C2 `0e7504f` passed (fmt, clippy default and `onnx,gguf,ffi`, cargo-deny with a yanked-crate negative control, targeted and full lib suites, security integration tests, mapped custody mutation). Linux on the integrated trees and fresh native release-binary acceptance are NOT RUN and recorded as assurance debt (A02-A04, A12). Corrected develop Entry #220 chain hash and re-chained #221+ (A09), stale generated `gg_core.h` (A10). No main merge, tag, release or new hosted allocation.
+
+---
+
+### Entry #228: VERIFY — integrated standalone journey harness and first PASS (#161)
+
+**Entry ID**: `b5cf2fcd4d84`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: VERIFY (accelerated delivery, development-only)
+**Author**: Claude
+**Risk Grade**: L2 test tooling
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `a95564f62d0f4daff2ca34bc330a95931d6f083f02d4fa830612f24b83b4f4ca`
+
+**Previous Hash**: `d0056ddb4202775d083be0c2c8d2cec1b5f56ab2121f2e1cbcd777426a97d7a2`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `b5cf2fcd4d843fae336c1f329a753d2466b5cf78539e809d19f3d98568607deb`
+
+**Decision**: Add a public-CLI journey harness (no production change) and record its first exact-binary PASS (14/14) on an integrated release build of the develop tree, offline Windows VM. NOT_RUN never counts as PASS; Linux, graceful shutdown, N7, reclamation and the S1-S14 matrix remain deferred (A02, A04, A12, A14). No hosted CI, main merge, tag or release.
+
