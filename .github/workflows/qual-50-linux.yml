@@ -1,0 +1,160 @@
+# Isolated, qualification-only workflow (owner-authorized Allocation C, 2026-12-02).
+# Lives only on branch qual/50-linux-a71cecf; never merged into main or production.
+# Checks out the approved #50 candidate by exact SHA (detached), separately from this commit.
+name: Qualification - 50 Linux mapped custody
+
+on:
+  push:
+    branches:
+      - qual/50-linux-a71cecf
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qual-50-linux-a71cecf
+  cancel-in-progress: false
+
+env:
+  SOURCE_SHA: a71cecf0ef40da64766a5e4eddede123f51e47f2
+  RUST_TOOLCHAIN: 1.99.1
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  mapped-custody-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out exact issue-50 candidate (detached)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          path: src
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Pin toolchain and record environment
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/logs"
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt
+          rustup override set "$RUST_TOOLCHAIN"
+          {
+            echo "source_sha_expected=$SOURCE_SHA"
+            echo "source_sha_actual=$(git rev-parse HEAD)"
+            echo "symbolic_ref=$(git symbolic-ref --quiet HEAD || echo DETACHED)"
+            echo "workflow_sha=$GITHUB_SHA run_id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
+            uname -a
+            rustc -Vv
+            cargo -V
+            python3 -V
+          } | tee "$GITHUB_WORKSPACE/logs/00-environment.log"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          if git symbolic-ref --quiet HEAD; then echo 'not detached'; exit 1; fi
+          test -z "$(git status --porcelain --untracked-files=all)"
+
+      - name: Formatting gate
+        working-directory: src/core-runtime
+        run: cargo fmt --all --check 2>&1 | tee "$GITHUB_WORKSPACE/logs/01-fmt.log"
+
+      - name: Linux model integrity and containment regressions
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          log="$GITHUB_WORKSPACE/logs/02-models-lib.log"
+          cargo test --locked --lib models:: -- --nocapture 2>&1 | tee "$log"
+          cargo test --locked --test security_path_traversal_test --test security_containment_test 2>&1 | tee "$GITHUB_WORKSPACE/logs/03-security-integration.log"
+          for t in models::loader::tests::mapped_regular_file_roundtrip \
+                   models::loader::tests::mapped_directory_is_refused_by_custody \
+                   models::loader::tests::mapped_fifo::public_mapping_refuses_fifo_without_blocking \
+                   models::loader::tests::mapped_missing_file_preserves_io_kind \
+                   models::loader::tests::mapped_file_removed_after_validation_preserves_io_kind \
+                   models::integrity::open::tests::replacement_fifo_is_refused_at_actual_open_seam; do
+            grep -F "test $t ... ok" "$log"
+          done
+          if grep -E '\.\.\. ignored' "$log"; then echo 'ignored model test'; exit 1; fi
+
+      - name: Mapped custody mutation harness (incl. public-loader FIFO mutant)
+        working-directory: src
+        run: |
+          set -euo pipefail
+          log="$GITHUB_WORKSPACE/logs/04-mapped-mutation.log"
+          python3 scripts/qualification/mapped_custody_mutation.py 2>&1 | tee "$log"
+          grep -F 'test models::loader::tests::mapped_fifo::public_mapping_refuses_fifo_without_blocking ... FAILED' "$log"
+          grep -F 'mapping FIFO blocked or child failed:' "$log"
+          grep -F 'MAPPED_OPEN_REACHED' "$log"
+          grep -F 'test models::loader::tests::mapped_directory_is_refused_by_custody ... FAILED' "$log"
+          grep -F 'directory custody diagnostic missing:' "$log"
+          grep -F 'PASS: baseline, controlled mutants, restored tests; worktree clean' "$log"
+
+      - name: Existing post-precheck FIFO custody mutation control (open seam)
+        working-directory: src/core-runtime
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/open-seam-mutant-target
+        run: |
+          set -euo pipefail
+          source_file=src/models/integrity_open.rs
+          test_name=models::integrity::open::tests::replacement_fifo_is_refused_at_actual_open_seam
+          scratch="$(mktemp -d)"
+          cp "$source_file" "$scratch/original.rs"
+          trap 'cp "$scratch/original.rs" "$source_file"; rm -rf "$scratch"' EXIT
+          python3 - "$source_file" <<'PY'
+          import pathlib
+          import sys
+
+          path = pathlib.Path(sys.argv[1])
+          source = path.read_bytes()
+          original = b"libc::O_NOFOLLOW | libc::O_NONBLOCK"
+          if source.count(original) != 1:
+              raise SystemExit("Expected exactly one production nonblocking flag expression")
+          path.write_bytes(source.replace(original, b"libc::O_NOFOLLOW"))
+          PY
+          set +e
+          cargo test --locked --lib "$test_name" -- --exact --nocapture > "$scratch/mutant.log" 2>&1
+          status=$?
+          set -e
+          cp "$scratch/mutant.log" "$GITHUB_WORKSPACE/logs/05-open-seam-mutant.log"
+          test "$status" -eq 101
+          grep -F 'running 1 test' "$scratch/mutant.log"
+          grep -F "test $test_name ... FAILED" "$scratch/mutant.log"
+          grep -F 'FIFO open blocked or child failed:' "$scratch/mutant.log"
+          grep -F 'OPEN_SEAM_REACHED' "$scratch/mutant.log"
+          if grep -Fq 'NONREGULAR_REFUSED' "$scratch/mutant.log"; then
+            echo "Mutant unexpectedly reached refusal marker"
+            exit 1
+          fi
+          cp "$scratch/original.rs" "$source_file"
+          git diff --exit-code -- "$source_file"
+          cargo test --locked --lib "$test_name" -- --exact --nocapture > "$scratch/fixed.log" 2>&1 || {
+            cat "$scratch/fixed.log"
+            exit 1
+          }
+          cp "$scratch/fixed.log" "$GITHUB_WORKSPACE/logs/06-open-seam-restored.log"
+          grep -F "test $test_name ... ok" "$scratch/fixed.log"
+          git diff --exit-code -- "$source_file"
+
+      - name: Source restored and worktree clean
+        working-directory: src
+        run: |
+          set -euo pipefail
+          git status --porcelain --untracked-files=all | tee "$GITHUB_WORKSPACE/logs/07-status.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+
+      - name: Hash logs
+        if: always()
+        run: cd logs && sha256sum * > SHA256SUMS && cat SHA256SUMS
+
+      - name: Retain logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qual-50-linux-a71cecf-logs
+          path: logs/
+          retention-days: 90
+          if-no-files-found: error
