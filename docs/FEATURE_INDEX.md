@@ -84,7 +84,7 @@ judgment.
 | F-54 | Speculative benchmark matrix | core-runtime/benches/speculative_matrix.rs | docs/BENCHMARKS.md | core-runtime/benches/speculative_matrix.rs | verified |
 | F-55 | Security: pipeline wiring (ingress scan + egress sanitize) | core-runtime/src/security/pipeline.rs | docs/security | core-runtime/tests/security_pipeline_wiring_test.rs | verified |
 | F-56 | Secure inference façade (Runtime::infer/infer_stream) | core-runtime/src/runtime_facade.rs | docs/security | core-runtime/tests/secure_facade_test.rs | verified |
-| F-57 | Manifest-driven model-load dispatch (GGUF/ONNX by sibling manifest.json; prod FFI+Python) | core-runtime/src/models/backend_dispatch.rs | docs/research-brief-b29b2-manifest-dispatch-2026-07-28.md | core-runtime/src/models/backend_dispatch_tests.rs | verified |
+| F-57 | Manifest-driven model-load dispatch (GGUF/ONNX by sibling manifest.json; prod FFI+Python; regular-file integrity checks) | core-runtime/src/models/backend_dispatch.rs | docs/research-brief-b29b2-manifest-dispatch-2026-07-28.md | core-runtime/src/models/backend_dispatch_tests.rs; core-runtime/src/models/integrity_tests.rs; core-runtime/src/models/integrity_open_tests.rs | verified |
 | F-58 | Degraded-mode policy (intentional, explained degradation under resource pressure; context reduction before hard-fail) | core-runtime/src/engine/degraded_mode.rs | docs/research-brief-b07-degraded-mode-2026-07-28.md | core-runtime/src/engine/degraded_mode_tests.rs | verified |
 | F-59 | Streaming egress PII sanitizer (token-by-token redaction; O(n) cached-stable-prefix; gguf-gated) | core-runtime/src/security/stream_sanitizer.rs | docs/research-brief-b36-incremental-stream-sanitize-2026-07-30.md | core-runtime/src/security/stream_sanitizer_diff_tests.rs | verified |
 | F-60 | Prompt KV cache (exact + longest-prefix match; O(n) find_prefix) | core-runtime/src/memory/prompt_cache.rs | docs/research-brief-b38-profile-memory-2026-07-30.md | core-runtime/tests/prompt_cache_test.rs | verified |
@@ -93,6 +93,7 @@ judgment.
 | F-63 | Prompt-lookup draft — model-free n-gram speculative draft (BlockDraftModel; advanced-gated) | core-runtime/src/engine/adaptive_speculative/prompt_lookup.rs | docs/research-brief-b21f-kv-cache-reuse-2026-07-31.md | core-runtime/src/engine/adaptive_speculative/prompt_lookup_tests.rs | verified |
 | F-64 | Speculative telemetry in `status` — executor emits Prometheus counters; `build_status` derives live counts + acceptance rate over the metrics channel (advanced-gated) | core-runtime/src/cli/status.rs | docs/plan-b21-loose-ends-b40-ci-2026-08-01.md | core-runtime/src/cli/status_tests.rs | verified |
 | F-65 | Operator-pinned GGUF artifact preflight (library-only; not installed model or execution qualification) | core-runtime/src/models/artifact_preflight.rs | docs/integration/V1_PINNED_GGUF_ARTIFACT_PREFLIGHT.md | core-runtime/src/models/artifact_preflight_tests.rs | unverified |
+| F-66 | Hardware-aware resident working-memory headroom (advisory only, no reservation or qualification) | core-runtime/src/models/model_selection_assess.rs | docs/integration/V1_RESIDENT_WORKING_HEADROOM.md | core-runtime/src/models/model_selection_test_hardware.rs; core-runtime/src/models/model_selection_test_local_limits.rs | unverified |
 
 ## Open coverage gaps
 

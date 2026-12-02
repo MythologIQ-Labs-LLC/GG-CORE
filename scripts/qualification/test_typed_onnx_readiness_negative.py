@@ -101,6 +101,24 @@ class TestMissingAuth(unittest.TestCase):
         with self.assertRaisesRegex(NegativeError, "unauthenticated-listing-invalid"):
             self.run_case(malformed, denied())
 
+    def test_error_exit_cannot_hide_typed_output(self):
+        for output in (b'{"type":"embedding","vector":[0.1]}', b"unexpected"):
+            with self.subTest(output=output):
+                typed = subprocess.CompletedProcess([], 1, output, denied().stderr)
+                with self.assertRaisesRegex(NegativeError, "unauthenticated-typed-output-exposed"):
+                    self.run_case(denied(), typed)
+
+    def test_malformed_or_ambiguous_listing_refused(self):
+        for payload in ([None], [{"capabilities": False}], [{"capabilities": None}],
+                        [{"capabilities": ""}], [{"capabilities": [0]}]):
+            with self.subTest(payload=payload):
+                with self.assertRaisesRegex(NegativeError, "unauthenticated-listing-invalid"):
+                    self.run_case(done(0, payload), denied())
+        raw = b'{"models":[{"capabilities":["embedding"],"capabilities":[]}]}'
+        with self.assertRaisesRegex(NegativeError, "unauthenticated-listing-invalid"):
+            self.run_case(subprocess.CompletedProcess([], 0, raw, b""), denied())
+        self.run_case(done(0, [{"capabilities": []}]), denied())
+
     def test_unrelated_failures_are_not_auth_evidence(self):
         with self.assertRaisesRegex(NegativeError, "unauthenticated-listing-refusal-not-auth"):
             self.run_case(unrelated(), denied())

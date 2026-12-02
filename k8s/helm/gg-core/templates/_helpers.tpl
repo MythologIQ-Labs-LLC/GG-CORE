@@ -97,3 +97,29 @@ Create the name of the service account to use
       optional: false
 {{- end -}}
 {{- end -}}
+
+{{/* Render a single resource map; do not mutate shared Helm values. */}}
+{{- define "gg-core.resources" -}}
+{{- $resources := deepCopy (default (dict) .resources) -}}
+{{- if .gpu.enabled -}}
+{{- $name := required "gpu.resourceType is required when GPU is enabled" .gpu.resourceType -}}
+{{- if or (not (regexMatch "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?/[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?$" $name)) (contains "kubernetes.io/" $name) (hasPrefix "requests." $name) -}}
+{{- fail "gpu.resourceType must be a nonreserved domain-qualified device resource" -}}
+{{- end -}}
+{{- $count := toString .gpu.count -}}
+{{- if not (regexMatch "^[1-9][0-9]*$" $count) -}}
+{{- fail "gpu.count must be a positive integer" -}}
+{{- end -}}
+{{- $limits := default (dict) $resources.limits -}}
+{{- $requests := default (dict) $resources.requests -}}
+{{- if and (hasKey $limits $name) (ne (toString (get $limits $name)) $count) -}}
+{{- fail "explicit GPU limit conflicts with gpu.count" -}}
+{{- end -}}
+{{- if and (hasKey $requests $name) (ne (toString (get $requests $name)) $count) -}}
+{{- fail "explicit GPU request conflicts with gpu.count" -}}
+{{- end -}}
+{{- $_ := set $limits $name $count -}}
+{{- $_ := set $resources "limits" $limits -}}
+{{- end -}}
+{{- toYaml $resources -}}
+{{- end -}}

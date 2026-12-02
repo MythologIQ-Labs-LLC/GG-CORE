@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 from summarize_backend_bench import MAX_LINE_BYTES, main, read_receipts, summarize, safe_median
+from validate_backend_bench import main as validate_main
 
 BASE = {"schema_version": 1, "backend": "gguf", "task": "generation",
         "status": "verified", "source_commit": "a"*40,
@@ -44,6 +45,44 @@ class MatrixTests(unittest.TestCase):
 
     def test_even_median_no_overflow(self):
         self.assertEqual(safe_median([1e308,1e308]),1e308)
+
+    def assert_cli_results(self, path, expected):
+        for cli in (validate_main, main):
+            with self.subTest(cli=cli.__module__):
+                with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(cli([str(path)]), expected)
+                if expected:
+                    self.assertEqual(out.getvalue(), "")
+
+    def test_both_clis_require_strict_utf8(self):
+        row = json.dumps(dict(BASE, host_id="isolated-温度"), ensure_ascii=False) + "\n"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "encoding.jsonl"
+            path.write_bytes(row.encode("utf-8"))
+            self.assert_cli_results(path, 0)
+            for encoding in ("utf-8-sig", "utf-16-be", "utf-32-be"):
+                with self.subTest(encoding=encoding):
+                    path.write_bytes(row.encode(encoding))
+                    self.assert_cli_results(path, 1)
+
+    def test_mixed_encoding_refuses_entire_file(self):
+        row = json.dumps(BASE) + "\n"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "mixed.jsonl"
+            path.write_bytes(row.encode("utf-8") + row.encode("utf-8-sig"))
+            self.assert_cli_results(path, 1)
+
+    def test_even_median_rounding_and_numeric_types(self):
+        for samples, expected in (([5e-324, 5e-324], 5e-324),
+                                  ([5e-324, 1e-323], 1e-323),
+                                  ([1, 2.0], 1.5),
+                                  ([10**308, 10**308], 1e308),
+                                  ([10**308, 1e308], 1e308),
+                                  ([1e308, 1e308], 1e308)):
+            with self.subTest(samples=samples):
+                result = safe_median(samples)
+                self.assertEqual(result, expected)
+                self.assertIs(type(result), float)
 
     def test_never_echo_sensitive_extra_fields(self):
         data=dict(BASE,prompt="private-text",token="super-secret",response="hidden")

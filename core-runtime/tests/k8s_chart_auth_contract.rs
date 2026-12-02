@@ -5,7 +5,7 @@ const HELPERS: &str = include_str!("../../k8s/helm/gg-core/templates/_helpers.tp
 const VALUES: &str = include_str!("../../k8s/helm/gg-core/values.yaml");
 const NORMAL: &str = include_str!("../../k8s/helm/gg-core/templates/deployment.yaml");
 const CANARY: &str = include_str!("../../k8s/helm/gg-core/templates/canary-deployment.yaml");
-const BLUEGREEN: &str = include_str!("../../k8s/helm/gg-core/templates/bluegreen-service.yaml");
+const BLUEGREEN: &str = include_str!("../../k8s/helm/gg-core/templates/bluegreen-deployment.yaml");
 const GUIDE: &str = include_str!("../../docs/operations/QUICKSTART.md");
 
 #[test]
@@ -82,9 +82,25 @@ fn default_deny_networkpolicy_selects_all_release_pods_without_allow_rules() {
     assert!(NETWORK.contains("apiVersion: networking.k8s.io/v1"));
     assert!(NETWORK.contains("kind: NetworkPolicy"));
     assert!(NETWORK.contains("include \"gg-core.selectorLabels\""));
-    assert!(NORMAL.contains("include \"gg-core.selectorLabels\""));
-    assert!(CANARY.contains("include \"gg-core.selectorLabels\""));
-    assert!(BLUEGREEN.contains("include \"gg-core.selectorLabels\""));
+    for (name, body, expected) in [
+        ("normal", NORMAL, 1usize),
+        ("canary", CANARY, 2usize),
+        ("bluegreen", BLUEGREEN, 2usize),
+    ] {
+        let body = body.replace("\r\n", "\n");
+        let deployments: Vec<_> = body.split("kind: Deployment").skip(1).collect();
+        assert_eq!(deployments.len(), expected, "{name}: deployment count");
+        for deployment in deployments {
+            assert!(
+                deployment.contains("  selector:\n    matchLabels:\n      {{- include \"gg-core.selectorLabels\" . | nindent 6 }}"),
+                "{name}: deployment selector missing release labels"
+            );
+            assert!(
+                deployment.contains("  template:\n    metadata:\n      labels:\n        {{- include \"gg-core.selectorLabels\" . | nindent 8 }}"),
+                "{name}: pod template missing release labels"
+            );
+        }
+    }
     assert!(NETWORK.contains("- Ingress"));
     assert!(NETWORK.contains("- Egress"));
     assert!(NETWORK.contains("ingress: []"));
