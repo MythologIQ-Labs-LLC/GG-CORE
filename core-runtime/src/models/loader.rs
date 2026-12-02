@@ -170,8 +170,7 @@ impl MappedModel {
     /// shared no-follow custody guard before mapping on Unix and Windows.
     /// The file must remain immutable while the mapping is in use.
     pub fn open(path: &ModelPath) -> Result<Self, LoadError> {
-        let file = super::integrity::open_nofollow(path.as_path())
-            .map_err(|error| LoadError::Io(std::io::Error::other(error.to_string())))?;
+        let file = super::integrity::open_nofollow_io(path.as_path())?;
         // SAFETY: File is opened read-only, model files are not modified during runtime
         let mmap = unsafe { Mmap::map(&file)? };
         Ok(Self { mmap })

@@ -74,6 +74,36 @@ fn mapped_directory_is_refused_by_custody() {
     assert!(error.to_string().contains("regular file"), "{error}");
 }
 
+#[test]
+fn mapped_missing_file_preserves_io_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("models")).unwrap();
+    let loader = ModelLoader::new(dir.path().to_path_buf());
+    let path = loader.validate_path("models/absent.bin").unwrap();
+    let error = loader.load_mapped(&path).err().expect("missing file refused");
+    match error {
+        LoadError::Io(error) => assert_eq!(error.kind(), std::io::ErrorKind::NotFound),
+        other => panic!("unexpected error: {other}"),
+    }
+}
+
+#[test]
+fn mapped_file_removed_after_validation_preserves_io_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let models = dir.path().join("models");
+    std::fs::create_dir(&models).unwrap();
+    let file = models.join("removed.bin");
+    std::fs::write(&file, b"model bytes").unwrap();
+    let loader = ModelLoader::new(dir.path().to_path_buf());
+    let path = loader.validate_path("models/removed.bin").unwrap();
+    std::fs::remove_file(file).unwrap();
+    let error = loader.load_mapped(&path).err().expect("removed file refused");
+    match error {
+        LoadError::Io(error) => assert_eq!(error.kind(), std::io::ErrorKind::NotFound),
+        other => panic!("unexpected error: {other}"),
+    }
+}
+
 #[cfg(unix)]
 mod mapped_fifo {
     use super::*;

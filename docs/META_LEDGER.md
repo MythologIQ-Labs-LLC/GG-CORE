@@ -11668,3 +11668,28 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `41dca0174c9123822f121740d284752cdc57380ffddf8dc9559340ee7916110a`
 
 **Decision**: Scope-limited typed I/O correction authorized by manual blueprint gate. Independent review and compiled qualification pending. Prospective #50 ledger must be reconciled after actual integration order. No CI or release GO.
+
+---
+
+### Entry #219: IMPLEMENTATION — preserve mapped-loader I/O error kind (#50)
+
+**Entry ID**: `785be7ed8ea0`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: IMPLEMENT
+**Author**: ChatGPT
+**Risk Grade**: L3
+
+**Files Modified** (SHA256 of concatenated file bytes in listed order):
+
+- core-runtime/src/models/integrity_open.rs
+- core-runtime/src/models/integrity.rs
+- core-runtime/src/models/loader.rs
+- core-runtime/src/models/loader_tests.rs
+
+**Content Hash**: `3281da7278313d1b3a49b6af0e23ead3d48d6e6bd5872f4493a0f74153c4120d`
+
+**Previous Hash**: `41dca0174c9123822f121740d284752cdc57380ffddf8dc9559340ee7916110a`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `785be7ed8ea06afc03b20ac621d4762ac52e269db47ac46dda5bcaaa186bb26e`
+
+**Decision**: Typed internal custody open preserves OS ErrorKind; public integrity wrapper still returns ModelError with existing diagnostic text. Mapped loader uses From<io::Error>. Added missing and removed file regression controls. Precheck, nonblocking nofollow flags, Windows checks and regular-file check retained; raw OS errno not preserved by contextual wrapping. Source-only verification; rustfmt, compilation, Linux/Windows tests, mutation and independent review pending. No hosted CI or integration GO. Prospective numbering.
