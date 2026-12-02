@@ -11693,7 +11693,7 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 
 ### Entry #220: ALIGN — owner-authorized temporary accelerated v1 delivery
 
-**Entry ID**: `5d394021d1ce`
+**Entry ID**: `3beb539bfa1d`
 **Timestamp**: 2026-12-02 UTC
 **Phase**: ALIGN
 **Author**: ChatGPT
@@ -11703,15 +11703,17 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 
 **Previous Hash**: `6088eb86dab0e0a1b0411b784277bfd53be6881db062c37ce49a10fcf7eddb51`
 
-**Chain Hash** (SHA256 of content + "|" + previous): `5d394021d1ceee594df16f360ee99a39d1cee5f119d59360ecdeb4bd1812455c`
+**Chain Hash** (SHA256 of content + "|" + previous): `3beb539bfa1decef13abbaa533fdc3fc98630e3ea3913c5b8258947f947c4277`
 
 **Decision**: Isolated v1-only accelerated delivery authorized by owner; baseline imported #314 candidate 4089f2e8683616bb23bffe36c4d4230eebd6d549, not qualified. Existing main/RC/CI/release controls unchanged. Retain targeted verification, risk review and all final acceptance; track deferred obligations and coordinate Claude lanes. No new hosted allocation, protected integration, tag or release. Branch-local prospective ledger must reconcile actual main on final integration.
 
 ---
 
+**Correction** (Claude integrator, 2026-12-02, owner-directed): the chain hash was recorded as `5d394021d1ceee594df16f360ee99a39d1cee5f119d59360ecdeb4bd1812455c`, which is not SHA256(content|previous); corrected to `3beb539bfa1decef13abbaa533fdc3fc98630e3ea3913c5b8258947f947c4277`. Content hash, previous hash and decision unchanged; Entries #221+ re-chained from the corrected value.
+
 ### Entry #221: GATE TRIBUNAL — mapped model custody (#50)
 
-**Entry ID**: `83bbd2636077`
+**Entry ID**: `7afdab59358c`
 **Timestamp**: 2026-11-30
 **Phase**: GATE
 **Author**: ChatGPT (manual checklist)
@@ -11722,9 +11724,9 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 
 **Content Hash** (SHA256 of report): `8ae98c524922f5970b3bb95c81f787ad3d3813fe5afbf1681f86edd94a619118`
 
-**Previous Hash**: `5d394021d1ceee594df16f360ee99a39d1cee5f119d59360ecdeb4bd1812455c`
+**Previous Hash**: `3beb539bfa1decef13abbaa533fdc3fc98630e3ea3913c5b8258947f947c4277`
 
-**Chain Hash** (SHA256 of content + "|" + previous): `83bbd263607767c1bdc0f8d1ed5d2801e7d2b67e2b7277af663268b736380982`
+**Chain Hash** (SHA256 of content + "|" + previous): `7afdab59358c24ededd9b69f6cee644a1147595ea2ad00f03126ed04ad013009`
 
 **Decision**: Scope-limited implementation allowed; prospective #314-based ledger only. Independent review and compiled regressions required. Report docs/integration/V1_MAPPED_MODEL_CUSTODY_AUDIT.md. No release GO.
 
@@ -11734,7 +11736,7 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 
 ### Entry #222: IMPLEMENTATION — mapped model custody (#50)
 
-**Entry ID**: `dbf55ea90470`
+**Entry ID**: `2ce9e47a4f5d`
 **Timestamp**: 2026-11-30
 **Phase**: IMPLEMENT
 **Author**: ChatGPT
@@ -11747,9 +11749,9 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 
 **Content Hash**: `e85442254dcc06159c91d01888acae99fadd7c652979ca780539db66b1fdc945`
 
-**Previous Hash**: `83bbd263607767c1bdc0f8d1ed5d2801e7d2b67e2b7277af663268b736380982`
+**Previous Hash**: `7afdab59358c24ededd9b69f6cee644a1147595ea2ad00f03126ed04ad013009`
 
-**Chain Hash** (SHA256 of content + "|" + previous): `dbf55ea904703efc85c7fe356b2ae6a9042e3256646921aeceba636686e577f9`
+**Chain Hash** (SHA256 of content + "|" + previous): `2ce9e47a4f5d4f85b336f18ece8d6522a594b733693b8e6788b85cdd2b660c83`
 
 **Decision**: Source correction and regression controls staged. Linux OS primitive reproduced blocking old open and nonblocking refusal; compiled Rust tests NOT RUN (toolchain unavailable). No independent review, merge, native or release qualification. Renumber against actual integrated ledger before merge.
 
@@ -11759,7 +11761,7 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 
 ### Entry #223: VERIFY PREPARATION — mapped FIFO marker handling (#50)
 
-**Entry ID**: `d5555244d33d`
+**Entry ID**: `5e49cdf1b0ca`
 **Timestamp**: 2026-11-30
 **Phase**: VERIFY PREPARATION
 **Author**: ChatGPT
@@ -11767,9 +11769,9 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 
 **Content Hash** (SHA256 of core-runtime/src/models/loader_tests.rs): `a277dad9584f58d12bcc58b4810cdd013203b8e1a7d0829d58ec318edb808fc7`
 
-**Previous Hash**: `dbf55ea904703efc85c7fe356b2ae6a9042e3256646921aeceba636686e577f9`
+**Previous Hash**: `2ce9e47a4f5d4f85b336f18ece8d6522a594b733693b8e6788b85cdd2b660c83`
 
-**Chain Hash** (SHA256 of content + "|" + previous): `d5555244d33d72af0970425913b21a66f4a84f55913e4373beff495ba85c223b`
+**Chain Hash** (SHA256 of content + "|" + previous): `5e49cdf1b0ca8b13ff905040d9f6578ac8846b1b0da701c0b734fb10d9d9b3c3`
 
 **Decision**: Static review corrected libtest marker matching to allow the test-name prefix, as in the existing custody mutation test. Require successful exact child exit and both markers. No compiled test execution; no qualification verdict.
 
@@ -11779,7 +11781,7 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 
 ### Entry #224: GATE TRIBUNAL — typed custody errors (#50)
 
-**Entry ID**: `51c7cede056a`
+**Entry ID**: `3d20deeaf44b`
 **Timestamp**: 2026-12-02 UTC
 **Phase**: GATE
 **Author**: ChatGPT (manual checklist)
@@ -11790,9 +11792,9 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 
 **Content Hash** (SHA256 of report): `956fe91df186a00dff53066227ad862108ebeeb4a5d61e6c1a57db1e7660ed20`
 
-**Previous Hash**: `d5555244d33d72af0970425913b21a66f4a84f55913e4373beff495ba85c223b`
+**Previous Hash**: `5e49cdf1b0ca8b13ff905040d9f6578ac8846b1b0da701c0b734fb10d9d9b3c3`
 
-**Chain Hash** (SHA256 of content + "|" + previous): `51c7cede056ad16fbd32ec807216f3b21c83c11854baadd426a0a1bf44155c83`
+**Chain Hash** (SHA256 of content + "|" + previous): `3d20deeaf44be9e012cca18a8894f287f3cc1665c283f99e749de5154fb1774d`
 
 **Decision**: Scope-limited typed I/O correction authorized by manual blueprint gate. Independent review and compiled qualification pending. Prospective #50 ledger must be reconciled after actual integration order. No CI or release GO.
 
@@ -11802,7 +11804,7 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 
 ### Entry #225: IMPLEMENTATION — preserve mapped-loader I/O error kind (#50)
 
-**Entry ID**: `4a9dd86a4ef0`
+**Entry ID**: `3a53dd3b4793`
 **Timestamp**: 2026-12-02 UTC
 **Phase**: IMPLEMENT
 **Author**: ChatGPT
@@ -11817,9 +11819,9 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 
 **Content Hash**: `3281da7278313d1b3a49b6af0e23ead3d48d6e6bd5872f4493a0f74153c4120d`
 
-**Previous Hash**: `51c7cede056ad16fbd32ec807216f3b21c83c11854baadd426a0a1bf44155c83`
+**Previous Hash**: `3d20deeaf44be9e012cca18a8894f287f3cc1665c283f99e749de5154fb1774d`
 
-**Chain Hash** (SHA256 of content + "|" + previous): `4a9dd86a4ef0b6e5c89c18f37d022a8c24df112aecfd6c8cc66f6cc4ad4a0a3e`
+**Chain Hash** (SHA256 of content + "|" + previous): `3a53dd3b47932e6d529af89ed34acdd5ee13efc23dfb01e0e2e56ea4515cbeee`
 
 **Decision**: Typed internal custody open preserves OS ErrorKind; public integrity wrapper still returns ModelError with existing diagnostic text. Mapped loader uses From<io::Error>. Added missing and removed file regression controls. Precheck, nonblocking nofollow flags, Windows checks and regular-file check retained; raw OS errno not preserved by contextual wrapping. Source-only verification; rustfmt, compilation, Linux/Windows tests, mutation and independent review pending. No hosted CI or integration GO. Prospective numbering.
 
@@ -11829,7 +11831,7 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 
 ### Entry #226: VERIFY PREPARATION — mapped custody mutation harness (#50)
 
-**Entry ID**: `c0fed907479c`
+**Entry ID**: `e498055c7fa1`
 **Timestamp**: 2026-12-02 UTC
 **Phase**: VERIFY PREPARATION
 **Author**: ChatGPT
@@ -11842,9 +11844,9 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 
 **Content Hash**: `79fcb2fae5d9075edbc11cd95c2b7e2169406944fc48a7d1b7a87596dbb3fee0`
 
-**Previous Hash**: `4a9dd86a4ef0b6e5c89c18f37d022a8c24df112aecfd6c8cc66f6cc4ad4a0a3e`
+**Previous Hash**: `3a53dd3b47932e6d529af89ed34acdd5ee13efc23dfb01e0e2e56ea4515cbeee`
 
-**Chain Hash** (SHA256 of content + "|" + previous): `c0fed907479c0416e17690fc2606af386cede49b7dbcfc18f24b2f90cda96be2`
+**Chain Hash** (SHA256 of content + "|" + previous): `e498055c7fa1cd29b91bdff1cc248730e6ccbc7c72166f94f1e0fb8ef7f20fa3`
 
 **Decision**: Existing #50 gate and independent review require compiled red/green public mapping controls. Add standalone manual qualification harness, no workflow or production edit. Require clean detached worktree, dedicated temporary target, exact test execution and failure-specific markers, reject compile error/skipped tests, restore original bytes and rerun positives. Python py_compile and nine synthetic result/seam controls passed on exact script bytes (SHA256 092d229cd73996b51996657f527c528abbb9217aba8219a41e8c48ceff9a6d1b). Actual Rust tests and mutation execution NOT RUN. No CI or merge. Prospective numbering only.
 
@@ -11854,16 +11856,16 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 
 ### Entry #227: INTEGRATION — C1 runtime/custody and C2 adaptive switching staged for develop/v1.0.0
 
-**Entry ID**: `47e26420c97d`
+**Entry ID**: `d0056ddb4202`
 **Timestamp**: 2026-12-02 UTC
 **Phase**: INTEGRATION (accelerated delivery, development-only)
 **Author**: Claude
 **Risk Grade**: L3 integration
 
-**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `c132c80326b4dd74ce25c01cac626177a6c58df9a7f5babace232fd512a5e6a6`
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `ecad59edd1269e622f1e6c0e903631ae844a90f473f9610cd49accd7fed0bf52`
 
-**Previous Hash**: `c0fed907479c0416e17690fc2606af386cede49b7dbcfc18f24b2f90cda96be2`
+**Previous Hash**: `e498055c7fa1cd29b91bdff1cc248730e6ccbc7c72166f94f1e0fb8ef7f20fa3`
 
-**Chain Hash** (SHA256 of content + "|" + previous): `47e26420c97d68763b4cf9593ba227f5eda96d88255f5b81a609df6e9c7895d6`
+**Chain Hash** (SHA256 of content + "|" + previous): `d0056ddb4202775d083be0c2c8d2cec1b5f56ab2121f2e1cbcd777426a97d7a2`
 
-**Decision**: History-preserving merges onto develop `df7ecb9`: #226 `0d24341` (automatic, tree equals prospective `d1066a4`), #50 `a71cecf` (ledger #215-#220 renumbered #221-#226), WS2 `da5aa20` (one `backend_dispatch.rs` conflict; #312 custody kept). Targeted Windows gates on exact C1 `50c8b70` and C2 `0e7504f` passed (fmt, clippy default and `onnx,gguf,ffi`, cargo-deny with a yanked-crate negative control, targeted and full lib suites, security integration tests, mapped custody mutation). Linux on the integrated trees and fresh native release-binary acceptance are NOT RUN and recorded as assurance debt (A02-A04, A12). Found: develop Entry #220 chain hash mismatch (A09), stale generated `gg_core.h` (A10). No main merge, tag, release or new hosted allocation.
+**Decision**: History-preserving merges onto develop `df7ecb9`: #226 `0d24341` (automatic, tree equals prospective `d1066a4`), #50 `a71cecf` (ledger #215-#220 renumbered #221-#226), WS2 `da5aa20` (one `backend_dispatch.rs` conflict; #312 custody kept). Targeted Windows gates on exact C1 `50c8b70` and C2 `0e7504f` passed (fmt, clippy default and `onnx,gguf,ffi`, cargo-deny with a yanked-crate negative control, targeted and full lib suites, security integration tests, mapped custody mutation). Linux on the integrated trees and fresh native release-binary acceptance are NOT RUN and recorded as assurance debt (A02-A04, A12). Corrected develop Entry #220 chain hash and re-chained #221+ (A09), stale generated `gg_core.h` (A10). No main merge, tag, release or new hosted allocation.

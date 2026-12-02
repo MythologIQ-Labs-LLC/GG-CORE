@@ -19,7 +19,7 @@ Updated 2026-12-02 at activation. This register is prospective; exact run receip
 
 ## Claude C1/C2 integration update (2026-12-02)
 
-Staged integration, Claude lane: `claude/v1-c1-integration` @ `50c8b70ec0d4086014ad9a211a767416b8c8125c` (develop `df7ecb9` + #226 `0d24341` + #50 `a71cecf`) and `claude/v1-c2-ws2` @ `0e7504fe17513a4c0f5708ad4c891ef8240aa55a` (C1 + WS2 `da5aa20`). Development-integrated only once fast-forwarded under the integrator lease; not qualified, not main, not released. Evidence: offline VM ggcore-qual (Windows Server 2025, Rust 1.99.1, x86_64-pc-windows-msvc), host copies `D:\ggcore-qual-evidence1targeted-20261202\` with SHA256SUMS.
+Staged integration, Claude lane: `claude/v1-c1-integration` @ `50c8b70ec0d4086014ad9a211a767416b8c8125c` (develop `df7ecb9` + #226 `0d24341` + #50 `a71cecf`) and `claude/v1-c2-ws2` @ `0e7504fe17513a4c0f5708ad4c891ef8240aa55a` (C1 + WS2 `da5aa20`). Integration lease transferred to Claude on #161 (comment 7359795408); development-integrated once fast-forwarded; not qualified, not main, not released. Evidence: offline VM ggcore-qual (Windows Server 2025, Rust 1.99.1, x86_64-pc-windows-msvc), host copies `D:\ggcore-qual-evidence1targeted-20261202\` with SHA256SUMS.
 
 | Row | Update | Evidence on exact tree | Still required |
 | --- | --- | --- | --- |
@@ -32,7 +32,7 @@ New assurance debt:
 
 | ID / risk | Item | Status | Due |
 | --- | --- | --- | --- |
-| A09 L2 | develop ledger Entry #220 records chain `5d394021...` but SHA256(content\|previous) = `3beb539b...`; later entries chain from the recorded value. | Open; ledger owner to correct (re-chain #221+ mechanically). | Before C1 seal |
+| A09 L2 | develop ledger Entry #220 records chain `5d394021...` but SHA256(content\|previous) = `3beb539b...`; later entries chain from the recorded value. | Corrected 2026-12-02 by the Claude integrator at owner direction: #220 chain is now `3beb539b...`; #221-#227 re-chained; full-chain validation 0 mismatches. | Closed |
 | A10 L2 | Committed `core-runtime/include/gg_core.h` is stale: an `ffi` build regenerates it with added constants and docs only (no function or struct changes). Pre-dates this integration. | Open; diff retained (`gg_core_h_drift.diff`). Regenerate deliberately with FFI review. | C3 (interfaces) |
 | A11 L1 | Section 4 Razor debt carried from main/develop: `ipc/handler.rs` 486, `ipc/server.rs` 379, `ipc/protocol_types.rs` 361, `runtime_init.rs` 355, `cli/status_tests.rs` 327, `main.rs` 252, `models/transition_fence_tests.rs` 314 (from #211). Not introduced by C1/C2 except +4 in `server.rs` and +1 in `status_tests.rs` from WS2. | Open | C4 |
 | A12 L3 | No local Linux: integrated C1/C2 trees have no Linux targeted run (only per-candidate hosted runs). | NOT RUN; needs owner-authorized allocation or capable lane. | Before C2 seal |
