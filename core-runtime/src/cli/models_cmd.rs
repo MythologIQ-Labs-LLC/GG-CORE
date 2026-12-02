@@ -43,38 +43,53 @@ pub async fn run_list(socket_path: &str, json: bool) -> i32 {
     }
 }
 
+/// Width of the table rules (historical 84 plus the HANDLE/ID columns).
+const TABLE_WIDTH: usize = 108;
+
 /// Format and print a `ModelsListResponse` to stdout.
 pub fn print_models(response: &ModelsListResponse) {
+    print!("{}", format_models(response));
+}
+
+/// The `models list` table. WS2: HANDLE and ID (the `models switch`
+/// arguments) are appended after the historical columns, which keep their
+/// positions; ID is `-` when the daemon did not disclose it.
+pub fn format_models(response: &ModelsListResponse) -> String {
+    use std::fmt::Write;
     if response.models.is_empty() {
-        println!("No models currently loaded.");
-        return;
+        return "No models currently loaded.
+"
+        .to_string();
     }
-
-    println!(
-        "{:<30} {:<12} {:>14} {:>12} {:>12}",
-        "NAME", "STATE", "MEMORY (MB)", "REQUESTS", "AVG LAT (ms)"
+    let mut out = String::new();
+    let rule = "-".repeat(TABLE_WIDTH);
+    let _ = writeln!(
+        out,
+        "{:<30} {:<12} {:>14} {:>12} {:>12} {:>10}  ID",
+        "NAME", "STATE", "MEMORY (MB)", "REQUESTS", "AVG LAT (ms)", "HANDLE"
     );
-    println!("{}", "-".repeat(84));
-
+    let _ = writeln!(out, "{rule}");
     for m in &response.models {
-        let memory_mb = m.memory_bytes / (1024 * 1024);
-        println!(
-            "{:<30} {:<12} {:>14} {:>12} {:>12.1}",
+        let _ = writeln!(
+            out,
+            "{:<30} {:<12} {:>14} {:>12} {:>12.1} {:>10}  {}",
             truncate(&m.name, 29),
             truncate(&m.state, 11),
-            memory_mb,
+            m.memory_bytes / (1024 * 1024),
             m.request_count,
             m.avg_latency_ms,
+            m.handle_id,
+            m.model_id.as_deref().unwrap_or("-"),
         );
     }
-
     let total_mb = response.total_memory_bytes / (1024 * 1024);
-    println!("{}", "-".repeat(84));
-    println!(
-        "Total memory: {} MB  |  {} model(s) loaded",
-        total_mb,
-        response.models.len()
+    let _ = writeln!(out, "{rule}");
+    let count = response.models.len();
+    let _ = writeln!(
+        out,
+        "Total memory: {total_mb} MB  |  {count} model(s) loaded"
     );
+    out
 }
 
 fn truncate(s: &str, max: usize) -> &str {
@@ -97,6 +112,7 @@ mod tests {
     fn make_model(name: &str, state: &str, memory_mb: u64, requests: u64, lat: f64) -> ModelInfo {
         ModelInfo {
             handle_id: 1,
+            model_id: Some(format!("{name}-id")),
             name: name.to_string(),
             format: "gguf".to_string(),
             size_bytes: memory_mb * 1024 * 1024,
@@ -141,6 +157,32 @@ mod tests {
         };
         // Must not panic with long model name.
         print_models(&response);
+    }
+
+    /// WS2: the operator can read `expected_handle` and `from_id` for
+    /// `models switch` from the text table; the leading columns are unchanged.
+    #[test]
+    fn list_table_shows_handle_and_model_id() {
+        let response = ModelsListResponse {
+            models: vec![make_model("qwen2.5-0.5b", "ready", 512, 100, 42.5)],
+            total_memory_bytes: 512 * 1024 * 1024,
+        };
+        let table = format_models(&response);
+        let mut lines = table.lines();
+        let header = lines.next().unwrap();
+        assert!(header.starts_with("NAME") && header.contains("AVG LAT (ms)"));
+        assert!(header.trim_end().ends_with("HANDLE  ID"), "{header}");
+        let row = lines.nth(1).unwrap();
+        assert!(row.starts_with("qwen2.5-0.5b"), "{row}");
+        assert!(row.trim_end().ends_with("1  qwen2.5-0.5b-id"), "{row}");
+        let mut anonymous = response.clone();
+        anonymous.models[0].model_id = None;
+        let row = format_models(&anonymous)
+            .lines()
+            .nth(2)
+            .unwrap()
+            .to_string();
+        assert!(row.trim_end().ends_with("1  -"), "{row}");
     }
 
     #[test]

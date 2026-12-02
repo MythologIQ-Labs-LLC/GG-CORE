@@ -180,6 +180,7 @@ fn cli_model_status_preserves_daemon_average_without_dividing_twice() {
 
     let make_model = |name: &str, state: &str| ModelInfo {
         handle_id: 42,
+        model_id: None,
         name: name.to_string(),
         format: "gguf".to_string(),
         size_bytes: 100,

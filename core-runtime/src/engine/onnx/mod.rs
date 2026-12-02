@@ -43,7 +43,8 @@ pub enum OnnxDevice {
     Cpu,
 }
 
-/// Default embedding dimension for MiniLM-style models.
+/// Embedding width when the graph does not declare a static one (the
+/// MiniLM-style default); see `tensor_ops::declared_embedding_dim`.
 #[cfg(feature = "onnx")]
 const DEFAULT_EMBEDDING_DIM: usize = 384;
 
@@ -79,9 +80,11 @@ pub fn load_onnx_model(
     let model = candle_onnx::read_file(path)
         .map_err(|e| InferenceError::ModelError(format!("load {path:?}: {e}")))?;
     let tok = tokenizer::OnnxTokenizer::for_model(path)?;
-    let embedder =
-        OnnxEmbedder::with_model(model_id.to_string(), DEFAULT_EMBEDDING_DIM, model, tok)
-            .with_batch_limit(batch_limit);
+    // The width the (digest-pinned) graph declares; every result is still
+    // checked against it, so a model that produces another width fails.
+    let dim = tensor_ops::declared_embedding_dim(&model).unwrap_or(DEFAULT_EMBEDDING_DIM);
+    let embedder = OnnxEmbedder::with_model(model_id.to_string(), dim, model, tok)
+        .with_batch_limit(batch_limit);
     Ok(Arc::new(embedder))
 }
 

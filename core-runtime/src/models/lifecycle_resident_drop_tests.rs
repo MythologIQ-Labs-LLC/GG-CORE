@@ -10,6 +10,22 @@ use crate::engine::{
 };
 use crate::memory::{ResourceLimits, ResourceLimitsConfig};
 
+impl Resident {
+    /// Test-only constructor with a pre-armed `done` signal (moved here from
+    /// `lifecycle_resident.rs` to keep that file under the Razor limit).
+    fn with_done(
+        m: Arc<dyn Model>,
+        g: Option<crate::memory::ResidentGuard>,
+        d: tokio::sync::watch::Sender<bool>,
+    ) -> Self {
+        Self {
+            model: Some(m),
+            guard: g,
+            done: Some(d),
+        }
+    }
+}
+
 struct TearDownModel {
     panic_on_drop: bool,
 }

@@ -139,3 +139,21 @@ fn onnx_embedder_as_any_downcasts_to_concrete() {
     let as_model: &dyn Model = &embedder;
     assert!(as_model.as_any().downcast_ref::<OnnxEmbedder>().is_some());
 }
+
+/// WS2: dispatch takes the embedding width the graph declares. The committed
+/// tiny embedder declares `[batch, seq, 8]`, so it is 8 wide, not the
+/// 384 MiniLM default that previously made every real inference fail.
+#[cfg(feature = "onnx")]
+#[test]
+fn dispatch_uses_the_graph_declared_embedding_width() {
+    use crate::engine::onnx::{load_onnx_model, OnnxConfig, OnnxEmbedder};
+
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/models/onnx/tiny-embedder/model.onnx");
+    let model = load_onnx_model(&path, "tiny", &OnnxConfig::default()).expect("fixture loads");
+    let embedder = model
+        .as_any()
+        .downcast_ref::<OnnxEmbedder>()
+        .expect("an embedder");
+    assert_eq!(embedder.embedding_dim(), 8);
+}

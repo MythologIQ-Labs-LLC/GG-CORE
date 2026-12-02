@@ -23,6 +23,7 @@ fn admitted_load_errors_keep_their_abi_codes() {
         code(ModelOpError::Backend("x".into())),
         CoreErrorCode::ModelLoadFailed
     );
+    assert_eq!(code(ModelOpError::Busy), CoreErrorCode::ModelLoadFailed);
     let full = LifecycleError::ResourceExhausted("pool".into());
     assert_eq!(
         code(ModelOpError::Lifecycle(full)),

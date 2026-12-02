@@ -15,6 +15,7 @@ mod version_info;
 
 use std::process::ExitCode;
 
+use gg_core::cli::models_switch_cmd as models_switch;
 use gg_core::cli::{get_socket_path, run_health, run_liveness, run_readiness, run_status};
 use gg_core::security::fips_tests;
 use gg_core::Runtime;
@@ -205,6 +206,9 @@ async fn run_models_cmd(args: &[String]) -> ExitCode {
             )
         }
         "unload" => run_unload_cmd(args, &sp).await,
+        "switch" | "switch-status" => {
+            ExitCode::from(models_switch::run(sub, &args[3..], &sp).await as u8)
+        }
         _ => {
             eprintln!("Unknown models subcommand: {}", sub);
             cli_parser::print_command_help("models");
@@ -230,27 +234,13 @@ async fn run_config_cmd(args: &[String]) -> ExitCode {
     }
 }
 
-/// Parse `--name <u64>` from `args`; `Ok(None)` when the flag is absent.
-fn flag_u64(args: &[String], name: &str) -> Result<Option<u64>, String> {
-    let Some(i) = args.iter().position(|a| a == name) else {
-        return Ok(None);
-    };
-    let value = args
-        .get(i + 1)
-        .ok_or_else(|| format!("{name} needs a value"))?;
-    value
-        .parse()
-        .map(Some)
-        .map_err(|_| format!("{name} must be a non-negative integer, got '{value}'"))
-}
-
 /// `models unload <id> [--wait-ms N]`.
 async fn run_unload_cmd(args: &[String], sp: &str) -> ExitCode {
     let Some(id) = args.get(3).filter(|a| !a.starts_with("--")) else {
         eprintln!("Usage: GG-CORE models unload <model-id> [--wait-ms N]");
         return ExitCode::FAILURE;
     };
-    let code = match flag_u64(args, "--wait-ms") {
+    let code = match models_switch::flag_u64(args, "--wait-ms") {
         Ok(Some(ms)) => gg_core::cli::models_release_cmd::run_unload_with_wait(sp, id, ms).await,
         Ok(None) => gg_core::cli::models_lifecycle_cmd::run_unload(sp, id).await,
         Err(e) => {

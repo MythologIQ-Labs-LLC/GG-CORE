@@ -8,8 +8,7 @@ use super::auth::{AuthError, SessionAuth, SessionToken};
 use super::health_handler::HealthHandler;
 use super::protocol::{
     decode_message, encode_message, InferenceErrorCode, InferenceRequest, InferenceResponse,
-    IpcMessage, ModelInfo, ModelsListResponse, ProtocolError, ProtocolVersion, StreamChunk,
-    WarmupResponse,
+    IpcMessage, ProtocolError, ProtocolVersion, StreamChunk, WarmupResponse,
 };
 use crate::engine::InferenceEngine;
 use crate::health::HealthChecker;
@@ -114,6 +113,8 @@ pub struct IpcHandler {
     pub(super) model_lifecycle: Arc<crate::models::ModelLifecycle>,
     /// Path-validating loader bound to the runtime's base path (B-41, #106).
     pub(super) model_loader: Arc<crate::models::ModelLoader>,
+    /// Process-local, bounded status for detached authenticated cold switches.
+    pub(super) switch_journal: Arc<super::switch_journal::SwitchJournal>,
     /// Streaming path (gguf feature) and typed capability listing.
     pub(super) inference_engine: Arc<InferenceEngine>,
 }
@@ -148,6 +149,7 @@ impl IpcHandler {
             model_registry,
             model_lifecycle,
             model_loader,
+            switch_journal: Arc::new(super::switch_journal::SwitchJournal::default()),
             inference_engine,
         }
     }
@@ -261,6 +263,14 @@ impl IpcHandler {
                 Ok((IpcMessage::ModelUnloadResponse(response), None))
             }
 
+            IpcMessage::ModelSwitchRequest(request) => {
+                self.require_auth(session).await?;
+                Ok((self.start_model_switch(request), None))
+            }
+            IpcMessage::ModelSwitchStatusRequest(request) => {
+                self.require_auth(session).await?;
+                Ok((self.read_model_switch(request), None))
+            }
             _ => {
                 let error = IpcMessage::Error {
                     code: 400,
@@ -334,52 +344,6 @@ impl IpcHandler {
         WarmupResponse::success(model_id, elapsed_ms)
     }
 
-    async fn handle_models_request(&self, authenticated: bool) -> ModelsListResponse {
-        let mut models = self.model_registry.list_models().await;
-        self.append_releasing(&mut models);
-        let total_memory_bytes = models.iter().map(|m| m.memory_bytes).sum();
-
-        let mut capabilities = std::collections::HashMap::new();
-        for m in models.iter().filter(|_| authenticated) {
-            if let Some(id) = self.model_lifecycle.get_model_id(m.handle_id).await {
-                let caps = self.inference_engine.model_capabilities(&id).await;
-                capabilities.insert(m.handle_id, caps);
-            }
-        }
-        let model_infos: Vec<ModelInfo> = models
-            .into_iter()
-            .map(|m| {
-                let avg_latency_ms = if m.request_count > 0 {
-                    m.total_latency_ms / m.request_count as f64
-                } else {
-                    0.0
-                };
-                ModelInfo {
-                    handle_id: m.handle_id,
-                    name: m.name,
-                    format: m.format,
-                    size_bytes: m.size_bytes,
-                    memory_bytes: m.memory_bytes,
-                    state: m.state.as_str().to_string(),
-                    request_count: m.request_count,
-                    avg_latency_ms,
-                    loaded_at: format_system_time(m.loaded_at),
-                    capabilities: capabilities
-                        .remove(&m.handle_id)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|c| super::protocol_typed::capability_name(c).to_string())
-                        .collect(),
-                }
-            })
-            .collect();
-
-        ModelsListResponse {
-            models: model_infos,
-            total_memory_bytes,
-        }
-    }
-
     /// Process streaming inference request. Sends token chunks via sender.
     ///
     /// Creates a token stream channel, spawns inference on a blocking task,
@@ -434,6 +398,9 @@ impl IpcHandler {
 
 #[path = "handler_control.rs"]
 mod handler_control;
+
+#[path = "handler_models_list.rs"]
+mod models_list;
 
 #[cfg(feature = "gguf")]
 #[path = "stream_relay.rs"]

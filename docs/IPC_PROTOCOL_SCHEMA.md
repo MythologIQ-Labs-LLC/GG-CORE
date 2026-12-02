@@ -7,7 +7,7 @@
 ## v0.10.0-rc.1 Changes (additive: two new `error_code` values)
 
 - The daemon **refuses to start with an empty token**; a client must send the configured `CORE_AUTH_TOKEN` in `handshake`. (`GG_CORE_ALLOW_INSECURE_NO_AUTH=1` is a logged development-only exception.)
-- A session is bound to the connection that completed the handshake: `inference_request`, `cancel_request`, `warmup_request`, `model_load_request`, `model_unload_request` and `model_release_wait_request` must travel on that connection. `health_check`, `metrics_request`, `models_request` and the observability messages remain unauthenticated read-only probes. Warmup performs actual inference and therefore requires authentication.
+- A session is bound to the connection that completed the handshake: `inference_request`, `cancel_request`, `warmup_request`, `model_load_request`, `model_unload_request` and `model_release_wait_request`, `model_switch_request`, and `model_switch_status_request` must travel on that connection. `health_check`, `metrics_request`, `models_request` and the observability messages remain unauthenticated read-only probes. Warmup performs actual inference and therefore requires authentication.
 - `stream_chunk.error` is set (with `is_final: true`) for unknown model, validation and engine failures, and `inference_response.error`/`error_code` carries structured non-streaming failures (`admission_rejected`, `execution_failed`, `model_not_loaded`, `input_invalid`, `shutting_down`, and new in this release `cancelled`, `deadline_exceeded`). A client must treat either as a failed request; a client with a closed enum of codes must accept the two new values.
 - Non-streaming requests honor `timeout_ms` as a wall-clock deadline (queue wait, prompt prefill and generation) and can be cancelled by `cancel_request` on the same connection or by disconnect while they run. A stopped request answers `inference_response{error, error_code: "cancelled" | "deadline_exceeded", output: "", tokens_generated: 0}`, never a partial success. Responses to concurrent non-streaming requests on one connection may arrive in completion order; match them by `request_id`.
 - Transport: the Unix socket is created `0600`; the Windows named pipe is created with `FILE_FLAG_FIRST_PIPE_INSTANCE` and rejects remote clients.
@@ -154,6 +154,7 @@ All sessions begin with a handshake exchange:
   "models": [
     {
       "handle_id": 1,
+      "model_id": "local-model",
       "name": "phi-3-mini",
       "format": "gguf",
       "size_bytes": 2147483648,
@@ -170,8 +171,9 @@ All sessions begin with a handshake exchange:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| handle_id | u64 | Internal model handle |
-| name | string | Model identifier |
+| handle_id | u64 | Internal model handle (the `expected_handle` of a cold switch) |
+| model_id | string, optional | Lifecycle model ID (the `from_id` of a cold switch). Additive (WS2): sent only to authenticated sessions and only for loaded (not unloading) models; absent from older daemons. It differs from `name` when a model was loaded with an explicit ID. |
+| name | string | Display name (the model file stem) |
 | format | string | Model format (gguf, onnx) |
 | size_bytes | u64 | File size on disk |
 | memory_bytes | u64 | Runtime memory usage |
@@ -290,6 +292,13 @@ The snapshot is read-only JSON. `snapshot.schema_version` is the **capability sc
 
 GPU serving is never inferred from detection or build features, and ONNX generation is never inferred from embedding or classification. A client-sent `capabilities_response` is refused with `error{code:400}`, the connection stays open, and nothing is ingested.
 
+**Operator serialization and source recording.**
+- **One operation at a time:** loads and unloads are serialized with the daemon's other model mutations: startup preload and the authenticated cold-switch coordinator (development branch only; not release-qualified).
+- **Busy error:** a request that cannot start within 30 s answers `success: false` with `error: "model operation busy: another load, unload or switch is in progress"`. Retry later.
+- **Hashing on load:** every load records the model file's SHA-256 so a later switch can restore exactly that model.
+  - A manifest model reuses its verified manifest digest.
+  - A manifest-free GGUF file is read in full once more before loading, which adds time proportional to the file size.
+
 **Release of an unloaded instance (additive in V1, authenticated).** An unload answers as soon as the model leaves the registry. A request still running on it keeps the instance — its native memory and resident budget — until that request completes, is cancelled, disconnects or reaches its deadline (streams default to 30 s; non-streaming and typed requests **without** `timeout_ms` have no deadline). Until then `models_request` lists the instance with `state: "unloading"`, its original `handle_id` and metadata `name`, and counts its bytes in `total_memory_bytes`; a load can be refused because those bytes are still charged.
 
 ```json
@@ -308,6 +317,63 @@ GPU serving is never inferred from detection or build features, and ONNX generat
 **Response ordering:** multiple release-wait requests should **not** be pipelined on the same authenticated connection. The server permits at most one active wait; while it is pending, another wait receives `error{code:409}`, but that rejection frame can appear before or after the first wait's response. The 409 error has no request ID. Clients needing independently concurrent waits should use separate authenticated connections and must not assume FIFO response ordering.
 
 **Clients that stop reading (all message types):** the daemon writes inline replies (`cancel_response`, `error` frames and ordinary responses) from the connection's reader. If the client stops reading, the reader waits on that reply, behind any frames already queued for the connection, each bounded by `GG_CORE_STREAM_STALL_MS` (default 5 000 ms). A client that stops reading entirely therefore delays its own later frames by at most that bound. A client that keeps reading slowly can delay them by the number of queued frames times the bound. When a write reaches the bound, the connection is closed. Requests the reader had not yet read, such as a queued `cancel_request`, are never answered: closing the connection cancels all of its requests and release waits instead.
+
+### Cold model switch (development-only additive V1 frames; authenticated)
+
+The model-switch implementation introduced on `feat/v1-switch-ipc-20261114-no-ci` is **not yet qualified for release**. A client must first complete the normal handshake and supply a **fresh cryptographically random** 32-byte (64 lowercase hex) operation ID. The server enforces its format but cannot assess how the caller generated the token. Keep the token secret: it is a reconnect capability in addition to ordinary session authentication.
+
+```json
+// Client → Server (authenticated); A's handle comes from a prior model listing
+{ "type": "model_switch_request",
+  "operation_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "from_id": "a", "expected_handle": 42,
+  "to_path": "models/b.gguf", "to_id": "b", "release_wait_ms": 30000 }
+
+// Server → Client: immediate, detached operation status (may still be running)
+{ "type": "model_switch_response", "operation_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "phase": "running", "ready": false, "from_id": "a", "to_id": "b" }
+
+// A disconnected client can reconnect with a fresh handshake and query its ID
+{ "type": "model_switch_status_request",
+  "operation_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
+{ "type": "model_switch_status_response",
+  "operation_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "phase": "loaded_unverified", "ready": false, "from_id": "a", "to_id": "b",
+  "to_handle": 43, "to_backend": "onnx", "to_capabilities": ["embedding"],
+  "detail": "registered; target backend onnx; capabilities embedding; task-specific inference readiness is not yet verified" }
+```
+
+**Target profile (WS2, additive):** with `loaded_unverified` the status also carries `to_backend` (`gguf` or `onnx`, the backend the canonical loader selected for exactly the verified bytes) and `to_capabilities` (the tasks the loaded target serves). A switch may change the served task, for example from GGUF text generation to an ONNX embedder; these fields, repeated in `detail`, make that explicit. Both are optional and omitted in every other phase, so older clients still parse the response and newer clients still parse an older daemon's.
+
+**Status phases:** `running`, `refused`, `release_pending`, `loaded_unverified`, `rolled_back_unverified`, `rollback_failed`, `unknown`. **No phase presently means operationally ready.** In particular, `loaded_unverified` is not `switched/ready`; a bounded real task-appropriate smoke inference and serving admission/readiness gating are release blockers. Do not market or script this as a completed supported model switch.
+
+**Retry and bounds:** repeating an identical operation ID and request returns the existing status without a second switch; a conflicting payload returns 409. A 64-record journal refuses when full (429), retains active records, and expires completed status after ten minutes; an expired ID stays consumed (409). An invalid operation ID or oversized wait returns 400; no handshake returns 401. A status lookup returns 404 for unknown/expired IDs. `release_wait_ms` must be between 1 and 120000 inclusive. The release policy is not on the wire: the daemon always unloads the source and then waits for its release (an expired wait is `release_pending`).
+
+**Restart (WS2, conservative replay):** the daemon keeps the journal in `<base_path>/state/switch-journal.log` (owner-only; one SHA-256-checked record per line; a record that fails its digest is skipped with a security warning). An admission is written durably *before* the switch starts and every outcome after it. After a daemon restart:
+- a persisted operation's status is returned, not 404, and its ID can never start another switch (repeat: the persisted status; different payload or expired: 409);
+- an operation that was still `running` is **never re-executed**: it reads terminal `unknown` with detail `interrupted by daemon restart; not re-executed; verify loaded models`. The client must check `models_request` (loaded and unloading instances). The daemon **never** restores the source model and **never** replays an interrupted mutation after a restart;
+- the ten-minute TTL and the 64-record bound are kept across restarts (wall-clock completion time is persisted);
+- at most 1024 operation IDs (live plus tombstones) can ever be consumed, and IDs are never expired silently. At that bound every new switch is refused with `error{code:429, message:"journal_capacity_exhausted: …"}` (logged), across restarts; the daemon offers no purge, and recovery is an explicit operator/owner procedure outside the daemon. The transient 64-live-record limit answers 429 with "retry after a finished operation expires".
+
+**Admission is durable before any mutation.** The operation ID and request are appended to the journal before the switch can unload anything; if that append fails the request is answered 503 and nothing changes.
+
+If the state directory cannot be created, verified, locked, read or compacted at startup, the daemon still starts but refuses new switches with **503** (a consumed ID could otherwise be reused after the next restart); loads, unloads and inference are unaffected. 503 also covers: another process holding the journal's exclusive lock; a group/world-writable or foreign-owned state directory or file (Unix); a file, line or record count over its bound; and a damaged record whose operation ID cannot be recovered (a damaged record whose ID *can* be recovered keeps that ID consumed). An incomplete final line from a crash mid-append is ignored as never written. Embedded (FFI/Python) runtimes that never restore the journal keep the process-local journal.
+
+**Trust boundary:** the per-line SHA-256 detects accidental corruption only. It is not authentication: anyone who can write the owner-only state directory can forge records. The trust boundary is the OS ownership and permissions of that directory, as for the model files.
+
+**CLI (`gg-core-cli models switch` / `switch-status`):** `models switch <from_id> <expected_handle> <to_path> <to_id> [--wait-ms N] [--operation-id HEX64]` generates the operation ID from the OS CSPRNG when none is given and prints it before sending, then polls status on fresh authenticated sessions (bounded total wait) until the phase is not `running`. `models switch-status <operation_id> [--wait-ms N]` reads one status, or polls up to N ms. `models list` shows `HANDLE` and `ID` columns for the arguments. Exit codes:
+
+| Exit | Meaning |
+|------|---------|
+| 0 | `loaded_unverified` (target registered; readiness not verified) |
+| 1 | `refused`, or a protocol/authentication error (including 404/409/429/503) |
+| 3 | connection failure or timeout, or still `running` when the client stopped waiting |
+| 4 | `release_pending` (source unloaded, target not loaded; no model serves) |
+| 5 | `rolled_back_unverified` (target failed; source restored from its verified bytes) |
+| 6 | `rollback_failed` (target failed; source not restored) |
+| 7 | `unknown` (for example interrupted by a daemon restart) |
+
+A client must not treat a missing response as proof the operation was cancelled: the daemon completes an admitted switch independently. This path does not add HTTP, cloud authority or a new model-loader implementation.
 
 ### Observability (unauthenticated, orchestrator pattern)
 

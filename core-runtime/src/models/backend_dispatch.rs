@@ -147,28 +147,10 @@ fn gguf_load_config(env: &crate::config::GgufEnvConfig, workers: usize) -> GgufC
     }
 }
 
-/// Load the backend a model file selects, resolving a model-specific or
-/// legacy sibling `manifest.json`. A parsed manifest's declared `sha256` is verified against
-/// the file BEFORE any backend reads it, and the path's file identity is
-/// re-checked AFTER the backend loaded it by path; a different file object at
-/// that point fails the load (nothing is registered; the model is dropped).
-/// A manifest-free GGUF gets the same regular-file custody and re-check,
-/// without a digest. The re-check is path-identity evidence, not proof of the loaded bytes. Single-context
-/// (embedded) GGUF threads; see [`load_model_dispatch_for_workers`].
-pub fn load_model_dispatch(
-    model_path: &Path,
-    model_id: &str,
-) -> Result<Arc<dyn Model>, InferenceError> {
-    load_model_dispatch_for_workers(model_path, model_id, 1)
-}
-
-/// [`load_model_dispatch`] for a model that `workers` concurrent contexts
-/// will share: GGUF auto threads split across them (HOL plan Addendum A).
-pub fn load_model_dispatch_for_workers(
-    model_path: &Path,
-    model_id: &str,
-    workers: usize,
-) -> Result<Arc<dyn Model>, InferenceError> {
+/// Resolve and validate the backend a model file selects without reading model bytes
+/// (sibling manifest, backend choice, unsupported/undescribed refusals). Shared by the
+/// loader and the non-disruptive cold-switch preflight so both apply identical rules.
+pub(crate) fn plan_backend(model_path: &Path) -> Result<BackendChoice, InferenceError> {
     let manifest = read_sibling_manifest(model_path)?;
     let choice = choose_backend(manifest);
 
@@ -203,6 +185,30 @@ pub fn load_model_dispatch_for_workers(
         }
         BackendChoice::GgufDefault => {}
     }
+    Ok(choice)
+}
+
+/// Load the backend a model file selects (model-specific or legacy sibling `manifest.json`,
+/// via [`plan_backend`]). A manifest's `sha256` is verified BEFORE any backend reads the file;
+/// a manifest-free GGUF gets the same regular-file custody without a digest. The path's file
+/// identity is re-checked AFTER the by-path load; a different file object fails the load
+/// (nothing registered, model dropped). Path-identity evidence, not proof of the loaded bytes.
+/// Single-context (embedded) GGUF threads; see [`load_model_dispatch_for_workers`].
+pub fn load_model_dispatch(
+    model_path: &Path,
+    model_id: &str,
+) -> Result<Arc<dyn Model>, InferenceError> {
+    load_model_dispatch_for_workers(model_path, model_id, 1)
+}
+
+/// [`load_model_dispatch`] for a model that `workers` concurrent contexts
+/// will share: GGUF auto threads split across them (HOL plan Addendum A).
+pub fn load_model_dispatch_for_workers(
+    model_path: &Path,
+    model_id: &str,
+    workers: usize,
+) -> Result<Arc<dyn Model>, InferenceError> {
+    let choice = plan_backend(model_path)?;
 
     let hashed: Option<FileIdentity> = match &choice {
         BackendChoice::Onnx(m) | BackendChoice::GgufManifest(m) => {
@@ -239,7 +245,6 @@ mod tests;
 #[cfg(test)]
 #[path = "backend_dispatch_config_tests.rs"]
 mod config_tests;
-
 #[cfg(test)]
 #[path = "backend_dispatch_custody_tests.rs"]
 mod custody_tests;

@@ -2,16 +2,27 @@
 //! Razor sidecar of `cli_parser.rs`).
 
 pub(super) fn print_models_help() {
-    eprintln!(
-        "GG-CORE models - Manage models
+    eprintln!("{MODELS_HELP}");
+}
+
+const MODELS_HELP: &str = "GG-CORE models - Manage models
 
 USAGE:
     GG-CORE models <SUBCOMMAND> [OPTIONS]
 
 SUBCOMMANDS:
-    list [--json]         List loaded models
+    list [--json]         List loaded models (ID and HANDLE columns)
     load <path> [--id ID] Load a model (authenticated; base-path relative)
     unload <id> [--wait-ms N]  Unload; optionally wait for its memory release
+    switch <from_id> <expected_handle> <to_path> <to_id>
+           [--wait-ms N] [--operation-id HEX64]
+                          Cold switch (authenticated): unload <from_id>, wait
+                          up to N ms (1..=120000, default 30000) for its
+                          release, load <to_path> as <to_id>; on failure the
+                          source is restored from its verified bytes. Prints
+                          the operation ID first, then polls until done.
+    switch-status <operation_id> [--wait-ms N]
+                          Read a switch's status (poll up to N ms)
 
 EXIT CODES (unload --wait-ms):
     0  Memory released
@@ -19,14 +30,21 @@ EXIT CODES (unload --wait-ms):
     3  Connection failure
     4  Release still pending after wait
 
+EXIT CODES (switch, switch-status):
+    0  loaded_unverified: target registered (readiness NOT verified)
+    1  refused (source still serving), or a protocol/auth error
+    3  connection failure, or still running when the client stopped waiting
+    4  release_pending: source unloaded, target not loaded (no model serves)
+    5  rolled_back_unverified: target failed, source restored
+    6  rollback_failed: target failed and the source was not restored
+    7  unknown: verify loaded models (e.g. interrupted by a daemon restart)
+
 OPTIONS:
     --json         Output in JSON format (list)
 
 ENVIRONMENT:
-    CORE_AUTH_TOKEN  Shared token for authenticated load/unload
-"
-    );
-}
+    CORE_AUTH_TOKEN  Shared token for authenticated load/unload/switch
+";
 
 pub(super) fn print_config_help() {
     eprintln!(

@@ -182,17 +182,9 @@ impl Resident {
             .memory_usage()
     }
 
-    #[cfg(test)]
-    pub(super) fn with_done(
-        m: Arc<dyn Model>,
-        g: Option<ResidentGuard>,
-        d: watch::Sender<bool>,
-    ) -> Self {
-        Self {
-            model: Some(m),
-            guard: g,
-            done: Some(d),
-        }
+    /// Budget bytes charged by this resident (0 when unlimited).
+    pub(super) fn charged_bytes(&self) -> usize {
+        self.guard.as_ref().map_or(0, ResidentGuard::bytes)
     }
 
     /// Reservation provenance under `limits` (see `lifecycle_provenance.rs`).
