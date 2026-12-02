@@ -11688,3 +11688,21 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `6088eb86dab0e0a1b0411b784277bfd53be6881db062c37ce49a10fcf7eddb51`
 
 **Decision**: Replaced exactly one registry package's version and checksum (0.2.16 to 0.2.19) with verified index values. All other lock bytes unchanged. No runtime dependency additions in registry record, no policy exceptions. Source-only lock edit; Cargo resolver, independent review, locked builds and cargo-deny remain pending. No CI initiated. Prospective ledger; downstream WS1/WS2 dependency impact must be reconciled and requalified as applicable.
+
+---
+
+### Entry #220: ALIGN — owner-authorized temporary accelerated v1 delivery
+
+**Entry ID**: `5d394021d1ce`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: ALIGN
+**Author**: ChatGPT
+**Risk Grade**: L3 delivery boundary
+
+**Content Hash** (SHA256 of V1_ACCELERATED_DELIVERY.md): `cfc960b895aea5f7f6e1bad9ea55ec04ea866d92d9e4723f00794d3a13941477`
+
+**Previous Hash**: `6088eb86dab0e0a1b0411b784277bfd53be6881db062c37ce49a10fcf7eddb51`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `5d394021d1ceee594df16f360ee99a39d1cee5f119d59360ecdeb4bd1812455c`
+
+**Decision**: Isolated v1-only accelerated delivery authorized by owner; baseline imported #314 candidate 4089f2e8683616bb23bffe36c4d4230eebd6d549, not qualified. Existing main/RC/CI/release controls unchanged. Retain targeted verification, risk review and all final acceptance; track deferred obligations and coordinate Claude lanes. No new hosted allocation, protected integration, tag or release. Branch-local prospective ledger must reconcile actual main on final integration.

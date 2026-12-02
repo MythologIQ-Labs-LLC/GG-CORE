@@ -92,3 +92,7 @@ Recommended crates: `candle` or `llama-cpp-rs`, `serde`, `tokio`, `interprocess`
 - `docs/ARCHITECTURE_PLAN.md` - File tree contract, interface specs, risk grade
 - `docs/META_LEDGER.md` - Merkle-chained decision log with hash integrity
 - `docs/architecture/CORE_RUNTIME_ARCHITECTURE.md` - Full technical specification
+
+## Temporary v1 accelerated delivery profile (branch-scoped)
+
+Only on `develop/v1.0.0` and its explicitly reserved work branches: read `docs/integration/V1_ACCELERATED_DELIVERY.md` and `docs/integration/V1_ACCELERATED_ASSURANCE.md` before implementation. The profile changes verification placement, not release acceptance or authority. Protected main and all other initiatives retain standard CI-guarded operation. Remove/deactivate this active pointer at profile exit before protected integration.
