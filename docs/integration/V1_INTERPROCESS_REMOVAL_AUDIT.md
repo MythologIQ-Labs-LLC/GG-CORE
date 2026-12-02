@@ -1,0 +1,5 @@
+# #305 removal blueprint: manual gate review
+
+Date: 2026-12-02. Risk L3. Verdict: PASS for isolated prospective source candidate only; independent review and actual Cargo/native qualification outstanding.
+
+Security: no transport, auth, socket ACL or network change intended. Existing Tokio native transport remains; prove exact build and native behavior before promotion. Ghost UI: no UI or public contract change intended. Razor: remove one manifest entry, no production functions added. Dependencies: graph traversal reached all 346 original packages and 332 after removing the sole direct interprocess edge; no other package version changes planned. Orphan: prune only 14 unreachable nodes; revalidate unique references and remaining reachability. Architecture: one existing Tokio transport; no second implementation. Fuzz lock mismatch is pre-existing and explicitly not accepted as current. Indexed search is not complete source proof. Hold active #305, #314, #226, WS2 and protected main unchanged; no additional CI or release authority. Reconcile prospective ledger after actual main integration.

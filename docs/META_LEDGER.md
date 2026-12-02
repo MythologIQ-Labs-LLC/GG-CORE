@@ -11706,3 +11706,24 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `5d394021d1ceee594df16f360ee99a39d1cee5f119d59360ecdeb4bd1812455c`
 
 **Decision**: Isolated v1-only accelerated delivery authorized by owner; baseline imported #314 candidate 4089f2e8683616bb23bffe36c4d4230eebd6d549, not qualified. Existing main/RC/CI/release controls unchanged. Retain targeted verification, risk review and all final acceptance; track deferred obligations and coordinate Claude lanes. No new hosted allocation, protected integration, tag or release. Branch-local prospective ledger must reconcile actual main on final integration.
+
+---
+
+### Entry #221: GATE TRIBUNAL — prospective interprocess removal (#305)
+
+**Entry ID**: `1ecb4719da2c`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L3
+**Verdict**: PASS for isolated candidate only
+
+**Content Hash** (SHA256 of audit report): `38e6f2b126af8376a621e555ce47ed34c25e1c3048d8ebfdb02c56e71b87b484`
+
+**Previous Hash**: `5d394021d1ceee594df16f360ee99a39d1cee5f119d59360ecdeb4bd1812455c`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `1ecb4719da2c825f90d89337732bf850a3db8d51ba03b75e5558226695acb0e6`
+
+**Decision**: Scoped prospective dependency removal; no merge, CI allocation or release GO. Independent review, exact source scan, resolver, fuzz-lock disposition and native qualification remain required. Reconcile ledger after actual #314/P0 integration.
+
+**Prospective integration reconciliation:** Original branch-local #209 and chain `39a309639934d01d9c7bf9068a28a3d450c81ad1d3022b74a794fe4490582706` retained in second-parent ancestry; append renumbered #221 on exact accelerated baseline. Original audit report/content hash unchanged. No canonical branch update or acceptance.
