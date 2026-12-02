@@ -59,7 +59,10 @@ fn open_error(path: &Path, e: io::Error) -> io::Error {
     if e.raw_os_error() == Some(libc::ELOOP) {
         return io::Error::new(
             e.kind(),
-            format!("model path is a symbolic link (refused): {}", path.display()),
+            format!(
+                "model path is a symbolic link (refused): {}",
+                path.display()
+            ),
         );
     }
     io::Error::new(e.kind(), format!("cannot open model for hashing: {e}"))

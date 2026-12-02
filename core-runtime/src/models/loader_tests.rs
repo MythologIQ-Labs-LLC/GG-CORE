@@ -83,7 +83,10 @@ fn mapped_missing_file_preserves_io_kind() {
     std::fs::create_dir(dir.path().join("models")).unwrap();
     let loader = ModelLoader::new(dir.path().to_path_buf());
     let path = loader.validate_path("models/absent.bin").unwrap();
-    let error = loader.load_mapped(&path).err().expect("missing file refused");
+    let error = loader
+        .load_mapped(&path)
+        .err()
+        .expect("missing file refused");
     match error {
         LoadError::Io(error) => assert_eq!(error.kind(), std::io::ErrorKind::NotFound),
         other => panic!("unexpected error: {other}"),
@@ -100,7 +103,10 @@ fn mapped_file_removed_after_validation_preserves_io_kind() {
     let loader = ModelLoader::new(dir.path().to_path_buf());
     let path = loader.validate_path("models/removed.bin").unwrap();
     std::fs::remove_file(file).unwrap();
-    let error = loader.load_mapped(&path).err().expect("removed file refused");
+    let error = loader
+        .load_mapped(&path)
+        .err()
+        .expect("removed file refused");
     match error {
         LoadError::Io(error) => assert_eq!(error.kind(), std::io::ErrorKind::NotFound),
         other => panic!("unexpected error: {other}"),
@@ -171,11 +177,17 @@ mod mapped_fifo {
             .expect("start mapped FIFO child");
         let status = wait_bounded(&mut child);
         let output = std::fs::read_to_string(&log).unwrap();
-        assert!(output.lines().any(|line| line.contains(REACHED)), "{output}");
+        assert!(
+            output.lines().any(|line| line.contains(REACHED)),
+            "{output}"
+        );
         assert!(
             status.is_some_and(|status| status.success()),
             "mapping FIFO blocked or child failed: {output}"
         );
-        assert!(output.lines().any(|line| line.contains(REFUSED)), "{output}");
+        assert!(
+            output.lines().any(|line| line.contains(REFUSED)),
+            "{output}"
+        );
     }
 }
