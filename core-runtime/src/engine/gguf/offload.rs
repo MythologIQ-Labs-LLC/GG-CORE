@@ -15,6 +15,24 @@ use llama_cpp_2::{
 
 use crate::engine::InferenceError;
 
+/// Validate direct embedding/FFI requests before native backend initialization.
+pub(super) fn validate_request(
+    n_gpu_layers: u32,
+    compiled: bool,
+) -> Result<(), InferenceError> {
+    if n_gpu_layers > i32::MAX as u32 {
+        return Err(InferenceError::InputValidation(
+            "GPU layer count must be in 0..=2147483647".into(),
+        ));
+    }
+    if n_gpu_layers > 0 && !compiled {
+        return Err(InferenceError::ModelError(
+            "Native GGUF GPU inference not compiled for this platform; refusing CPU fallback".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Refuse a non-zero offload request when no GPU device is present.
 pub(super) fn require_offload_device(
     n_gpu_layers: u32,

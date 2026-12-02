@@ -60,6 +60,13 @@ fn process_backend() -> Result<&'static LlamaBackend, InferenceError> {
 impl LlamaBackendInner {
     /// Load a GGUF model from disk.
     pub fn load(path: &Path, config: &super::GgufConfig) -> Result<Self, InferenceError> {
+        super::offload::validate_request(
+            config.n_gpu_layers,
+            cfg!(any(
+                feature = "gguf-cuda",
+                all(feature = "gguf-metal", target_os = "macos")
+            )),
+        )?;
         let backend = process_backend()?;
         // Hold the same device-allocation gate used for native context
         // creation. Otherwise two local workers can both pass independent
