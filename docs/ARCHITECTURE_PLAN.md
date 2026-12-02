@@ -166,7 +166,7 @@ COREFORGE consumer switch (calling `runtime.infer`) is tracked as handoff
 |---------|---------------|----------------------|
 | tokio | Async runtime for IPC + scheduler | No — hand-rolled async is a correctness hazard |
 | serde | Protocol/config (de)serialization | No — schema evolution needs derive support |
-| interprocess | Named pipes / Unix sockets | No — platform IPC abstraction |
+| Tokio native IPC | Named pipes / Unix sockets | No — existing platform transport; no separate IPC abstraction crate |
 | llama-cpp-2 (feature `gguf`) | GGUF model execution | No — inference backend |
 | candle-core / candle-onnx (feature `onnx`) | ONNX embed/classify | No — inference backend |
 | cudarc (feature `cuda`) / metal (feature `metal`) | GPU access | No — vendor APIs |
