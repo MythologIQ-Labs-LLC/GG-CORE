@@ -11631,3 +11631,21 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `b98999a1fe8e4ce0fb8b0de311c43f11e4ca727456837d6a3c3cbfd6d1eed74f`
 
 **Decision**: Independent review 7317702897 compiled and passed eight tests and ten mutations on predecessor ab9c0b71. Address two directly related weak assertions: require selector and pod labels in each deployment and one explicit disabled flag at the expected indentation in each monitoring block. Equivalent source-text checks passed for all three deployment files and monitoring values; four mutations rejected (removed pod/selector labels, enabled flag masked by nested false, duplicate flag). Compiled execution of this successor remains pending. Static guards are not YAML semantic or installed security proof. Broader preexisting chart hardening findings remain #164 scope; no template, runtime or workflow edits. No new CI allocation or release GO. Prospective ledger only.
+
+---
+
+### Entry #217: REMEDIATION — rustfmt gate (#164)
+
+**Entry ID**: `b5b89c1c014a`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: REMEDIATE
+**Author**: ChatGPT
+**Risk Grade**: L2 test formatting only
+
+**Content Hash** (SHA256 of core-runtime/tests/k8s_chart_optional_monitoring.rs): `1302e405820035b502f208fb3ba7bd7552ecb977fd9a381c163247524cc4ac68`
+
+**Previous Hash**: `b98999a1fe8e4ce0fb8b0de311c43f11e4ca727456837d6a3c3cbfd6d1eed74f`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `b5b89c1c014aa5ad4d169a423659611b33713449afab3baabccbfbb8691c3fd7`
+
+**Decision**: Rust run 46786688996: 11/14 successful jobs, three formatting failures. Apply exact two rustfmt diffs from Ubuntu job 143138370992; non-whitespace equality verified. No assertion or runtime change. Predecessor all platform tests, five feature jobs, benchmark, MSRV and supply-chain passed; CodeQL and targeted Helm/benchmark passed. Clippy not reached. Independent final review blocked by Codex quota (7331641825). Fresh CI authorization and exact-head independent review required. No merge or release GO.
