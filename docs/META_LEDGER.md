@@ -11450,3 +11450,22 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Decision**: Gate OPEN for the exact scoped blueprint, six audit passes completed. Prior #206 tip verified independently; no full historical validation, local Claude tribunal, implemented-code qualification, native PASS, merge or release authority claimed. Report retained in docs/integration/V1_REGULAR_FILE_CUSTODY_AUDIT.md.
 
 **Integration reconciliation**: Proposed on this branch as #207 on predecessor `1fbb2cbef5b4d4e8f6696bc500cdf880882ab82be1ca61ec8e0f52b5d3a38cf1` (chain `83fe6468737586d9a605d76842b044deef1a8b4a8316cf006bbf70b7473e571a`). Main merged #313 as #207 first, so this entry is appended as #208 on the actual main tip `403c37e8a562956409f8188ff24edfaf6742a124c787ae92bb910aaa6a7964ba`; the report and its content hash are unchanged, and the Previous and Chain hashes were recomputed. Historical main entries were not edited.
+
+---
+
+### Entry #209: GATE TRIBUNAL — prospective interprocess removal (#305)
+
+**Entry ID**: `39a309639934`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L3
+**Verdict**: PASS for isolated candidate only
+
+**Content Hash** (SHA256 of audit report): `38e6f2b126af8376a621e555ce47ed34c25e1c3048d8ebfdb02c56e71b87b484`
+
+**Previous Hash**: `26bab4142647c4f32382eb879be37aef713607622982dc9aabfbc800de1c16d0`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `39a309639934d01d9c7bf9068a28a3d450c81ad1d3022b74a794fe4490582706`
+
+**Decision**: Scoped prospective dependency removal; no merge, CI allocation or release GO. Independent review, exact source scan, resolver, fuzz-lock disposition and native qualification remain required. Reconcile ledger after actual #314/P0 integration.
