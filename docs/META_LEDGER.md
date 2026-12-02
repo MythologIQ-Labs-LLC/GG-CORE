@@ -11849,3 +11849,21 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Decision**: Existing #50 gate and independent review require compiled red/green public mapping controls. Add standalone manual qualification harness, no workflow or production edit. Require clean detached worktree, dedicated temporary target, exact test execution and failure-specific markers, reject compile error/skipped tests, restore original bytes and rerun positives. Python py_compile and nine synthetic result/seam controls passed on exact script bytes (SHA256 092d229cd73996b51996657f527c528abbb9217aba8219a41e8c48ceff9a6d1b). Actual Rust tests and mutation execution NOT RUN. No CI or merge. Prospective numbering only.
 
 **Reconciliation**: recorded as prospective Entry #220 on `fix/50-mapped-model-custody` (head a71cecf0ef40da64766a5e4eddede123f51e47f2); renumbered #226 and re-chained after Entry #225 on `develop/v1.0.0` by the Claude integrator. Content hash and decision text unchanged.
+
+---
+
+### Entry #227: INTEGRATION — C1 runtime/custody and C2 adaptive switching staged for develop/v1.0.0
+
+**Entry ID**: `47e26420c97d`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: INTEGRATION (accelerated delivery, development-only)
+**Author**: Claude
+**Risk Grade**: L3 integration
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `c132c80326b4dd74ce25c01cac626177a6c58df9a7f5babace232fd512a5e6a6`
+
+**Previous Hash**: `c0fed907479c0416e17690fc2606af386cede49b7dbcfc18f24b2f90cda96be2`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `47e26420c97d68763b4cf9593ba227f5eda96d88255f5b81a609df6e9c7895d6`
+
+**Decision**: History-preserving merges onto develop `df7ecb9`: #226 `0d24341` (automatic, tree equals prospective `d1066a4`), #50 `a71cecf` (ledger #215-#220 renumbered #221-#226), WS2 `da5aa20` (one `backend_dispatch.rs` conflict; #312 custody kept). Targeted Windows gates on exact C1 `50c8b70` and C2 `0e7504f` passed (fmt, clippy default and `onnx,gguf,ffi`, cargo-deny with a yanked-crate negative control, targeted and full lib suites, security integration tests, mapped custody mutation). Linux on the integrated trees and fresh native release-binary acceptance are NOT RUN and recorded as assurance debt (A02-A04, A12). Found: develop Entry #220 chain hash mismatch (A09), stale generated `gg_core.h` (A10). No main merge, tag, release or new hosted allocation.
