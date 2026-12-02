@@ -10,7 +10,6 @@ use std::sync::{Mutex, OnceLock};
 use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
-use llama_cpp_2::model::params::LlamaModelParams;
 use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::sampling::LlamaSampler;
 use llama_cpp_2::token::LlamaToken;
@@ -71,11 +70,9 @@ fn process_backend() -> Result<&'static LlamaBackend, InferenceError> {
 impl LlamaBackendInner {
     /// Load a GGUF model from disk.
     pub fn load(path: &Path, config: &super::GgufConfig) -> Result<Self, InferenceError> {
+        super::offload::validate_load_config(config)?;
         let backend = process_backend()?;
-        let model_params = LlamaModelParams::default().with_n_gpu_layers(config.n_gpu_layers);
-        let model = LlamaModel::load_from_file(backend, path, &model_params)
-            .map_err(|e| InferenceError::ModelError(format!("load: {e}")))?;
-        let (shape, working_bytes) = super::working_memory::shape_for(&model, config.n_ctx);
+        let (model, shape, working_bytes) = super::offload::load_weights(backend, path, config)?;
         let n_threads = resolve_threads(config.n_threads);
         Ok(Self {
             backend,
@@ -147,6 +144,7 @@ impl LlamaBackendInner {
                 "prepared contexts require exactly one sequence".into(),
             ));
         }
+        let _gpu_admission = super::offload::admit_context(&self.shape, self.working_bytes)?;
         CONTEXTS_CREATED_HERE.with(|c| c.set(c.get() + 1));
         self.model
             .new_context(self.backend, params)

@@ -20,6 +20,8 @@ mod generator_pool;
 #[cfg(feature = "gguf")]
 mod generator_speculative;
 #[cfg(feature = "gguf")]
+mod offload;
+#[cfg(feature = "gguf")]
 mod prefill;
 #[cfg(feature = "gguf")]
 mod prefill_schedule;

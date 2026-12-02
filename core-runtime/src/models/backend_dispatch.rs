@@ -143,6 +143,7 @@ fn gguf_load_config(env: &crate::config::GgufEnvConfig, workers: usize) -> GgufC
     GgufConfig {
         n_ctx: env.n_ctx,
         n_threads: crate::engine::gguf::threads::per_context_for_host(env.n_threads, workers),
+        n_gpu_layers: env.n_gpu_layers,
         ..GgufConfig::default()
     }
 }
@@ -170,9 +171,7 @@ pub(crate) fn plan_backend(model_path: &Path) -> Result<BackendChoice, Inference
         ));
     }
 
-    // Reject unsupported declarations before hashing/loading untrusted
-    // model bytes. ONNX must be a supported embedding/classifier plan;
-    // text generation remains unimplemented until independently qualified.
+    // Reject unsupported declarations before hashing; ONNX generation is not implemented.
     match &choice {
         BackendChoice::Unsupported(arch) => {
             return Err(InferenceError::ModelError(format!(
