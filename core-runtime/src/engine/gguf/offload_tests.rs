@@ -129,3 +129,39 @@ fn gpu_weight_loading_and_context_creation_share_one_admission_gate() {
     // Releasing the load guard permits a context to acquire the same gate.
     let _context = super::lock_gpu_allocation().expect("context allocation lock");
 }
+
+#[test]
+fn direct_gpu_request_obeys_compiled_path_and_signed_range() {
+    use super::validate_request;
+
+    assert!(validate_request(0, false).is_ok());
+    assert!(validate_request(0, true).is_ok());
+    assert!(validate_request(1, false).is_err());
+    assert!(validate_request(1, true).is_ok());
+    assert!(validate_request(i32::MAX as u32, true).is_ok());
+    for layers in [i32::MAX as u32 + 1, u32::MAX] {
+        for compiled in [false, true] {
+            assert!(matches!(
+                validate_request(layers, compiled),
+                Err(InferenceError::InputValidation(_))
+            ));
+        }
+    }
+}
+
+#[test]
+fn direct_out_of_range_offload_refuses_before_model_access() {
+    let config = super::super::GgufConfig {
+        n_gpu_layers: u32::MAX,
+        ..Default::default()
+    };
+    let dir = tempfile::tempdir().expect("fixture directory");
+    let missing = dir.path().join("never-created.gguf");
+    match super::super::backend::LlamaBackendInner::load(&missing, &config) {
+        Err(InferenceError::InputValidation(message)) => {
+            assert!(message.contains("2147483647"), "{message}");
+        }
+        Err(other) => panic!("wrong refusal: {other:?}"),
+        Ok(_) => panic!("out-of-range GPU layers accepted"),
+    }
+}

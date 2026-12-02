@@ -60,18 +60,20 @@ pub fn report(key: &str, value: impl std::fmt::Display) {
     println!("GPUQUAL {key}={value}");
 }
 
+pub fn verified_model_path() -> Result<&'static Path, String> {
+    let path = Path::new(MODEL);
+    verify_fixture(path, APPROVED_MODEL_BYTES, APPROVED_MODEL_SHA256)?;
+    Ok(path)
+}
+
 pub fn load(n_gpu_layers: u32, n_ctx: u32) -> Result<GgufGenerator, String> {
-    verify_fixture(
-        Path::new(MODEL),
-        APPROVED_MODEL_BYTES,
-        APPROVED_MODEL_SHA256,
-    )?;
+    let path = verified_model_path()?;
     let config = GgufConfig {
         n_ctx,
         n_threads: 4,
         n_gpu_layers,
     };
-    GgufGenerator::load("qwen".into(), Path::new(MODEL), &config).map_err(|e| e.to_string())
+    GgufGenerator::load("qwen".into(), path, &config).map_err(|e| e.to_string())
 }
 
 pub fn greedy(max_tokens: u32) -> InferenceConfig {
