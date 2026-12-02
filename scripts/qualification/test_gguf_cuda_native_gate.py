@@ -12,8 +12,10 @@ import gguf_cuda_native_gate as gate
 def synthetic(names, markers):
     return (
         "running " + str(len(names)) + " tests\n"
-        + "".join(f"test {name} ... ok\n" for name in names)
-        + "".join(f"{marker}\n" for marker in markers)
+        + "".join(f"test {name} ... ok\n" for name in names[:-1])
+        + f"test {names[-1]} ... \n"
+        + "".join(f"{marker}{'8' if marker.endswith('=') else ''}\n" for marker in markers)
+        + "ok\n"
         + (f"test result: ok. {len(names)} passed; 0 failed; "
            "0 ignored; 0 measured; 0 filtered out;\n")
     )
