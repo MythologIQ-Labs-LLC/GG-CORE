@@ -1,0 +1,113 @@
+# Isolated, qualification-only workflow (owner-authorized Allocation B, 2026-12-02).
+# Lives only on branch qual/ws2-linux-7877cdb; never merged into main or production.
+# Checks out the frozen WS2 source candidate by exact SHA, separately from this commit.
+name: Qualification - WS2 Linux journal under seccomp
+
+on:
+  push:
+    branches:
+      - qual/ws2-linux-7877cdb
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qual-ws2-linux-7877cdb
+  cancel-in-progress: false
+
+env:
+  SOURCE_SHA: 7877cdb75ea248c18e8894075187621685e152cb
+  RUST_TOOLCHAIN: 1.99.1
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  ws2-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out exact WS2 candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          path: src
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Pin toolchain and record environment
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/logs"
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt
+          rustup override set "$RUST_TOOLCHAIN"
+          {
+            echo "source_sha_expected=$SOURCE_SHA"
+            echo "source_sha_actual=$(git rev-parse HEAD)"
+            echo "workflow_sha=$GITHUB_SHA run_id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
+            uname -a
+            rustc -Vv
+            cargo -V
+            grep -E '^(Seccomp|NoNewPrivs)' /proc/self/status
+            id
+          } | tee "$GITHUB_WORKSPACE/logs/00-environment.log"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+
+      - name: Formatting gate
+        working-directory: src/core-runtime
+        run: cargo fmt --all --check 2>&1 | tee "$GITHUB_WORKSPACE/logs/01-fmt.log"
+
+      - name: Journal tests incl. real seccomp filter (nocapture)
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib ipc::switch_journal -- --nocapture 2>&1 | tee "$GITHUB_WORKSPACE/logs/02-journal.log"
+
+      - name: Require seccomp evidence (no skip, filter active, negative control)
+        run: |
+          set -euo pipefail
+          log=logs/02-journal.log
+          for t in journal_appends_under_the_daemon_seccomp_filter daemon_seccomp_filter_kills_a_runtime_fsync; do
+            grep -F "test ipc::switch_journal_store::seccomp_tests::$t ... ok" "$log"
+          done
+          grep -F 'parent: child reported SECCOMP_FILTER_ACTIVE and SECCOMP_JOURNAL_APPEND_OK' "$log"
+          grep -F 'parent: runtime fsync under the filter was killed by SIGSYS' "$log"
+          if grep -E '\.\.\. ignored' "$log"; then echo 'ignored journal test'; exit 1; fi
+
+      - name: Reconcile, restart, server switch and CLI switch tests
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib switch 2>&1 | tee "$GITHUB_WORKSPACE/logs/03-switch.log"
+          cargo test --locked --lib transition 2>&1 | tee "$GITHUB_WORKSPACE/logs/04-transition.log"
+
+      - name: Full default-feature library suite
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib 2>&1 | tee "$GITHUB_WORKSPACE/logs/05-lib-full.log"
+          cargo test --locked --lib -- --list 2>/dev/null > "$GITHUB_WORKSPACE/logs/06-test-list.txt"
+
+      - name: Source tree unchanged
+        working-directory: src
+        run: |
+          set -euo pipefail
+          git status --porcelain --untracked-files=all | tee "$GITHUB_WORKSPACE/logs/07-status.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+
+      - name: Hash logs
+        if: always()
+        run: cd logs && sha256sum * > SHA256SUMS && cat SHA256SUMS
+
+      - name: Retain logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qual-ws2-linux-7877cdb-logs
+          path: logs/
+          retention-days: 90
+          if-no-files-found: error
