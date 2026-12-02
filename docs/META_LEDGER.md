@@ -11693,3 +11693,26 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `785be7ed8ea06afc03b20ac621d4762ac52e269db47ac46dda5bcaaa186bb26e`
 
 **Decision**: Typed internal custody open preserves OS ErrorKind; public integrity wrapper still returns ModelError with existing diagnostic text. Mapped loader uses From<io::Error>. Added missing and removed file regression controls. Precheck, nonblocking nofollow flags, Windows checks and regular-file check retained; raw OS errno not preserved by contextual wrapping. Source-only verification; rustfmt, compilation, Linux/Windows tests, mutation and independent review pending. No hosted CI or integration GO. Prospective numbering.
+
+---
+
+### Entry #220: VERIFY PREPARATION — mapped custody mutation harness (#50)
+
+**Entry ID**: `a6a157a028b5`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: VERIFY PREPARATION
+**Author**: ChatGPT
+**Risk Grade**: L3 test tooling only
+
+**Files Modified** (SHA256 of concatenated file bytes in the listed order):
+
+- core-runtime/src/models/loader_tests.rs
+- scripts/qualification/mapped_custody_mutation.py
+
+**Content Hash**: `79fcb2fae5d9075edbc11cd95c2b7e2169406944fc48a7d1b7a87596dbb3fee0`
+
+**Previous Hash**: `785be7ed8ea06afc03b20ac621d4762ac52e269db47ac46dda5bcaaa186bb26e`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `a6a157a028b5898233c161c6db2f79ba7eeaa1498c36e668684aa752890bf964`
+
+**Decision**: Existing #50 gate and independent review require compiled red/green public mapping controls. Add standalone manual qualification harness, no workflow or production edit. Require clean detached worktree, dedicated temporary target, exact test execution and failure-specific markers, reject compile error/skipped tests, restore original bytes and rerun positives. Python py_compile and nine synthetic result/seam controls passed on exact script bytes (SHA256 092d229cd73996b51996657f527c528abbb9217aba8219a41e8c48ceff9a6d1b). Actual Rust tests and mutation execution NOT RUN. No CI or merge. Prospective numbering only.

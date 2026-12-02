@@ -71,7 +71,10 @@ fn mapped_directory_is_refused_by_custody() {
     let path = loader.validate_path("models/fixture.bin").unwrap();
     let error = loader.load_mapped(&path).err().expect("directory refused");
     assert!(matches!(&error, LoadError::Io(_)));
-    assert!(error.to_string().contains("regular file"), "{error}");
+    assert!(
+        error.to_string().contains("regular file"),
+        "directory custody diagnostic missing: {error}"
+    );
 }
 
 #[test]
