@@ -11706,3 +11706,146 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `5d394021d1ceee594df16f360ee99a39d1cee5f119d59360ecdeb4bd1812455c`
 
 **Decision**: Isolated v1-only accelerated delivery authorized by owner; baseline imported #314 candidate 4089f2e8683616bb23bffe36c4d4230eebd6d549, not qualified. Existing main/RC/CI/release controls unchanged. Retain targeted verification, risk review and all final acceptance; track deferred obligations and coordinate Claude lanes. No new hosted allocation, protected integration, tag or release. Branch-local prospective ledger must reconcile actual main on final integration.
+
+---
+
+### Entry #221: GATE TRIBUNAL — mapped model custody (#50)
+
+**Entry ID**: `83bbd2636077`
+**Timestamp**: 2026-11-30
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L3
+**Verdict**: PASS
+
+**Target**: `f80efc4b633139710006c300e04f245753b7b5a3`, plan SHA256 `44e2cdadbcf22be4ff916f9b0b8c20e15d7bf2a485f4fdda57bc7a9c0fa1baff`.
+
+**Content Hash** (SHA256 of report): `8ae98c524922f5970b3bb95c81f787ad3d3813fe5afbf1681f86edd94a619118`
+
+**Previous Hash**: `5d394021d1ceee594df16f360ee99a39d1cee5f119d59360ecdeb4bd1812455c`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `83bbd263607767c1bdc0f8d1ed5d2801e7d2b67e2b7277af663268b736380982`
+
+**Decision**: Scope-limited implementation allowed; prospective #314-based ledger only. Independent review and compiled regressions required. Report docs/integration/V1_MAPPED_MODEL_CUSTODY_AUDIT.md. No release GO.
+
+**Reconciliation**: recorded as prospective Entry #215 on `fix/50-mapped-model-custody` (head a71cecf0ef40da64766a5e4eddede123f51e47f2); renumbered #221 and re-chained after Entry #220 on `develop/v1.0.0` by the Claude integrator. Content hash and decision text unchanged.
+
+---
+
+### Entry #222: IMPLEMENTATION — mapped model custody (#50)
+
+**Entry ID**: `dbf55ea90470`
+**Timestamp**: 2026-11-30
+**Phase**: IMPLEMENT
+**Author**: ChatGPT
+**Risk Grade**: L3
+
+**Files Modified** (SHA256 of concatenated file bytes in the listed order):
+
+- core-runtime/src/models/loader.rs
+- core-runtime/src/models/loader_tests.rs
+
+**Content Hash**: `e85442254dcc06159c91d01888acae99fadd7c652979ca780539db66b1fdc945`
+
+**Previous Hash**: `83bbd263607767c1bdc0f8d1ed5d2801e7d2b67e2b7277af663268b736380982`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `dbf55ea904703efc85c7fe356b2ae6a9042e3256646921aeceba636686e577f9`
+
+**Decision**: Source correction and regression controls staged. Linux OS primitive reproduced blocking old open and nonblocking refusal; compiled Rust tests NOT RUN (toolchain unavailable). No independent review, merge, native or release qualification. Renumber against actual integrated ledger before merge.
+
+**Reconciliation**: recorded as prospective Entry #216 on `fix/50-mapped-model-custody` (head a71cecf0ef40da64766a5e4eddede123f51e47f2); renumbered #222 and re-chained after Entry #221 on `develop/v1.0.0` by the Claude integrator. Content hash and decision text unchanged.
+
+---
+
+### Entry #223: VERIFY PREPARATION — mapped FIFO marker handling (#50)
+
+**Entry ID**: `d5555244d33d`
+**Timestamp**: 2026-11-30
+**Phase**: VERIFY PREPARATION
+**Author**: ChatGPT
+**Risk Grade**: L3 test-only
+
+**Content Hash** (SHA256 of core-runtime/src/models/loader_tests.rs): `a277dad9584f58d12bcc58b4810cdd013203b8e1a7d0829d58ec318edb808fc7`
+
+**Previous Hash**: `dbf55ea904703efc85c7fe356b2ae6a9042e3256646921aeceba636686e577f9`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `d5555244d33d72af0970425913b21a66f4a84f55913e4373beff495ba85c223b`
+
+**Decision**: Static review corrected libtest marker matching to allow the test-name prefix, as in the existing custody mutation test. Require successful exact child exit and both markers. No compiled test execution; no qualification verdict.
+
+**Reconciliation**: recorded as prospective Entry #217 on `fix/50-mapped-model-custody` (head a71cecf0ef40da64766a5e4eddede123f51e47f2); renumbered #223 and re-chained after Entry #222 on `develop/v1.0.0` by the Claude integrator. Content hash and decision text unchanged.
+
+---
+
+### Entry #224: GATE TRIBUNAL — typed custody errors (#50)
+
+**Entry ID**: `51c7cede056a`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L3
+**Verdict**: PASS
+
+**Target**: `dec9a1beffffac463db11a6d3a1b4e9fa6f4ed64`, plan SHA256 `c08b87fe7e39a03747cd799dc8549af3e73d659c2d2d2c71a68ae1d2e737c31f`.
+
+**Content Hash** (SHA256 of report): `956fe91df186a00dff53066227ad862108ebeeb4a5d61e6c1a57db1e7660ed20`
+
+**Previous Hash**: `d5555244d33d72af0970425913b21a66f4a84f55913e4373beff495ba85c223b`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `51c7cede056ad16fbd32ec807216f3b21c83c11854baadd426a0a1bf44155c83`
+
+**Decision**: Scope-limited typed I/O correction authorized by manual blueprint gate. Independent review and compiled qualification pending. Prospective #50 ledger must be reconciled after actual integration order. No CI or release GO.
+
+**Reconciliation**: recorded as prospective Entry #218 on `fix/50-mapped-model-custody` (head a71cecf0ef40da64766a5e4eddede123f51e47f2); renumbered #224 and re-chained after Entry #223 on `develop/v1.0.0` by the Claude integrator. Content hash and decision text unchanged.
+
+---
+
+### Entry #225: IMPLEMENTATION — preserve mapped-loader I/O error kind (#50)
+
+**Entry ID**: `4a9dd86a4ef0`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: IMPLEMENT
+**Author**: ChatGPT
+**Risk Grade**: L3
+
+**Files Modified** (SHA256 of concatenated file bytes in listed order):
+
+- core-runtime/src/models/integrity_open.rs
+- core-runtime/src/models/integrity.rs
+- core-runtime/src/models/loader.rs
+- core-runtime/src/models/loader_tests.rs
+
+**Content Hash**: `3281da7278313d1b3a49b6af0e23ead3d48d6e6bd5872f4493a0f74153c4120d`
+
+**Previous Hash**: `51c7cede056ad16fbd32ec807216f3b21c83c11854baadd426a0a1bf44155c83`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `4a9dd86a4ef0b6e5c89c18f37d022a8c24df112aecfd6c8cc66f6cc4ad4a0a3e`
+
+**Decision**: Typed internal custody open preserves OS ErrorKind; public integrity wrapper still returns ModelError with existing diagnostic text. Mapped loader uses From<io::Error>. Added missing and removed file regression controls. Precheck, nonblocking nofollow flags, Windows checks and regular-file check retained; raw OS errno not preserved by contextual wrapping. Source-only verification; rustfmt, compilation, Linux/Windows tests, mutation and independent review pending. No hosted CI or integration GO. Prospective numbering.
+
+**Reconciliation**: recorded as prospective Entry #219 on `fix/50-mapped-model-custody` (head a71cecf0ef40da64766a5e4eddede123f51e47f2); renumbered #225 and re-chained after Entry #224 on `develop/v1.0.0` by the Claude integrator. Content hash and decision text unchanged.
+
+---
+
+### Entry #226: VERIFY PREPARATION — mapped custody mutation harness (#50)
+
+**Entry ID**: `c0fed907479c`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: VERIFY PREPARATION
+**Author**: ChatGPT
+**Risk Grade**: L3 test tooling only
+
+**Files Modified** (SHA256 of concatenated file bytes in the listed order):
+
+- core-runtime/src/models/loader_tests.rs
+- scripts/qualification/mapped_custody_mutation.py
+
+**Content Hash**: `79fcb2fae5d9075edbc11cd95c2b7e2169406944fc48a7d1b7a87596dbb3fee0`
+
+**Previous Hash**: `4a9dd86a4ef0b6e5c89c18f37d022a8c24df112aecfd6c8cc66f6cc4ad4a0a3e`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `c0fed907479c0416e17690fc2606af386cede49b7dbcfc18f24b2f90cda96be2`
+
+**Decision**: Existing #50 gate and independent review require compiled red/green public mapping controls. Add standalone manual qualification harness, no workflow or production edit. Require clean detached worktree, dedicated temporary target, exact test execution and failure-specific markers, reject compile error/skipped tests, restore original bytes and rerun positives. Python py_compile and nine synthetic result/seam controls passed on exact script bytes (SHA256 092d229cd73996b51996657f527c528abbb9217aba8219a41e8c48ceff9a6d1b). Actual Rust tests and mutation execution NOT RUN. No CI or merge. Prospective numbering only.
+
+**Reconciliation**: recorded as prospective Entry #220 on `fix/50-mapped-model-custody` (head a71cecf0ef40da64766a5e4eddede123f51e47f2); renumbered #226 and re-chained after Entry #225 on `develop/v1.0.0` by the Claude integrator. Content hash and decision text unchanged.

@@ -24,6 +24,7 @@ use crate::telemetry::{log_security_event, SecurityEvent};
 #[path = "integrity_open.rs"]
 mod open;
 pub use open::open_nofollow;
+pub(crate) use open::open_nofollow_io;
 
 /// Identity of the file that was hashed: device + inode on Unix; volume
 /// serial + NTFS file index on Windows (the handle-level identity that
