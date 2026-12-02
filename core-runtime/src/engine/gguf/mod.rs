@@ -6,17 +6,31 @@
 pub mod adaptive_speculative;
 #[cfg(feature = "gguf")]
 pub mod backend;
+#[cfg(feature = "gguf")]
+mod backend_speculative;
+#[cfg(any(test, feature = "gguf"))]
+pub(crate) mod context_pool;
+#[cfg(any(test, feature = "gguf"))]
+pub(crate) mod context_refill;
+#[cfg(feature = "gguf")]
+mod execute;
 mod generator;
+#[cfg(feature = "gguf")]
+mod generator_pool;
+#[cfg(feature = "gguf")]
+mod generator_speculative;
 #[cfg(feature = "gguf")]
 mod prefill;
 #[cfg(feature = "gguf")]
 mod prefill_schedule;
+#[cfg(feature = "gguf")]
+pub mod prepared_context;
 #[cfg(all(feature = "gguf", feature = "advanced"))]
 pub mod speculative_session;
 #[cfg(feature = "gguf")]
 mod stop_observe;
 #[cfg(all(test, feature = "gguf"))]
-mod test_fixture;
+pub(crate) mod test_fixture;
 pub mod threads;
 pub mod working_memory;
 
@@ -24,6 +38,8 @@ pub mod working_memory;
 pub use adaptive_speculative::{GgufBlockDraftModel, GgufTargetVerifier};
 #[cfg(feature = "gguf")]
 pub use backend::LlamaBackendInner;
+#[cfg(feature = "gguf")]
+pub use context_pool::PoolStatus;
 pub use generator::GgufGenerator;
 #[cfg(all(feature = "gguf", feature = "advanced"))]
 pub use speculative_session::GgufSpeculativeSession;
@@ -42,6 +58,9 @@ pub struct GgufConfig {
     pub n_ctx: u32,
     /// Number of layers to offload to GPU (0 = CPU only).
     pub n_gpu_layers: u32,
+    /// Contexts `GgufGenerator::load` prepares (unadmitted path only; the
+    /// admitted load path sizes the pool from its worker/limits policy).
+    pub n_contexts: u32,
 }
 
 impl Default for GgufConfig {
@@ -50,11 +69,17 @@ impl Default for GgufConfig {
             n_threads: 0,    // Auto-detect
             n_ctx: 2048,     // Default context
             n_gpu_layers: 0, // CPU only for sandbox
+            n_contexts: 1,
         }
     }
 }
 
-/// Load a GGUF model from a file path using llama-cpp-2.
+/// Load a GGUF model's weights from a file path using llama-cpp-2.
+///
+/// The returned model is **unprepared**: it has no context until
+/// `Model::prepare_slots` runs after the caller reserved the slot bytes
+/// (`models::model_prepare`, plan v4 §6). Serving it before then fails
+/// explicitly.
 ///
 /// # Errors
 /// Returns error if model file is missing, invalid, or fails to load.
@@ -70,7 +95,7 @@ pub fn load_gguf_model(
             path.display()
         )));
     }
-    let generator = GgufGenerator::load(model_id.to_string(), path, config)?;
+    let generator = GgufGenerator::load_unprepared(model_id.to_string(), path, config)?;
     Ok(Arc::new(generator))
 }
 

@@ -26,6 +26,7 @@ fn fixture() -> Option<(std::path::PathBuf, GgufConfig)> {
         n_ctx: 256,
         n_threads: 2,
         n_gpu_layers: 0,
+        n_contexts: 1,
     };
     Some((path, cfg))
 }

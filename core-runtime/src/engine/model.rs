@@ -8,6 +8,7 @@
 
 use crate::engine::{InferenceCapability, InferenceConfig, InferenceError};
 use crate::engine::{InferenceInput, InferenceOutput};
+use crate::memory::{ResidentGuard, SlotAdmission};
 
 /// A loaded inference model, independent of its file format / backend.
 #[async_trait::async_trait]
@@ -22,6 +23,40 @@ pub trait Model: Send + Sync {
     /// per-request reservation.
     fn working_memory_estimate(&self) -> Option<usize> {
         None
+    }
+
+    /// Bytes one prepared execution slot (a persistent per-worker native
+    /// context) commits, when the backend prepares slots at load. `None`:
+    /// the backend keeps no persistent per-worker state (ONNX, mocks).
+    fn prepared_slot_bytes(&self) -> Option<usize> {
+        None
+    }
+
+    /// Prepare `capacity` execution slots once, before registration and
+    /// after their bytes were reserved. `admission` is the crate-issued,
+    /// single-use record of that reservation; the backend keeps it for
+    /// [`Self::slots_admitted_by`]. Default: nothing to prepare.
+    fn prepare_slots(
+        &self,
+        _capacity: usize,
+        _admission: SlotAdmission,
+    ) -> Result<(), InferenceError> {
+        Ok(())
+    }
+
+    /// False when this model holds prepared slots whose bytes were not held
+    /// by exactly `reservation` before allocation (an unadmitted public
+    /// constructor, an unlimited load, or a dropped or swapped reservation).
+    /// A limits-bearing lifecycle refuses such a model. Default: no slots.
+    fn slots_admitted_by(&self, _reservation: Option<&ResidentGuard>) -> bool {
+        true
+    }
+
+    /// True when dropping the last reference may block (for example, joining
+    /// an in-flight slot refill). The lifecycle then drops it on a dedicated
+    /// thread, never on an executor or the shared release supervisor.
+    fn release_may_block(&self) -> bool {
+        false
     }
 
     async fn infer(

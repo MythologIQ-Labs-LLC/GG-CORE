@@ -12,7 +12,6 @@
 //! claim that the OS reclaimed every page (see llama-cpp-rs#1194).
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use tokio::sync::watch;
 
@@ -20,40 +19,128 @@ use super::LifecycleError;
 use crate::engine::Model;
 use crate::memory::{ResidentGuard, ResourceLimits};
 
-/// Poll interval while an unloaded model is still referenced by a request.
-const RELEASE_POLL: Duration = Duration::from_millis(25);
+#[path = "lifecycle_resident_blocking.rs"]
+mod blocking;
+#[path = "lifecycle_provenance.rs"]
+mod provenance;
+#[path = "lifecycle_resident_watch.rs"]
+mod release_watch;
+#[path = "lifecycle_resident_supervisor.rs"]
+mod supervisor;
+pub(super) use release_watch::{release_channel, ReleaseWatch};
+use supervisor::enqueue_release;
 
 /// A registered model's budget: the lifecycle's model handle and its guard.
-/// Field order: `model` drops before `guard` (memory freed, then budget).
+/// Drop must explicitly release model memory before returning resident
+/// budget. Field declaration order alone is unsafe if a model destructor
+/// panics: Rust still drops remaining fields during unwinding (#219).
+/// `done` is signalled only at the end of a completed drop, on whichever
+/// thread performs it (plan v4 condition 1).
 pub(super) struct Resident {
-    model: Arc<dyn Model>,
+    model: Option<Arc<dyn Model>>,
     guard: Option<ResidentGuard>,
+    done: Option<watch::Sender<bool>>,
 }
 
-/// Observes whether an unloaded instance has been released. A watch whose
-/// sender was dropped without signalling (runtime shutdown, or no runtime)
-/// reads as *not* released, forever: fail closed.
-#[derive(Clone)]
-pub(super) struct ReleaseWatch(watch::Receiver<bool>);
+impl Drop for Resident {
+    fn drop(&mut self) {
+        let (model, guard, done) = (self.model.take(), self.guard.take(), self.done.take());
+        let shared = model.as_ref().is_some_and(|m| Arc::strong_count(m) > 1);
 
-impl ReleaseWatch {
-    /// True only once the release has actually completed.
-    pub(super) fn released(&self) -> bool {
-        *self.0.borrow()
-    }
-
-    /// Wait up to `wait` for the release. Returns at once with `false` if
-    /// the release can no longer happen (sender dropped unsignalled).
-    pub(super) async fn wait(mut self, wait: Duration) -> bool {
-        let done = tokio::time::timeout(wait, self.0.wait_for(|released| *released)).await;
-        matches!(done, Ok(Ok(_)))
+        // The lifecycle can be dropped without explicitly unloading a model.
+        // Its final ownership can disappear while a native worker still holds
+        // an Arc. Transfer that resident reservation to the same independent
+        // supervisor rather than credit capacity early (#219).
+        if guard.is_some() && shared {
+            enqueue_release(Self { model, guard, done });
+            return;
+        }
+        // A final drop that may block (joining a context refill) never runs
+        // on the caller: not an executor, not the shared supervisor (K2).
+        if !shared && model.as_ref().is_some_and(|m| m.release_may_block()) {
+            blocking::drop_elsewhere(model, guard, done);
+            return;
+        }
+        finish_drop(model, guard, done);
     }
 }
 
-/// An unsignalled watch, fulfilled later by [`Resident::release`].
-pub(super) fn release_channel() -> (watch::Sender<bool>, ReleaseWatch) {
-    let (tx, rx) = watch::channel(false);
-    (tx, ReleaseWatch(rx))
+/// Free the model, then the budget, then signal; retain fail-closed on panic.
+pub(super) fn finish_drop(
+    model: Option<Arc<dyn Model>>,
+    guard: Option<ResidentGuard>,
+    done: Option<watch::Sender<bool>>,
+) {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(model))) {
+        Ok(()) => {
+            drop(guard);
+            if let Some(done) = done {
+                let _ = done.send(true);
+            }
+        }
+        Err(panic) => {
+            // Backend destruction did not complete. Never credit its
+            // resident memory, even if the unwind drops this Resident.
+            std::mem::forget(guard);
+            tracing::error!(
+                target: "gg_core::lifecycle",
+                "backend destructor panicked; resident capacity held fail-closed"
+            );
+            if !std::thread::panicking() {
+                std::panic::resume_unwind(panic);
+            }
+            // Already unwinding: do not trigger a double-panic abort.
+        }
+    }
+}
+
+struct PendingRelease {
+    resident: Option<Resident>,
+}
+
+impl PendingRelease {
+    fn ready(&self) -> bool {
+        self.resident
+            .as_ref()
+            .is_some_and(|resident| resident.only_owner())
+    }
+
+    fn finish(mut self) {
+        if let Some(resident) = self.resident.take() {
+            // A native model destructor can panic. Keep the supervisor alive
+            // so other models still drain. The Resident signals its own
+            // `done` only after a completed drop, never a false release.
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(resident))).is_err() {
+                tracing::error!(
+                    target: "gg_core::lifecycle",
+                    "model destructor panicked; resident capacity held fail-closed"
+                );
+            }
+        }
+    }
+}
+
+impl Drop for PendingRelease {
+    fn drop(&mut self) {
+        let Some(resident) = self.resident.take() else {
+            return;
+        };
+        // Channel failure or supervisor teardown must never allow a native
+        // destructor panic to unwind through an unrelated release path.
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if !resident.only_owner() {
+                resident.retain_budget();
+            } else {
+                drop(resident);
+            }
+        }));
+        if outcome.is_err() {
+            tracing::error!(
+                target: "gg_core::lifecycle",
+                "fallback release panicked; resident capacity held fail-closed"
+            );
+        }
+    }
 }
 
 /// Charge `memory` resident bytes into `slot`: re-size a pre-load
@@ -79,34 +166,75 @@ pub(super) fn admit(
 
 impl Resident {
     pub(super) fn new(model: Arc<dyn Model>, guard: Option<ResidentGuard>) -> Self {
-        Self { model, guard }
+        Self {
+            model: Some(model),
+            guard,
+            done: None,
+        }
+    }
+
+    /// Access the resident's backend while retaining the reservation under
+    /// the same RAII owner across every async suspension during registration.
+    pub(super) fn memory_usage(&self) -> usize {
+        self.model
+            .as_ref()
+            .expect("resident model present")
+            .memory_usage()
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_done(
+        m: Arc<dyn Model>,
+        g: Option<ResidentGuard>,
+        d: watch::Sender<bool>,
+    ) -> Self {
+        Self {
+            model: Some(m),
+            guard: g,
+            done: Some(d),
+        }
+    }
+
+    /// Reservation provenance under `limits` (see `lifecycle_provenance.rs`).
+    pub(super) fn provenance(&self, limits: Option<&ResourceLimits>) -> Result<(), LifecycleError> {
+        provenance::check(limits, self.model.as_deref(), self.guard.as_ref())
+    }
+
+    pub(super) fn clone_model(&self) -> Arc<dyn Model> {
+        Arc::clone(self.model.as_ref().expect("resident model present"))
+    }
+
+    pub(super) fn reservation_mut(&mut self) -> &mut Option<ResidentGuard> {
+        &mut self.guard
+    }
+
+    fn only_owner(&self) -> bool {
+        Arc::strong_count(self.model.as_ref().expect("resident model present")) == 1
+    }
+
+    fn retain_budget(mut self) {
+        // This failure path may drop its model reference while others still
+        // exist, but never credits a budget whose backend is still alive,
+        // and never signals a release that did not happen.
+        std::mem::forget(self.guard.take());
+        drop(self.done.take());
     }
 
     /// Return the budget once no request holds the model any more, then
     /// signal `done`. Must be called after the engine dropped its own
     /// reference.
-    pub(super) fn release(self, done: watch::Sender<bool>) {
-        if Arc::strong_count(&self.model) == 1 {
-            drop(self); // model memory freed, then budget released
-            let _ = done.send(true);
+    pub(super) fn release(mut self, done: watch::Sender<bool>) {
+        self.done = Some(done);
+        if self.only_owner() {
+            drop(self); // model freed, budget released, then `done` (Drop)
             return;
         }
-        match tokio::runtime::Handle::try_current() {
-            Ok(rt) => {
-                rt.spawn(self.release_when_idle(done));
-            }
-            // No runtime: keep the budget charged for the rest of the process
-            // rather than release bytes that are still allocated (fail closed).
-            // `done` drops unsignalled, so the instance never reads released.
-            Err(_) => std::mem::forget(self.guard),
-        }
-    }
-
-    async fn release_when_idle(self, done: watch::Sender<bool>) {
-        while Arc::strong_count(&self.model) > 1 {
-            tokio::time::sleep(RELEASE_POLL).await;
-        }
-        drop(self);
-        let _ = done.send(true);
+        // The supervisor holds this entire Resident independently of an
+        // aborted waiter or dropped Tokio runtime.
+        enqueue_release(self);
     }
 }
+
+#[cfg(test)]
+#[path = "lifecycle_resident_drop_tests.rs"]
+mod drop_tests;

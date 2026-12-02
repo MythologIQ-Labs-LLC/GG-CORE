@@ -13,6 +13,8 @@ use std::sync::Arc;
 use super::backend_dispatch::load_model_dispatch_for_workers;
 use super::lifecycle::{LifecycleError, ModelLifecycle};
 use super::loader::{LoadError, ModelLoader, ModelMetadata};
+pub use super::model_prepare::PoolSpec;
+use super::model_prepare::{admit_and_prepare, PreparedReservation};
 use crate::engine::Model;
 
 /// Outcome of a successful load.
@@ -23,16 +25,14 @@ pub struct LoadedModel {
 }
 
 /// A validated, backend-loaded model awaiting lifecycle registration.
-///
-/// Field order matters: `model` drops before `reservation`, so an abandoned
-/// load (failed registration, cancelled caller) frees backend memory before
-/// its budget is returned.
+/// The private reservation owns an extra backend Arc so cancellation or
+/// destructor panic never releases its budget before actual model teardown.
 pub struct PreparedModel {
     pub model_id: String,
     pub metadata: ModelMetadata,
     pub model: Arc<dyn Model>,
     /// Budget taken before backend allocation; resized at registration.
-    reservation: Option<crate::memory::ResidentGuard>,
+    reservation: Option<PreparedReservation>,
 }
 
 #[cfg(test)]
@@ -47,6 +47,7 @@ impl PreparedModel {
             name: model_id.into(),
             size_bytes: model.memory_usage() as u64,
         };
+        let reservation = reservation.map(|guard| PreparedReservation::new(&model, guard));
         Self {
             model_id: model_id.into(),
             metadata,
@@ -99,13 +100,28 @@ pub fn prepare_model_admitted(
 }
 
 /// [`prepare_model_admitted`] for a model `workers` concurrent contexts will
-/// share (the daemon passes its worker-loop count; HOL plan Addendum A).
+/// share (the daemon passes its worker-loop count; HOL plan Addendum A):
+/// one prepared context per worker, threads split across them.
 pub fn prepare_model_admitted_for_workers(
     loader: &ModelLoader,
     limits: Option<&crate::memory::ResourceLimits>,
     relative_path: &str,
     model_id: Option<String>,
     workers: usize,
+) -> Result<PreparedModel, ModelOpError> {
+    let spec = PoolSpec::daemon(workers);
+    prepare_model_with_spec(loader, limits, relative_path, model_id, spec)
+}
+
+/// The single admitted load sequence (daemon and embedded, plan v4 §6):
+/// file-size reservation, unprepared dispatch (`threads_split`), then
+/// [`admit_and_prepare`] for `capacity` contexts — all before registration.
+pub fn prepare_model_with_spec(
+    loader: &ModelLoader,
+    limits: Option<&crate::memory::ResourceLimits>,
+    relative_path: &str,
+    model_id: Option<String>,
+    spec: PoolSpec,
 ) -> Result<PreparedModel, ModelOpError> {
     let validated = loader.validate_path(relative_path)?;
     let metadata = loader.load_metadata(&validated)?;
@@ -115,9 +131,15 @@ pub fn prepare_model_admitted_for_workers(
         None => None,
     };
 
-    let model = load_model_dispatch_for_workers(validated.as_path(), &id, workers)
-        .map_err(|e| ModelOpError::Backend(e.to_string()))?;
+    let model = match load_model_dispatch_for_workers(validated.as_path(), &id, spec.threads_split)
+    {
+        Ok(model) => model,
+        // No backend exists; the pre-load reservation may simply drop.
+        Err(e) => return Err(ModelOpError::Backend(e.to_string())),
+    };
+    let (model, reservation) = admit_and_prepare(model, limits, reservation, spec.capacity)?;
 
+    let reservation = reservation.map(|guard| PreparedReservation::new(&model, guard));
     Ok(PreparedModel {
         model_id: id,
         metadata,
@@ -147,6 +169,10 @@ pub async fn register_prepared(
         model,
         reservation,
     } = prepared;
+    // Disarm the prepared owner only as it transfers both backend and guard
+    // into load_reserved, which owns the combined Resident before its first
+    // cancellable await. No independent guard drop across this handoff.
+    let reservation = reservation.map(PreparedReservation::into_guard);
     let handle = lifecycle
         .load_reserved(model_id.clone(), metadata, model, reservation)
         .await?;

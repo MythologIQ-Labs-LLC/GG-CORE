@@ -31,6 +31,7 @@ mod tests {
             n_ctx: 1024,
             n_threads: 4,
             n_gpu_layers: 0,
+            n_contexts: 1,
         };
         GgufGenerator::load("qwen-0.5b".into(), path, &config).ok()
     }
