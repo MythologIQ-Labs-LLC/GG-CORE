@@ -101,6 +101,9 @@ pub fn working_memory_estimate(dims: &ModelDims, shape: &ContextShape) -> usize 
 }
 
 fn raw_bytes(d: &ModelDims, s: &ContextShape) -> Option<u64> {
+    if s.n_ctx == 0 || s.n_ubatch == 0 {
+        return None;
+    }
     let (ctx, ub) = (u64::from(s.n_ctx), u64::from(s.n_ubatch));
     let per_token = d.head_k?.checked_add(d.head_v?)?;
     let kv = d.n_layer.checked_mul(ctx)?.checked_mul(d.n_head_kv)?;

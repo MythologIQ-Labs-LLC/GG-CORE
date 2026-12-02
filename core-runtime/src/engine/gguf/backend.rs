@@ -60,6 +60,11 @@ fn process_backend() -> Result<&'static LlamaBackend, InferenceError> {
 impl LlamaBackendInner {
     /// Load a GGUF model from disk.
     pub fn load(path: &Path, config: &super::GgufConfig) -> Result<Self, InferenceError> {
+        if config.n_ctx == 0 {
+            return Err(InferenceError::InputValidation(
+                "GGUF requires a nonzero context size for bounded admission".into(),
+            ));
+        }
         let backend = process_backend()?;
         let model_params = LlamaModelParams::default().with_n_gpu_layers(config.n_gpu_layers);
         let model = LlamaModel::load_from_file(backend, path, &model_params)
