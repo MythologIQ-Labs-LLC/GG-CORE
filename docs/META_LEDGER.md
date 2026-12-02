@@ -11649,3 +11649,24 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `b5b89c1c014aa5ad4d169a423659611b33713449afab3baabccbfbb8691c3fd7`
 
 **Decision**: Rust run 46786688996: 11/14 successful jobs, three formatting failures. Apply exact two rustfmt diffs from Ubuntu job 143138370992; non-whitespace equality verified. No assertion or runtime change. Predecessor all platform tests, five feature jobs, benchmark, MSRV and supply-chain passed; CodeQL and targeted Helm/benchmark passed. Clippy not reached. Independent final review blocked by Codex quota (7331641825). Fresh CI authorization and exact-head independent review required. No merge or release GO.
+
+---
+
+### Entry #218: GATE TRIBUNAL — yanked pin-project-lite remediation (#314)
+
+**Entry ID**: `6f8c2d15c0b9`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L3
+**Verdict**: PASS
+
+**Target**: `94d092e5ab6aa8d6bf172542a26472b0ba78b39e`, plan SHA256 `29fc6126946a67202b48f64a376a3b109a9aed08dd28cad60b2bcdc9ee1be541`.
+
+**Content Hash** (SHA256 of report): `7fae149d4e506d6c79554423657a8a4fcd949c831bd20b8a889a3b1c6e0c894c`
+
+**Previous Hash**: `b5b89c1c014aa5ad4d169a423659611b33713449afab3baabccbfbb8691c3fd7`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `6f8c2d15c0b904b20392be4da5446ab9a1485f36d4e577ebdb28c7d5027db41d`
+
+**Decision**: Stage registry-backed patch update only. No policy weakening or CI authorization. Independent review and actual resolver/locked compilation required. Prospective integration ledger.
