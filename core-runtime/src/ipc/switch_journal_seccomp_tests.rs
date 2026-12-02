@@ -97,10 +97,11 @@ fn deny_child(base: &Path) {
     println!("{SURVIVED}");
 }
 
-/// Run `test` in a filtered child copy of this binary.
+/// Run `test` in a filtered child copy of this binary. The name is a substring
+/// filter (libtest names carry the module path, so `--exact` would match none).
 fn run_child(test: &str, base: &Path) -> Output {
     Command::new(std::env::current_exe().expect("test binary"))
-        .args([test, "--exact", "--nocapture", "--test-threads=1"])
+        .args([test, "--nocapture", "--test-threads=1"])
         .env(CHILD_ENV, base)
         .env(MODE_ENV, test)
         .output()
