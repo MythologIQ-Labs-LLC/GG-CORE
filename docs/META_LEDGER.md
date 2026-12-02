@@ -11647,3 +11647,24 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `693a778c2cba976f6c6e2e794c4ee292f9d231ed69477937dcd0aaa8ac8c0866`
 
 **Decision**: Static review corrected libtest marker matching to allow the test-name prefix, as in the existing custody mutation test. Require successful exact child exit and both markers. No compiled test execution; no qualification verdict.
+
+---
+
+### Entry #218: GATE TRIBUNAL — typed custody errors (#50)
+
+**Entry ID**: `41dca0174c91`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L3
+**Verdict**: PASS
+
+**Target**: `dec9a1beffffac463db11a6d3a1b4e9fa6f4ed64`, plan SHA256 `c08b87fe7e39a03747cd799dc8549af3e73d659c2d2d2c71a68ae1d2e737c31f`.
+
+**Content Hash** (SHA256 of report): `956fe91df186a00dff53066227ad862108ebeeb4a5d61e6c1a57db1e7660ed20`
+
+**Previous Hash**: `693a778c2cba976f6c6e2e794c4ee292f9d231ed69477937dcd0aaa8ac8c0866`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `41dca0174c9123822f121740d284752cdc57380ffddf8dc9559340ee7916110a`
+
+**Decision**: Scope-limited typed I/O correction authorized by manual blueprint gate. Independent review and compiled qualification pending. Prospective #50 ledger must be reconciled after actual integration order. No CI or release GO.

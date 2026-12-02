@@ -1,13 +1,5 @@
-# AUDIT REPORT: public mapped-model regular-file custody
+# AUDIT REPORT: typed custody errors (#50)
 
-L3 manual six-pass blueprint review by ChatGPT; not an independent tribunal.
-VERDICT: PASS for scoped implementation only.
+Manual six-pass L3 blueprint gate, not independent review. Target dec9a1beffffac463db11a6d3a1b4e9fa6f4ed64. Verdict PASS for scoped implementation.
 
-Security: PASS. Reuse the already qualified no-follow, nonblocking/positive disk and regular-file guard before Mmap::map; fail closed with existing IO error variant. No claim of byte attestation, parent-directory containment races or mapped-file immutability enforcement.
-Ghost UI: PASS. No UI; public mapped load remains reachable.
-Razor: PASS. Shortened open function; bounded regression in existing loader tests, each function under 40 lines and file under 250.
-Dependency: PASS. Existing shared custody module, libc, memmap2 and tempfile; no new dependency or workflow.
-Orphan: PASS. Direct production call from MappedModel::open, public load_mapped tests exercise it.
-Macro architecture: PASS. No changes to model dispatch, IPC, admission, policy or runtime authority. Exact Rust build/tests and independent review are required before integration.
-
-OS-primitive reproduction is not compiled Rust qualification. Source-only staging after prospective #314; do not merge or trigger hosted CI until authorized. Preserve ledger and prior audit reports. No release GO.
+Security: preserve precheck, flags, positive disk and reparse checks, handle metadata; no fallbacks. Error translation only, all refusals remain errors. Ghost: existing mapped API and integrity callers remain reachable. Razor: single internal IO function and thin adapter, no additional module complexity; existing functions and files bounded. Dependencies: std only, existing libc/windows-sys. Orphan: typed entrypoint used by public mapped loader and existing integrity wrapper. Macro: no protocol, backend dispatch, memory admission or authority changes. Preserve diagnostic substrings; OS error classification is distinct from raw errno preservation. Existing hash/backend security checks must be compiled and rerun. No byte-attestation or mutable-mmap protection claim. Independent exact-head review and native Linux/Windows controls pending.
