@@ -101,7 +101,7 @@ mod cuda_tests {
             multiprocessor_count: 108,
             max_threads_per_block: 1024,
             max_shared_memory_per_block: 49152,
-            memory_clock_rate: 5001,
+            memory_clock_rate: 5_001_000,
             memory_bus_width: 384,
             l2_cache_size: 12582912,
             max_clock_rate: 1830,

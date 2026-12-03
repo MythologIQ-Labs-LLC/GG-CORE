@@ -1,4 +1,3 @@
-
 use super::*;
 
 #[test]
@@ -10,7 +9,7 @@ fn test_cuda_device_info_compute_check() {
         multiprocessor_count: 108,
         max_threads_per_block: 1024,
         max_shared_memory_per_block: 49152,
-        memory_clock_rate: 5001,
+        memory_clock_rate: 5_001_000,
         memory_bus_width: 384,
         l2_cache_size: 12582912,
         max_clock_rate: 1830,
@@ -34,8 +33,8 @@ fn test_cuda_device_info_bandwidth() {
         multiprocessor_count: 108,
         max_threads_per_block: 1024,
         max_shared_memory_per_block: 49152,
-        memory_clock_rate: 5001, // 5001 MHz
-        memory_bus_width: 384,   // 384 bits
+        memory_clock_rate: 5_001_000, // kHz (CU_DEVICE_ATTRIBUTE_MEMORY_CLOCK_RATE)
+        memory_bus_width: 384,        // 384 bits
         l2_cache_size: 12582912,
         max_clock_rate: 1830,
         unified_memory: true,
@@ -43,7 +42,7 @@ fn test_cuda_device_info_bandwidth() {
         cooperative_launch: true,
     };
 
-    // Theoretical bandwidth = 2 * 5001 * (384/8) / 1000000 GB/s
+    // 2 (DDR) * 5001 MHz * 48 bytes / 1000 = ~480 GB/s
     let bandwidth = info.theoretical_bandwidth_gbps();
     assert!(bandwidth > 400.0); // Should be around 480 GB/s
     assert!(bandwidth < 600.0);
@@ -61,6 +60,5 @@ fn test_cuda_error_display() {
         index: 2,
         reason: "test".to_string(),
     };
-    assert!(format!("{}", err).contains("Device 2"));
+    assert!(format!("{}", err).contains("CUDA device 2 not found"));
 }
-

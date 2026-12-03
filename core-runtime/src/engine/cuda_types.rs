@@ -7,6 +7,9 @@ pub enum CudaError {
     #[error("CUDA driver not installed or not found")]
     DriverNotFound,
 
+    #[error("CUDA driver refused by the fail-closed loader check: {0}")]
+    UntrustedDriver(String),
+
     #[error("No CUDA-capable devices detected")]
     NoDevicesDetected,
 
@@ -82,4 +85,3 @@ impl CudaDeviceInfo {
         (2.0 * memory_clock_mhz * bus_width_bytes) / 1_000.0
     }
 }
-
