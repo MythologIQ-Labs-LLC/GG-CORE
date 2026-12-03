@@ -107,6 +107,19 @@ impl InferenceEngine {
         }
     }
 
+    /// Opportunistic lease for an optional speculative draft. Never wait
+    /// for a second model while already holding the target lease: a fenced
+    /// or missing draft is a miss and the caller uses model-free speculation.
+    /// The fence check and Arc clone share the model-store read lock.
+    #[cfg(all(feature = "gguf", feature = "advanced"))]
+    pub(super) async fn try_admit_draft(&self, model_id: &str) -> Option<Arc<dyn Model>> {
+        let models = self.models.read().await;
+        if lock(&self.fences).contains_key(model_id) {
+            return None;
+        }
+        models.get(model_id).cloned()
+    }
+
     /// [`Self::admit`] for native streaming threads: no reactor is required,
     /// and the stream's own stop check bounds the wait.
     #[cfg_attr(not(feature = "gguf"), allow(dead_code))]
