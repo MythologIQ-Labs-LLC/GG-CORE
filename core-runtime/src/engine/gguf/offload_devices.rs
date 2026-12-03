@@ -12,7 +12,8 @@ fn eligible(device: &LlamaBackendDevice, cuda: bool, metal: bool) -> bool {
         device.device_type,
         LlamaBackendDeviceType::Gpu | LlamaBackendDeviceType::IntegratedGpu
     ) && ((cuda && device.backend.eq_ignore_ascii_case("CUDA"))
-        || (metal && device.backend.eq_ignore_ascii_case("Metal")))
+        // ggml registry names: GGML_CUDA_NAME "CUDA", GGML_METAL_NAME "MTL".
+        || (metal && device.backend.eq_ignore_ascii_case("MTL")))
 }
 
 fn local_devices(
@@ -22,7 +23,10 @@ fn local_devices(
 ) -> Result<Vec<LlamaBackendDevice>, InferenceError> {
     let mut selected = Vec::new();
     for device in devices.into_iter().filter(|d| eligible(d, cuda, metal)) {
-        if selected.iter().any(|d: &LlamaBackendDevice| d.index == device.index) {
+        if selected
+            .iter()
+            .any(|d: &LlamaBackendDevice| d.index == device.index)
+        {
             return Err(InferenceError::ModelError(
                 "duplicate native GPU index; refusing offload".into(),
             ));
@@ -104,14 +108,17 @@ mod tests {
             device(0, "CPU", Cpu),
             device(1, "RPC", Gpu),
             device(2, "CUDA", Gpu),
-            device(3, "Metal", IntegratedGpu),
+            device(3, "MTL", Gpu),
+            device(6, "Metal", Gpu),
+            device(7, "CUDA", IntegratedGpu),
             device(4, "Vulkan", Gpu),
             device(5, "CUDA", Cpu),
         ];
         for (cuda, metal, expected) in [
-            (true, false, vec![2]),
+            // "Metal" (index 6) is not the ggml registry name and must not match.
+            (true, false, vec![2, 7]),
             (false, true, vec![3]),
-            (true, true, vec![2, 3]),
+            (true, true, vec![2, 3, 7]),
         ] {
             let actual: Vec<_> = local_devices(devices.clone(), cuda, metal)
                 .unwrap()
