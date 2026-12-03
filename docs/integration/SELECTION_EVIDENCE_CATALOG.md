@@ -13,3 +13,13 @@ cargo run --example verify_selection_evidence -- catalog.json EXPECTED_SHA256
 Use the independently approved catalog digest, not a digest computed from the candidate immediately before verification. This verifies identity and structure, not measurement authenticity or real-model qualification.
 
 Runtime integration remains separate: establish canonical identities for all serving assets and the exact backend-consumed bytes, runtime and environment; determine trusted workload applicability and live handle readiness; review shared-headroom disclosure before using evidence in selection traces. Do not turn the catalog into a client-supplied eligibility flag. No daemon ingestion, automatic model selection or loading authority is added in this increment.
+
+## Artifact-set identity
+
+The companion inventory verifier accepts a separately pinned schema-1 JSON manifest containing `schema_version` and `assets`. Each asset has `role`, `path`, `size_bytes`, and lowercase `sha256`. Roles are weights, manifest, tokenizer, labels, chat_template, external_tensor, and other_serving_asset. Paths are relative to the operator's staging root, begin with models/ or tokenizers/, and use portable ASCII path components. At least one weights entry is required. The verifier rejects duplicate case-insensitive paths, zero-length assets, invalid digests, traversal and oversized inventories (256 entries, 1 MiB). Each listed file is opened through existing regular-file custody and read within its approved size plus one byte, then compared with the approved length and digest.
+
+```sh
+cargo run --example verify_artifact_set -- STAGING_ROOT assets.json EXPECTED_SHA256
+```
+
+Use the verified exact manifest SHA-256 as `artifact_set_sha256` in evidence keys. Preserve the exact approved manifest bytes; whitespace or ordering changes require a new pin. The operator is responsible for inventory completeness, including external tensor files, tokenizer, labels and templates where applicable, and must protect the staging tree against concurrent writers and directory replacement. This is offline verification of listed bytes, not native-consumption attestation, runtime readiness, or permission to execute. An omitted dependency, a later file substitution, a parent-directory race or in-place rewrite during native loading is outside this receipt. No automatic catalog admission or loading was added.

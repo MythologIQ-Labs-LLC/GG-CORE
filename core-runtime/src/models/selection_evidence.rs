@@ -164,7 +164,7 @@ impl EvidenceCatalog {
     }
 }
 
-fn valid_digest(value: &str) -> bool {
+pub(super) fn valid_digest(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()
