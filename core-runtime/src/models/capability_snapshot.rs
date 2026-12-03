@@ -28,6 +28,10 @@ pub struct LoadedModelCapability {
     pub paths: Vec<ServingPath>,
     /// Declared by a model of unknown backend: not a serving claim.
     pub declared_only_paths: Vec<ServingPath>,
+    /// Internal only: a verified operator source is recorded for exactly
+    /// this handle (embedded/FFI loads: `false`). Not on the capability wire.
+    #[serde(skip)]
+    pub(crate) custody_verified: bool,
 }
 
 /// Detected host facts. Detection is never a serving claim.
@@ -88,14 +92,16 @@ pub(crate) async fn capability_snapshot(
     let compiled = compiled_backend_capabilities();
     let mut loaded = Vec::new();
     lifecycle
-        .inspect_registered_models(engine, |id, handle, model| {
-            loaded.push(loaded_entry(
+        .inspect_registered_models(engine, |id, handle, model, source| {
+            let mut entry = loaded_entry(
                 id.to_string(),
                 handle.id(),
                 backend_of(model),
                 &tasks_of(model),
                 &compiled,
-            ));
+            );
+            entry.custody_verified = source.is_some_and(|s| s.identity_verified());
+            loaded.push(entry);
         })
         .await;
     loaded.sort_by(|a, b| a.model_id.cmp(&b.model_id));
@@ -136,6 +142,7 @@ fn loaded_entry(
         backend,
         paths,
         declared_only_paths,
+        custody_verified: false,
     }
 }
 

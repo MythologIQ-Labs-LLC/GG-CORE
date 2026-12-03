@@ -5,14 +5,13 @@
 //! backend later opens. The operator must stage an immutable, complete tree.
 
 use std::collections::HashSet;
-use std::io::Read;
 use std::path::Path;
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use super::integrity::open_nofollow;
+use super::integrity::{open_nofollow, sha256_exact, SizedRead, StreamFault};
 use super::selection_evidence::valid_digest;
 use super::ModelLoader;
 
@@ -72,6 +71,8 @@ pub enum ArtifactSetError {
     SizeMismatch(usize),
     #[error("asset digest mismatch at index {0}")]
     AssetDigestMismatch(usize),
+    #[error("artifact set does not name exactly the loaded weights")]
+    WeightsNotBound,
 }
 
 /// Verify every explicitly listed asset against one separately approved
@@ -83,6 +84,15 @@ pub fn verify_artifact_set(
     manifest_bytes: &[u8],
     expected_sha256: &str,
 ) -> Result<String, ArtifactSetError> {
+    verify_inventory(loader, manifest_bytes, expected_sha256).map(|(digest, _)| digest)
+}
+
+/// [`verify_artifact_set`], also returning the verified inventory.
+fn verify_inventory(
+    loader: &ModelLoader,
+    manifest_bytes: &[u8],
+    expected_sha256: &str,
+) -> Result<(String, Inventory), ArtifactSetError> {
     if !valid_digest(expected_sha256) {
         return Err(ArtifactSetError::InvalidPin);
     }
@@ -102,7 +112,7 @@ pub fn verify_artifact_set(
             .map_err(|_| ArtifactSetError::AssetUnavailable(index))?;
         verify_asset(path.as_path(), asset, index)?;
     }
-    Ok(digest)
+    Ok((digest, manifest))
 }
 
 fn validate(manifest: &Inventory) -> Result<(), ArtifactSetError> {
@@ -174,41 +184,39 @@ fn portable_component(part: &str) -> bool {
 }
 
 fn verify_asset(path: &Path, asset: &Asset, index: usize) -> Result<(), ArtifactSetError> {
-    let unavailable = |_| ArtifactSetError::AssetUnavailable(index);
-    let mut file = open_nofollow(path).map_err(unavailable)?;
-    let initial = file
-        .metadata()
-        .map_err(|_| ArtifactSetError::AssetUnavailable(index))?;
-    if initial.len() != asset.size_bytes {
-        return Err(ArtifactSetError::SizeMismatch(index));
-    }
-    let mut bounded = (&mut file).take(asset.size_bytes + 1);
-    let mut digest = Sha256::new();
-    let mut buffer = [0u8; 65_536];
-    let mut total = 0u64;
-    loop {
-        let n = bounded
-            .read(&mut buffer)
-            .map_err(|_| ArtifactSetError::AssetUnavailable(index))?;
-        if n == 0 {
-            break;
-        }
-        total += n as u64;
-        digest.update(&buffer[..n]);
-    }
-    let final_size = file
-        .metadata()
-        .map_err(|_| ArtifactSetError::AssetUnavailable(index))?
-        .len();
-    if total != asset.size_bytes || final_size != asset.size_bytes {
-        return Err(ArtifactSetError::SizeMismatch(index));
-    }
-    if hex::encode(digest.finalize()) != asset.sha256 {
+    let file = open_nofollow(path).map_err(|_| ArtifactSetError::AssetUnavailable(index))?;
+    verify_stream(file, asset, index)
+}
+
+/// Hash exactly the declared size of an opened asset, refusing growth,
+/// truncation or a length change between the size check and the end of
+/// hashing, then compare the digest (test seam: any [`SizedRead`]).
+fn verify_stream<R: SizedRead>(
+    source: R,
+    asset: &Asset,
+    index: usize,
+) -> Result<(), ArtifactSetError> {
+    let digest = sha256_exact(source, asset.size_bytes).map_err(|fault| match fault {
+        StreamFault::Unavailable => ArtifactSetError::AssetUnavailable(index),
+        StreamFault::SizeChanged => ArtifactSetError::SizeMismatch(index),
+    })?;
+    if digest != asset.sha256 {
         return Err(ArtifactSetError::AssetDigestMismatch(index));
     }
     Ok(())
 }
 
+#[path = "artifact_set_binding.rs"]
+mod binding;
+
 #[cfg(test)]
 #[path = "artifact_set_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "artifact_set_race_tests.rs"]
+mod race_tests;
+
+#[cfg(all(test, any(unix, windows)))]
+#[path = "artifact_set_link_tests.rs"]
+mod link_tests;

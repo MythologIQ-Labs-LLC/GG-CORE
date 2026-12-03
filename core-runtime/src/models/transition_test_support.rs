@@ -145,6 +145,7 @@ impl Preparer for Fake {
             relative_path: path.into(),
             sha256: t.sha.clone(),
             backend: t.backend,
+            artifact_set_sha256: None,
         };
         Ok((PreparedModel::for_test(&id, model, guard), source))
     }

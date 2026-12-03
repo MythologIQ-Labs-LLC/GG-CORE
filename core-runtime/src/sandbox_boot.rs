@@ -75,6 +75,9 @@ pub fn apply_daemon_sandbox(
     mode: SandboxMode,
     runtime_config: &RuntimeConfig,
 ) -> Result<String, String> {
+    // #50 runtime identity: hash the executable before any syscall filter
+    // (resolving its path needs readlink, which seccomp does not allow).
+    let _ = gg_core::models::runtime_identity::runtime_sha256();
     if mode == SandboxMode::Off {
         return Ok(format!(
             "Sandbox: OFF ({}persistent process isolation is NOT applied)",

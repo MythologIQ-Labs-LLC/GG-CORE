@@ -107,6 +107,7 @@ impl Preparer for CanonicalPreparer {
             relative_path: relative_path.to_string(),
             sha256,
             backend,
+            artifact_set_sha256: None,
         };
         Ok((prepared, source))
     }

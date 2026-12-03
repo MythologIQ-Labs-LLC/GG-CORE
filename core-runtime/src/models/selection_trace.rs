@@ -4,8 +4,9 @@
 //! and hardware profile, and explains every candidate's outcome. The caller
 //! supplies host policy only (task, preference, limits, allow-list), never
 //! evidence: offers are built here from snapshot facts, and anything the
-//! daemon cannot prove (quality, latency, custody, readiness) is `None` or
-//! `false`, so the planner refuses instead of guessing.
+//! daemon cannot prove (quality, latency, readiness) is `None` or `false`,
+//! so the planner refuses instead of guessing. Custody is the snapshot's
+//! per-handle verified-source fact, never a client value.
 //!
 //! Strictly advisory: the policy fixes every authority flag to `false` and
 //! names no current or pinned model, so the planner can only refuse or
@@ -14,7 +15,9 @@
 //! Output-only: every type is `Serialize` without `Deserialize`.
 //! Disclosure: the trace reports only hardware facts already disclosed by
 //! the capability snapshot plus constant target availability; it never
-//! emits live budget headroom or the CPU architecture.
+//! emits live budget headroom or the CPU architecture. It adds the runtime
+//! executable digest (a build identity, cached at boot) and a per-candidate
+//! custody boolean; never a model path or model digest.
 
 use serde::Serialize;
 
@@ -25,6 +28,10 @@ use super::model_selection_policy::{
     plan_with_catalog_hardware_and_preference, CandidateAssessment, DegradedModelPreference,
     ModelAction, ModelOffer, ModelSelectionPlan, PlanRefusal, SelectionPolicy,
 };
+
+#[path = "selection_trace_offers.rs"]
+mod offers;
+use offers::daemon_offers;
 
 /// Version of the trace JSON shape, not the IPC protocol version.
 pub const SELECTION_TRACE_SCHEMA_VERSION: u16 = 1;
@@ -101,6 +108,9 @@ pub struct SelectionTrace<'s> {
     /// Always `false`: no trusted switch-cooldown state is consulted.
     pub cooldown_evaluated: bool,
     pub evidence_source: &'static str,
+    /// SHA-256 of the daemon executable (`runtime_identity`), set by the
+    /// handler; `None` when unavailable or not computed.
+    pub runtime_sha256: Option<&'static str>,
     pub hardware: TraceHardware,
     pub excluded: Vec<TraceExclusion<'s>>,
     pub assessments: Vec<CandidateAssessment<'s>>,
@@ -124,6 +134,7 @@ pub(crate) fn selection_trace<'s>(
         preference: input.preference,
         cooldown_evaluated: false,
         evidence_source: EVIDENCE_SOURCE,
+        runtime_sha256: None,
         hardware: trace_hardware(snapshot, hardware),
         excluded,
         assessments: plan.assessments,
@@ -189,52 +200,6 @@ fn plan_offers<'s>(
     )
 }
 
-fn daemon_offers(
-    snapshot: &CapabilitySnapshot,
-    task: InferenceTask,
-) -> (Vec<ModelOffer<'_>>, Vec<TraceExclusion<'_>>) {
-    let path = ServingPath::new(task, ExecutionTarget::Cpu);
-    let mut offers = Vec::new();
-    let mut excluded = Vec::new();
-    for model in &snapshot.loaded {
-        match offer_for(model, path) {
-            Ok(offer) => offers.push(offer),
-            Err(reason) => excluded.push(TraceExclusion {
-                model_id: &model.model_id,
-                reason,
-            }),
-        }
-    }
-    (offers, excluded)
-}
-
-/// One offer from snapshot facts. Unproven facts stay unproven.
-fn offer_for(
-    model: &LoadedModelCapability,
-    path: ServingPath,
-) -> Result<ModelOffer<'_>, ExclusionReason> {
-    let backend = model.backend.ok_or(ExclusionReason::UnknownBackend)?;
-    if !model.paths.contains(&path) {
-        return Err(ExclusionReason::TaskNotServed);
-    }
-    Ok(ModelOffer {
-        model_id: &model.model_id,
-        backend,
-        task: path.task,
-        target: path.target,
-        evidence_qualified: false, // Global path qualification is not instance evidence.
-        custody_verified: false,
-        streaming_supported: false,
-        quality_bps: None,
-        p95_inference_ms: None,
-        p95_cold_load_ms: None,
-        resident_memory_bytes: None,
-        working_memory_bytes: None,
-        resident_handle: Some(model.handle_id),
-        serving_ready: false,
-    })
-}
-
 fn trace_hardware(snapshot: &CapabilitySnapshot, hardware: &HardwareProfile) -> TraceHardware {
     TraceHardware {
         logical_cpus: snapshot.hardware.logical_cpus,
@@ -247,3 +212,7 @@ fn trace_hardware(snapshot: &CapabilitySnapshot, hardware: &HardwareProfile) -> 
 #[cfg(test)]
 #[path = "selection_trace_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "selection_trace_custody_tests.rs"]
+mod custody_tests;

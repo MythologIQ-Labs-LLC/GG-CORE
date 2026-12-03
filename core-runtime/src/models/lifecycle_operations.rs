@@ -24,6 +24,21 @@ pub(crate) struct ModelSource {
     pub(crate) sha256: String,
     /// Backend the canonical loader selected for exactly these bytes.
     pub(crate) backend: ModelBackend,
+    /// SHA-256 of a pinned artifact-set inventory whose only weights entry
+    /// is exactly `relative_path` + `sha256`, verified with the daemon's own
+    /// loader (`ModelSource::bind_artifact_set`); `None` otherwise. Always
+    /// `None` until the operator load carries a pinned inventory.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) artifact_set_sha256: Option<String>,
+}
+
+impl ModelSource {
+    /// A source is constructed only by a preparer after the digest and
+    /// identity checks of the canonical load, so its presence for a handle is
+    /// the custody fact; an empty digest is refused defensively.
+    pub(crate) fn identity_verified(&self) -> bool {
+        !self.sha256.is_empty()
+    }
 }
 
 /// The inference backend a model was loaded into (switch status reporting).
@@ -56,6 +71,12 @@ pub(super) struct OpsState {
 impl OpsState {
     fn sources(&self) -> std::sync::MutexGuard<'_, HashMap<u64, ModelSource>> {
         self.sources.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Every recorded source, copied under the leaf mutex (never held
+    /// across an await). Callers hold the index read lock first.
+    pub(super) fn snapshot(&self) -> HashMap<u64, ModelSource> {
+        self.sources().clone()
     }
 
     /// Forget a handle's source (called by every unload path).
