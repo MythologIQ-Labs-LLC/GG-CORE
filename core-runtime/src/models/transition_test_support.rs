@@ -215,7 +215,9 @@ pub(super) fn request(
         to_path: to_path.into(),
         to_id: to.into(),
         release_wait: Duration::from_secs(2),
-        policy: ReleasePolicy::default(),
+        // Mechanics tests of the former baseline; operator-path tests use
+        // `ColdSwitchRequest::operator` (drain before unload).
+        policy: ReleasePolicy::UnloadThenWait,
     }
 }
 

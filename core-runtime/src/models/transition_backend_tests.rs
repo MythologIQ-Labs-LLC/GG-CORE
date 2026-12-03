@@ -124,9 +124,10 @@ async fn gguf_source_changed_on_disk_during_onnx_switch_fails_rollback() {
     assert_eq!(limits.current_memory(), 0, "nothing substitute was loaded");
 }
 
-/// S9 (#137): the operator request never selects drain-before-unload.
+/// S9 (#137, owner decision 2026-12-02): the operator request always drains
+/// before unloading.
 #[test]
-fn operator_request_always_uses_unload_then_wait() {
+fn operator_request_always_drains_before_unload() {
     for wait_ms in [1, 1_000, 120_000] {
         let req = ColdSwitchRequest::operator(
             "a".into(),
@@ -135,16 +136,16 @@ fn operator_request_always_uses_unload_then_wait() {
             "b".into(),
             Duration::from_millis(wait_ms),
         );
-        assert_eq!(req.policy, ReleasePolicy::UnloadThenWait);
-        assert_ne!(req.policy, ReleasePolicy::DrainBeforeUnload);
+        assert_eq!(req.policy, ReleasePolicy::DrainBeforeUnload);
     }
-    assert_eq!(ReleasePolicy::default(), ReleasePolicy::UnloadThenWait);
+    assert_eq!(ReleasePolicy::default(), ReleasePolicy::DrainBeforeUnload);
 }
 
-/// S9 (#137): under the operator policy an expired release wait with A held
-/// is `ReleasePending` (A closed, B not loaded), never a drain refusal.
+/// S9 (#137, owner decision 2026-12-02): under the operator policy an
+/// expired wait with A held refuses the switch (`DrainTimedOut`) and A keeps
+/// serving under its original handle; nothing is left unserved.
 #[tokio::test]
-async fn operator_request_with_expired_wait_is_release_pending() {
+async fn operator_request_with_expired_wait_refuses_and_keeps_a() {
     let (lc, limits) = lifecycle(1_000);
     let fake = Fake::with(&[
         ("a.gguf", target(700, "sha-a")),
@@ -158,6 +159,30 @@ async fn operator_request_with_expired_wait_is_release_pending() {
         "b".into(),
         Duration::from_millis(20),
     );
+    let out = switch(&lc, &fake, req).await;
+    assert_eq!(
+        out,
+        SwitchOutcome::Refused(SwitchRefusal::DrainTimedOut { pending: 1 })
+    );
+    assert_eq!(lc.get_handle("a").await, Some(a), "A serves, same handle");
+    assert!(!lc.is_loaded("b").await, "B was never loaded");
+    assert_eq!(limits.current_memory(), 700, "no double charge");
+    assert!(lc.releasing_models().is_empty(), "A not handed to release");
+}
+
+/// The former baseline variant still has its documented outage semantics
+/// (kept for its mechanics; no longer reachable from the operator path).
+#[tokio::test]
+async fn unload_then_wait_variant_with_expired_wait_is_release_pending() {
+    let (lc, limits) = lifecycle(1_000);
+    let fake = Fake::with(&[
+        ("a.gguf", target(700, "sha-a")),
+        ("b.gguf", target(500, "sha-b")),
+    ]);
+    let a = operator_load_held(&lc, &fake, "a.gguf", "a").await;
+    let mut req = request("a", a, "b.gguf", "b");
+    req.release_wait = Duration::from_millis(20);
+    assert_eq!(req.policy, ReleasePolicy::UnloadThenWait);
     let out = switch(&lc, &fake, req).await;
     assert_eq!(
         out,

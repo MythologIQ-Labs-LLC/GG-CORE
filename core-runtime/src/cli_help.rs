@@ -16,11 +16,13 @@ SUBCOMMANDS:
     unload <id> [--wait-ms N]  Unload; optionally wait for its memory release
     switch <from_id> <expected_handle> <to_path> <to_id>
            [--wait-ms N] [--operation-id HEX64]
-                          Cold switch (authenticated): unload <from_id>, wait
-                          up to N ms (1..=120000, default 30000) for its
-                          release, load <to_path> as <to_id>; on failure the
-                          source is restored from its verified bytes. Prints
-                          the operation ID first, then polls until done.
+                          Cold switch (authenticated): stop new requests to
+                          <from_id>, wait up to N ms (1..=120000, default
+                          30000) for in-flight ones to finish (else refuse;
+                          the source keeps serving), unload it, load
+                          <to_path> as <to_id>; on failure the source is
+                          restored from its verified bytes. Prints the
+                          operation ID first, then polls until done.
     switch-status <operation_id> [--wait-ms N]
                           Read a switch's status (poll up to N ms)
     switch-journal-archive --confirm
@@ -41,7 +43,8 @@ EXIT CODES (unload --wait-ms):
 
 EXIT CODES (switch, switch-status):
     0  loaded_unverified: target registered (readiness NOT verified)
-    1  refused (source still serving), or a protocol/auth error
+    1  refused (source still serving, e.g. drain timed out), or a
+       protocol/auth error
     3  connection failure, or still running when the client stopped waiting
     4  release_pending: source unloaded, target not loaded (no model serves)
     5  rolled_back_unverified: target failed, source restored

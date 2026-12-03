@@ -40,14 +40,14 @@ pub(crate) struct ColdSwitchRequest {
     /// Bound on waiting for A's in-flight requests to release its memory.
     pub(crate) release_wait: Duration,
     /// How A is closed while requests hold it. Not on the wire: the IPC path
-    /// uses the default (the approved baseline) until the owner decides #153.
+    /// always uses the production policy, drain before unload (S9 decision).
     pub(crate) policy: ReleasePolicy,
 }
 
 impl ColdSwitchRequest {
     /// The operator (IPC/CLI) request. The release policy is always the
-    /// approved #153 baseline, [`ReleasePolicy::UnloadThenWait`]; drain before
-    /// unload (S9 option 2) is not selectable until the owner decides.
+    /// production policy, [`ReleasePolicy::DrainBeforeUnload`] (S9 owner
+    /// decision 2026-12-02); it is not selectable by a client.
     pub(crate) fn operator(
         from_id: String,
         expected_handle: ModelHandle,
@@ -61,7 +61,7 @@ impl ColdSwitchRequest {
             to_path,
             to_id,
             release_wait,
-            policy: ReleasePolicy::UnloadThenWait,
+            policy: ReleasePolicy::DrainBeforeUnload,
         }
     }
 }

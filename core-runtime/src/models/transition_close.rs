@@ -8,7 +8,9 @@
 //! lifted and the switch is refused with A registered and serving under its
 //! original handle: B is never loaded, no weights are duplicated, and A's
 //! release is never handed to the supervisor. The policy is crate-internal
-//! and defaults to the baseline until the owner decides #153.
+//! (not on the wire). **Owner decision 2026-12-02 (S9, #137): drain before
+//! unload is the production policy**; the unload-then-wait baseline remains
+//! as a crate-internal variant for its existing mechanics tests.
 
 use super::{ColdSwitchRequest, LifecycleError, ModelLifecycle, SwitchOutcome, SwitchRefusal};
 use crate::engine::AdmissionFence;
@@ -16,13 +18,15 @@ use crate::engine::AdmissionFence;
 /// How the switch closes A while in-flight requests may still hold it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum ReleasePolicy {
-    /// Approved baseline (#153): unload A, then wait for its release. An
-    /// expired wait leaves no model serving (`SwitchOutcome::ReleasePending`).
-    #[default]
+    /// Former #153 baseline: unload A, then wait for its release. An expired
+    /// wait leaves no model serving (`SwitchOutcome::ReleasePending`). Not
+    /// used by the operator path since the 2026-12-02 S9 owner decision.
     UnloadThenWait,
-    /// Option 2 (owner decision pending): fence new admissions, drain the
-    /// leases out within the wait, then unload. An expired wait refuses the
-    /// switch (`SwitchRefusal::DrainTimedOut`) and A serves on unchanged.
+    /// Production policy (S9 owner decision 2026-12-02): fence new
+    /// admissions, drain the leases out within the wait, then unload. An
+    /// expired wait refuses the switch (`SwitchRefusal::DrainTimedOut`) and A
+    /// serves on unchanged under its original handle.
+    #[default]
     DrainBeforeUnload,
 }
 

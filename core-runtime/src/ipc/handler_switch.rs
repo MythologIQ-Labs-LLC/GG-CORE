@@ -133,10 +133,10 @@ mod tests {
     use super::*;
     use crate::models::transition::ReleasePolicy;
 
-    /// S9 (#137): whatever the wire request says, the IPC switch path uses
-    /// the approved baseline; the wire format has no policy field at all.
+    /// S9 (#137, owner decision 2026-12-02): the IPC switch path always
+    /// drains before unloading; the wire format has no policy field at all.
     #[test]
-    fn ipc_switch_path_always_uses_unload_then_wait() {
+    fn ipc_switch_path_always_drains_before_unload() {
         for wait_ms in [1, 1_000, 120_000] {
             let wire = ModelSwitchRequest::new(
                 "a".repeat(64),
@@ -147,7 +147,7 @@ mod tests {
                 wait_ms,
             );
             let req = cold_switch_request(&wire);
-            assert_eq!(req.policy, ReleasePolicy::UnloadThenWait);
+            assert_eq!(req.policy, ReleasePolicy::DrainBeforeUnload);
             assert_eq!(req.release_wait, Duration::from_millis(wait_ms));
             assert_eq!(req.expected_handle, ModelHandle::new(3));
         }

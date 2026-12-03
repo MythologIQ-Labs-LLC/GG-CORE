@@ -14,8 +14,10 @@
 //! Exit codes: 0 `loaded_unverified`; 1 `refused`, or a protocol/auth error;
 //! 3 connection failure, or still `running` when the client stopped waiting;
 //! 4 `release_pending`; 5 `rolled_back_unverified`; 6 `rollback_failed`;
-//! 7 `unknown`. The release policy is not selectable (S9): the daemon always
-//! unloads the source first and waits for its release.
+//! 7 `unknown`. The release policy is not selectable (S9, owner decision
+//! 2026-12-02): the daemon fences new requests to the source, drains the
+//! in-flight ones within the wait, then unloads it; if they do not drain in
+//! time the switch is refused and the source keeps serving.
 
 use std::time::Duration;
 

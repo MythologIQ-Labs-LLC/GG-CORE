@@ -62,10 +62,8 @@ async fn serve(engine: &InferenceEngine, control: &StopControl) -> Result<(), In
 }
 
 #[test]
-fn the_default_policy_is_the_approved_baseline() {
-    assert_eq!(ReleasePolicy::default(), ReleasePolicy::UnloadThenWait);
-    let req = request("a", ModelHandle::new(1), "b.gguf", "b");
-    assert_eq!(req.policy, ReleasePolicy::UnloadThenWait);
+fn the_default_policy_is_drain_before_unload() {
+    assert_eq!(ReleasePolicy::default(), ReleasePolicy::DrainBeforeUnload);
 }
 
 #[tokio::test]
