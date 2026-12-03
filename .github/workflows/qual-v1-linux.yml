@@ -1,0 +1,146 @@
+# Isolated, qualification-only workflow (owner-authorized A12 Linux run on the
+# integrated develop/v1.0.0 tree, 2026-12-03). Lives only on branch
+# qual/v1-linux-fc3487d; never merged into main, develop or production.
+# Checks out the integrated candidate by exact SHA, separately from this commit.
+name: Qualification - v1 integrated Linux (A12)
+
+on:
+  push:
+    branches:
+      - qual/v1-linux-fc3487d
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qual-v1-linux-fc3487d
+  cancel-in-progress: false
+
+env:
+  SOURCE_SHA: fc3487db7d17ce66d58a958979cb7f55ce22e83a
+  RUST_TOOLCHAIN: 1.99.1
+  FEATURES: onnx,gguf,ffi
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  v1-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out exact integrated candidate (detached)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          path: src
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Pin toolchain and record environment
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/logs"
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
+          rustup override set "$RUST_TOOLCHAIN"
+          {
+            echo "source_sha_expected=$SOURCE_SHA"
+            echo "source_sha_actual=$(git rev-parse HEAD)"
+            echo "workflow_sha=$GITHUB_SHA run_id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
+            uname -a
+            rustc -Vv
+            cargo -V
+            python3 -V
+            cmake --version | head -1
+            clang --version | head -1
+            nproc
+            grep -E '^(Seccomp|NoNewPrivs)' /proc/self/status
+          } | tee "$GITHUB_WORKSPACE/logs/00-environment.log"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+
+      - name: Formatting and locked metadata
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo fmt --all --check 2>&1 | tee "$GITHUB_WORKSPACE/logs/01-fmt.log"
+          cargo metadata --locked --format-version 1 > /dev/null
+          cargo metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml > /dev/null
+
+      - name: Mapped custody mutation harness on the integrated tree (before any ffi build touches the tree)
+        working-directory: src
+        run: |
+          set -euo pipefail
+          log="$GITHUB_WORKSPACE/logs/09-mapped-mutation.log"
+          python3 scripts/qualification/mapped_custody_mutation.py 2>&1 | tee "$log"
+          grep -F 'test models::loader::tests::mapped_fifo::public_mapping_refuses_fifo_without_blocking ... FAILED' "$log"
+          grep -F 'MAPPED_OPEN_REACHED' "$log"
+          grep -F 'test models::loader::tests::mapped_directory_is_refused_by_custody ... FAILED' "$log"
+          grep -F 'PASS: baseline, controlled mutants, restored tests; worktree clean' "$log"
+
+      - name: Switch journal under the real seccomp filter (no skip, negative control)
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          log="$GITHUB_WORKSPACE/logs/04-journal.log"
+          cargo test --locked --lib ipc::switch_journal -- --nocapture 2>&1 | tee "$log"
+          for t in journal_appends_under_the_daemon_seccomp_filter daemon_seccomp_filter_kills_a_runtime_fsync; do
+            grep -F "test ipc::switch_journal_store::seccomp_tests::$t ... ok" "$log"
+          done
+          grep -F 'parent: child reported SECCOMP_FILTER_ACTIVE and SECCOMP_JOURNAL_APPEND_OK' "$log"
+          grep -F 'parent: runtime fsync under the filter was killed by SIGSYS' "$log"
+          if grep -E '\.\.\. ignored' "$log"; then echo 'ignored journal test'; exit 1; fi
+
+      - name: Default-feature library suite
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib 2>&1 | tee "$GITHUB_WORKSPACE/logs/05-lib-default.log"
+
+      - name: Clippy -D warnings (default and features, all targets)
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo clippy --locked --all-targets -- -D warnings 2>&1 | tee "$GITHUB_WORKSPACE/logs/02-clippy-default.log"
+          cargo clippy --locked --all-targets --features "$FEATURES" -- -D warnings 2>&1 | tee "$GITHUB_WORKSPACE/logs/03-clippy-features.log"
+
+      - name: Feature library suite (onnx,gguf,ffi; regenerates gg_core.h)
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib --features "$FEATURES" 2>&1 | tee "$GITHUB_WORKSPACE/logs/06-lib-features.log"
+
+      - name: Security and chart integration tests
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo test --locked --features "$FEATURES" --test security_path_traversal_test --test security_containment_test 2>&1 | tee "$GITHUB_WORKSPACE/logs/07-security-it.log"
+          cargo test --locked --test k8s_chart_auth_contract --test k8s_chart_optional_monitoring 2>&1 | tee "$GITHUB_WORKSPACE/logs/08-chart-it.log"
+
+      - name: Fuzz crate compiles
+        working-directory: src/core-runtime
+        run: cargo check --locked --keep-going --manifest-path fuzz/Cargo.toml 2>&1 | tee "$GITHUB_WORKSPACE/logs/10-fuzz-check.log"
+
+      - name: Source tree unchanged
+        working-directory: src
+        run: |
+          set -euo pipefail
+          git status --porcelain --untracked-files=all | tee "$GITHUB_WORKSPACE/logs/11-status.log"
+          test -z "$(git status --porcelain --untracked-files=all | grep -v '^ M core-runtime/include/gg_core.h$' || true)"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+
+      - name: Hash logs
+        if: always()
+        run: cd logs && sha256sum * > SHA256SUMS && cat SHA256SUMS
+
+      - name: Retain logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qual-v1-linux-fc3487d-logs
+          path: logs/
+          retention-days: 90
+          if-no-files-found: error
