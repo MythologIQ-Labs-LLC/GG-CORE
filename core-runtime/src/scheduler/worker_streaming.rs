@@ -145,24 +145,16 @@ async fn scan_ingress(
     security: Option<&SecurityPipeline>,
     request: &StreamingQueuedRequest,
 ) -> bool {
-    let Some(sec) = security else {
+    // Same decision, telemetry and caller-facing wording as unary and typed
+    // requests (#186: the stream path had drifted to its own message).
+    let prompt = [request.prompt.as_str()];
+    let Err(message) = super::worker_ingress::scan_texts(security, &request.model_id, &prompt)
+    else {
         return true;
     };
-    let verdict = sec.scan_prompt(&request.prompt);
-    telemetry::record_security_scan(
-        &request.model_id,
-        verdict.latency_us,
-        verdict.risk_score,
-        !verdict.allowed,
-    );
-    if verdict.allowed {
-        return true;
-    }
     let _ = request
         .token_sender
-        .end(crate::engine::StreamTerminal::Rejected(
-            "prompt rejected by ingress security scan".into(),
-        ))
+        .end(crate::engine::StreamTerminal::Rejected(message))
         .await;
     false
 }

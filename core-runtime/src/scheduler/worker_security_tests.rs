@@ -143,11 +143,13 @@ async fn streaming_history_quote_emits_explicit_rejected_terminal() {
         .await
         .expect("blocked input must not stall")
         .expect("blocked stream must emit a terminal");
-    assert!(
-        matches!(
-            frame,
-            crate::engine::StreamItem::End(crate::engine::StreamTerminal::Rejected(_))
-        ),
-        "flattened historical signature must not bypass streaming ingress"
+    let crate::engine::StreamItem::End(crate::engine::StreamTerminal::Rejected(message)) = frame
+    else {
+        panic!("flattened historical signature must not bypass streaming ingress");
+    };
+    assert_eq!(
+        message,
+        crate::scheduler::worker_ingress::INGRESS_REJECTED,
+        "stream refusal wording must equal unary/typed (#186)"
     );
 }
