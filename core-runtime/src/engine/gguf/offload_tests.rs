@@ -1,53 +1,6 @@
 //! Offload refusal tests (#216).
 
-use super::require_offload_device;
 use crate::engine::InferenceError;
-
-#[test]
-fn zero_layers_never_requires_a_device() {
-    assert!(require_offload_device(0, false).is_ok());
-    assert!(require_offload_device(0, true).is_ok());
-}
-
-#[test]
-fn nonzero_layers_without_a_device_are_refused() {
-    for layers in [1, 33, i32::MAX as u32] {
-        match require_offload_device(layers, false) {
-            Err(InferenceError::ModelError(m)) => assert!(m.contains("refusing CPU fallback")),
-            other => panic!("expected refusal for {layers}, got {other:?}"),
-        }
-    }
-}
-
-#[test]
-fn nonzero_layers_with_a_device_are_allowed() {
-    assert!(require_offload_device(33, true).is_ok());
-}
-
-#[test]
-fn gpu_capability_flag_alone_does_not_prove_local_device() {
-    use llama_cpp_2::LlamaBackendDeviceType as DeviceType;
-
-    // General backend support can be true without a registered GPU (e.g. RPC).
-    assert!(!super::has_registered_gpu(true, &[]));
-    assert!(!super::has_registered_gpu(
-        true,
-        &[
-            DeviceType::Cpu,
-            DeviceType::Accelerator,
-            DeviceType::Unknown,
-        ]
-    ));
-    assert!(!super::has_registered_gpu(false, &[DeviceType::Gpu]));
-    assert!(super::has_registered_gpu(
-        true,
-        &[DeviceType::Cpu, DeviceType::Gpu]
-    ));
-    assert!(super::has_registered_gpu(
-        true,
-        &[DeviceType::IntegratedGpu]
-    ));
-}
 
 /// A CPU-only build must refuse an in-process offload request before any
 /// model file is opened, rather than silently running on the CPU.

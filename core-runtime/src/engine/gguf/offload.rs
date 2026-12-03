@@ -10,16 +10,16 @@
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use llama_cpp_2::{
-    list_llama_ggml_backend_devices, llama_backend::LlamaBackend, LlamaBackendDeviceType,
-};
-
-use llama_cpp_2::model::{params::LlamaModelParams, LlamaModel};
+use llama_cpp_2::llama_backend::LlamaBackend;
+use llama_cpp_2::model::LlamaModel;
 
 use crate::engine::InferenceError;
 
 use super::working_memory::{shape_for, ContextShape};
 use super::GgufConfig;
+
+#[path = "offload_devices.rs"]
+mod devices;
 
 /// Validate direct embedding/FFI requests before native backend initialization.
 pub(super) fn validate_request(n_gpu_layers: u32, compiled: bool) -> Result<(), InferenceError> {
@@ -62,8 +62,7 @@ pub(super) fn load_weights(
     let _allocation = (config.n_gpu_layers > 0)
         .then(lock_gpu_allocation)
         .transpose()?;
-    check(backend, config.n_gpu_layers)?;
-    let params = LlamaModelParams::default().with_n_gpu_layers(config.n_gpu_layers);
+    let params = devices::model_params(backend, config.n_gpu_layers)?;
     let model = LlamaModel::load_from_file(backend, path, &params)
         .map_err(|e| InferenceError::ModelError(format!("load: {e}")))?;
     let (mut shape, bytes) = shape_for(&model, config.n_ctx);
@@ -124,52 +123,6 @@ pub(super) fn preflight_pool(
     Ok(())
 }
 
-/// Refuse a non-zero offload request when no GPU device is present.
-pub(super) fn require_offload_device(
-    n_gpu_layers: u32,
-    device_present: bool,
-) -> Result<(), InferenceError> {
-    if n_gpu_layers == 0 || device_present {
-        return Ok(());
-    }
-    Err(InferenceError::ModelError(format!(
-        "GPU offload of {n_gpu_layers} layers requested, but llama.cpp has no GPU device; \
-         refusing CPU fallback"
-    )))
-}
-
-/// A compiled GPU/RPC-capable backend is not proof of a registered local GPU.
-/// llama.cpp can report GPU offload support through RPC alone; this local
-/// CUDA/Metal offload path must see a native GPU or integrated GPU device.
-fn has_registered_gpu(
-    backend_supports_offload: bool,
-    device_types: &[LlamaBackendDeviceType],
-) -> bool {
-    backend_supports_offload
-        && device_types.iter().any(|kind| {
-            matches!(
-                kind,
-                LlamaBackendDeviceType::Gpu | LlamaBackendDeviceType::IntegratedGpu
-            )
-        })
-}
-
-/// Check a load request against the process backend's registered devices.
-/// Reject unsupported requests before opening/loading the GGUF model file.
-pub(super) fn check(backend: &LlamaBackend, n_gpu_layers: u32) -> Result<(), InferenceError> {
-    if n_gpu_layers == 0 {
-        return Ok(());
-    }
-    let types: Vec<_> = list_llama_ggml_backend_devices()
-        .into_iter()
-        .map(|device| device.device_type)
-        .collect();
-    require_offload_device(
-        n_gpu_layers,
-        has_registered_gpu(backend.supports_gpu_offload(), &types),
-    )
-}
-
 /// One process-wide critical section for GG-CORE-owned native GPU allocations.
 /// A model load can commit weights just as a concurrent request allocates a
 /// context. Checking available VRAM under separate locks permits both callers
@@ -199,16 +152,7 @@ const GPU_HEADROOM_FRACTION: usize = 10;
 /// This is a pre-allocation safety gate, not a promise that external processes
 /// cannot change free memory between sampling and allocation.
 pub(super) fn check_context_memory(required_bytes: usize) -> Result<(), InferenceError> {
-    let eligible: Vec<_> = list_llama_ggml_backend_devices()
-        .into_iter()
-        .filter(|dev| {
-            matches!(
-                dev.device_type,
-                LlamaBackendDeviceType::Gpu | LlamaBackendDeviceType::IntegratedGpu
-            )
-        })
-        .map(|dev| (dev.memory_free, dev.memory_total))
-        .collect();
+    let eligible = devices::memory_snapshot()?;
     admit_gpu_working_set(required_bytes, &eligible)
 }
 
