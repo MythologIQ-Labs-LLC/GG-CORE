@@ -14,6 +14,9 @@ mod inference_result;
 mod models;
 mod runtime;
 mod streaming;
+mod typed;
+mod typed_input;
+mod typed_result;
 mod types;
 
 pub use auth::*;
@@ -23,4 +26,7 @@ pub use inference::*;
 pub use models::*;
 pub use runtime::*;
 pub use streaming::*;
+pub use typed::*;
+pub use typed_input::MAX_MODEL_ID_BYTES;
+pub use typed_result::*;
 pub use types::*;

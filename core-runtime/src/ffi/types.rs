@@ -148,3 +148,60 @@ impl Default for CoreModelMetadata {
         }
     }
 }
+
+/// Embedding result (typed inference). Owned by Rust: release with
+/// `core_free_embedding_result`. `vectors` holds `count * dimensions` floats,
+/// row-major (embedding `i` starts at `vectors + i * dimensions`).
+#[repr(C)]
+pub struct CoreEmbeddingResult {
+    /// Row-major embedding values (NULL when empty or after free)
+    pub vectors: *mut f32,
+    /// Number of embeddings (1 for `core_embed`, the batch size for `core_embed_batch`)
+    pub count: usize,
+    /// Values per embedding (identical for every row)
+    pub dimensions: usize,
+}
+
+impl Default for CoreEmbeddingResult {
+    fn default() -> Self {
+        Self {
+            vectors: std::ptr::null_mut(),
+            count: 0,
+            dimensions: 0,
+        }
+    }
+}
+
+/// One classification label with its confidence (0.0-1.0).
+#[repr(C)]
+pub struct CoreLabelScore {
+    /// Label text (owned by the enclosing `CoreClassificationResult`)
+    pub label: *mut c_char,
+    /// Confidence in [0, 1]
+    pub confidence: f32,
+}
+
+/// Classification result (typed inference). Owned by Rust: release with
+/// `core_free_classification_result`.
+#[repr(C)]
+pub struct CoreClassificationResult {
+    /// Highest-confidence label (NULL when empty or after free)
+    pub label: *mut c_char,
+    /// Confidence of `label` in [0, 1]
+    pub confidence: f32,
+    /// All labels, sorted by confidence descending (NULL when empty)
+    pub all_labels: *mut CoreLabelScore,
+    /// Number of entries in `all_labels`
+    pub label_count: usize,
+}
+
+impl Default for CoreClassificationResult {
+    fn default() -> Self {
+        Self {
+            label: std::ptr::null_mut(),
+            confidence: 0.0,
+            all_labels: std::ptr::null_mut(),
+            label_count: 0,
+        }
+    }
+}
