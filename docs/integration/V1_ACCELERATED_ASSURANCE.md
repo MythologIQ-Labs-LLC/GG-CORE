@@ -19,7 +19,7 @@ Updated 2026-12-02 at activation. This register is prospective; exact run receip
 
 ## Claude C1/C2 integration update (2026-12-02)
 
-Staged integration, Claude lane: `claude/v1-c1-integration` @ `50c8b70ec0d4086014ad9a211a767416b8c8125c` (develop `df7ecb9` + #226 `0d24341` + #50 `a71cecf`) and `claude/v1-c2-ws2` @ `0e7504fe17513a4c0f5708ad4c891ef8240aa55a` (C1 + WS2 `da5aa20`). Integration lease transferred to Claude on #161 (comment 7359795408); development-integrated once fast-forwarded; not qualified, not main, not released. Evidence: offline VM ggcore-qual (Windows Server 2025, Rust 1.99.1, x86_64-pc-windows-msvc), host copies `D:\ggcore-qual-evidence1targeted-20261202\` with SHA256SUMS.
+Staged integration, Claude lane: `claude/v1-c1-integration` @ `50c8b70ec0d4086014ad9a211a767416b8c8125c` (develop `df7ecb9` + #226 `0d24341` + #50 `a71cecf`) and `claude/v1-c2-ws2` @ `0e7504fe17513a4c0f5708ad4c891ef8240aa55a` (C1 + WS2 `da5aa20`). Integration lease transferred to Claude on #161 (comment 7359795408); development-integrated once fast-forwarded; not qualified, not main, not released. Evidence: offline VM ggcore-qual (Windows Server 2025, Rust 1.99.1, x86_64-pc-windows-msvc), host copies `D:\ggcore-qual-evidence\v1targeted-20261202\` with SHA256SUMS.
 
 | Row | Update | Evidence on exact tree | Still required |
 | --- | --- | --- | --- |
@@ -44,3 +44,36 @@ New assurance debt:
 | --- | --- | --- | --- |
 | A14 L2 | `scripts/qualification/standalone_journey.py` + `journey_cli.py` (#161 journey, C2 native targeted probe); 10 harness negative controls (`test_standalone_journey.py`). | Integrated release binary from `cafc57a` (develop `807bca2` tree + harness), `onnx,gguf,ffi`, sha256 `3f396b88...16fd`, offline VM, harness `2ddcdba` (script sha256 `32060803...4f21`): **verdict PASS, 14/14** on a fresh stage: identity, ready, probes, infer, stream, 3-way concurrency, two client-abort streams then service (slot reclaim), wrong/missing-token load refused, traversal/directory load refused with registry unchanged, typed ONNX MiniLM embed (384-d), authenticated A->B->A switch (source refused after each), hard daemon kill + restart (journal 0 -> 2 persisted operations), persisted switch-status, reused operation ID refused, source still serving. 0 crash events, 0 leftover processes. Failed attempts retained: harness ErrorAction abort, `python -I` import, Windows pipe-prefix defect (daemon os error 123). Host evidence `D:\ggcore-qual-evidence\journey-20261202\` (SHA256SUMS). | Linux journey run (A12); graceful-shutdown, N7 and resource-reclamation probes on the same integrated binary for A02; S1-S14 switching matrix for A04; installed (non-staged) package journey at C5. |
 
+## Claude C3 development checkpoint (2026-12-02, owner accelerated directive)
+
+Candidate `claude/v1-gpu-int` @ `507333f` on develop `bda1804`. Contents: #305 interprocess removal + Cargo-regenerated fuzz lock (`ca28808`, `9be97a0`); WS2 offline switch-journal archive (`a5589be`); multi-family chat templates (`6d6e421`); ChatGPT GPU C2 reconciliation `4035922` (#224) + review fixes (`d9b2988`); ChatGPT #186 replay harness `f2cbe0a` + fix (`6eeac1f`); Helm default hardening (`fcd373b`); journey typed/cross-backend steps (`8cf9499`, `499207a`); streaming ingress wording fix (`bd5ebb3`); #50 advisory selection trace `39439af` (owner-approved merge `ffe549e`; plan/audit `docs/integration/V1_SELECTION_TRACE_PLAN.md`: revision 1 VETO, revision 2 PASS with conditions); regenerated `gg_core.h` (`f9ebca0`, `507333f`). Development-integrated, **not qualified, not main, not released**.
+
+Evidence: offline VM ggcore-qual, `Invoke-V1Batch.ps1`, host copies under `D:\ggcore-qual-evidence\` (`v1batch-20261202`, `v1batch2-20261202`, `v1batch3-20261202`, each with SHA256SUMS). Batch 3 on exact `499207a` (source of `507333f` minus the regenerated header, a cbindgen artifact of that same build):
+
+| Check | Result |
+| --- | --- |
+| `cargo metadata --locked` runtime + fuzz | PASS (runtime 332 packages; fuzz 174, every shared package at the runtime version/checksum) |
+| fmt, `cargo deny --frozen check` (advisory DB `9f3c50a`) | PASS |
+| clippy `-D warnings` default and `onnx,gguf,ffi`, all targets | PASS |
+| lib `onnx,gguf,ffi` (real Qwen GGUF staged) | 1309 passed / 0 failed / 1 ignored (pre-existing seccomp unit) |
+| lib default | 1195 / 0 |
+| security ITs | 2 + 9 PASS |
+| fuzz crate `cargo check --keep-going` | PASS (batch 1 FAIL: stale `fuzz_output_sanitizer` API, fixed `9be97a0`) |
+| release `onnx,gguf,ffi` | exe sha256 `2dbf9b82...20ba` |
+| `models switch-journal-archive` smoke | refuses without `--confirm` (exit 1); empty base no-op (exit 0) |
+| #186 synthetic replay (`history_replay.py`) | **PASS 10/10** (unary + stream: clean, benign history and recovery generate; quoted history and spoofed role refused with the identical message, no partial output) |
+| standalone journey | **PASS 17/17**, incl. typed classification (SST-2 labels) and GGUF->ONNX->GGUF cold switch with typed embedding on ONNX and generation on restored A |
+| `models select` smoke | advisory trace returned; Qwen refused `unqualified` (no qualified paths, truthful); bad preference exit 2; wrong token refused; registry unchanged |
+| crash events / leftover processes | 0 / 0 |
+
+Defects found by these native runs and fixed (failed receipts retained): runtime streaming ingress refusal wording drifted from unary/typed (`bd5ebb3`); harness defects in replay model path (`6eeac1f`) and journey model addressing by file stem (`499207a`).
+
+| ID / risk | Item | Status | Due |
+| --- | --- | --- | --- |
+| A07 L3 | #305 interprocess removal | Exact-tree scan, Cargo resolver, both locks, deny, all builds/tests and native IPC (journey, replay) PASS on integrated tree. Linux NOT RUN (A12). | #305 closable as superseded once develop carries it; Linux at C5 |
+| A05 L3 | #224 GPU C2 reconciliation | Source integrated; independent review PASS WITH NOTES after fixes (fail-closed, admission math, custody preserved; CPU defaults unchanged). Native CUDA/Metal execution NOT RUN (no GPU host); `gguf-cuda`/`gguf-metal` not built in CI (workflow edit withheld). | C3/C5, GPU host |
+| A10 L2 | `gg_core.h` drift | Regenerated from integrated builds; constants/docs only. Curating exported C constants belongs to #112. | Closed (drift); #112 |
+| A15 L3 | #50 selection trace | Additive, authenticated, read-only IPC + CLI; audit PASS (rev 2). Compiled and unit-tested in batch 3; native smoke above. Not a production selection authority. | C5 |
+| A16 L2 | Chat templates chatml/phi3/llama3/gemma | Unit + default-ingress tests PASS. Real-model output per family NOT RUN (needs pinned fixtures; #160 scope). | C5 |
+| A17 L2 | Helm default securityContext hardening | Static guard PASS. Helm render matrix and installed cluster NOT RUN. | C5 (#164) |
+| A11 L1 | Razor debt | `main.rs` held at 252 through the #50 merge; GPU test/script helpers exceed 40-line functions (review note 5). | C4 |
