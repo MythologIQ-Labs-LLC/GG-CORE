@@ -39,3 +39,13 @@ cargo run --example inspect_selection_environment --features gguf-cuda -- PATH_T
 ```
 
 On a supported macOS build use `gguf-metal` instead of `gguf-cuda`. The explicit flag may initialize llama.cpp and GPU drivers in the diagnostic process. Without it, accelerator observation is null and no native probe runs. The report distinguishes a missing compiled GPU path, initialization failure, unsupported offload, no registered GPU, excessive device count and successful observation. It reports only GPU/integrated-GPU device classes and native memory counters, capped at 64 entries. Unknown, zero or inconsistent free-memory reports remain null; no CPU/RPC device is treated as a GPU. An ordinal is not a persistent device ID or CUDA/Metal mapping. Integrated GPU memory may be shared. The sample is not a reservation, workload measurement, driver attestation, proof of device placement, or evidence that the nominated executable actually runs on the accelerator. The serving-qualified flag remains false and the observation is not used in the hardware fingerprint or daemon selection policy.
+
+## Exact workload applicability
+
+A schema-1 workload descriptor includes task, mode (unary, streaming, typed_single, typed_batch), dataset_sha256, rubric_sha256, harness_sha256, preprocessing_sha256, execution_protocol_sha256 (arrival schedule, warm/cold protocol and measurement method), max_input_bytes (per item), max_input_tokens (per item, including rendered/tokenized input), concurrency, batch_size, context_tokens, timeout_ms (null or positive bounded milliseconds), and generation (null for typed inference; otherwise max_tokens, temperature, top_p, top_k). The exact approved JSON bytes define workload_sha256. Dataset/rubric/harness identities must be independently reviewed; descriptor validation does not validate their contents. Only single classification, single/batch embeddings and unary/streaming generation are represented. Generation uses the canonical inference parameter validator and must fit within the declared context without truncation.
+
+```sh
+cargo run --example verify_selection_evidence -- catalog.json CATALOG_PIN key.json workload.json WORKLOAD_PIN
+```
+
+The key JSON has the exact EvidenceKey fields documented above. A lookup requires matching all key fields, plus the independently pinned workload digest and task. The tool returns the matching offline record or fails; it explicitly reports runtime_qualified and execution_authorized as false. No prompt, arbitrary live request, model name, or host quality preference is accepted as a workload attestation. A live applicability check still requires actual input shape, workload semantics, runtime configuration and custody evidence. Quality floors remain host policy, not benchmark identity.

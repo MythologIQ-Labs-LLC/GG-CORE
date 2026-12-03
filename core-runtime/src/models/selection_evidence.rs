@@ -5,7 +5,7 @@
 //! approved. The caller must independently establish all lookup identities;
 //! matching a file name or a model id is insufficient.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -17,7 +17,7 @@ const SCHEMA_VERSION: u16 = 1;
 
 /// Exact evidence applicability. Digests cover canonical, independently
 /// established manifests, not labels chosen by an inference caller.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EvidenceKey {
     /// Model weights AND all serving assets (tokenizer, labels, templates).
@@ -48,7 +48,7 @@ impl EvidenceKey {
 
 /// Measurements from one approved qualification receipt. These are not
 /// runtime residency, readiness, free memory or backend-byte custody facts.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EvidenceRecord {
     pub key: EvidenceKey,
@@ -148,6 +148,19 @@ impl EvidenceCatalog {
         Ok(Self {
             records: wire.records,
         })
+    }
+
+    /// Match a separately verified workload descriptor as well as the exact
+    /// evidence key. This only checks offline applicability, not live input.
+    pub fn lookup_for_workload(
+        &self,
+        key: &EvidenceKey,
+        workload: &super::selection_workload::PinnedWorkload,
+    ) -> Option<&EvidenceRecord> {
+        if key.workload_sha256 != workload.sha256() || key.task != workload.task() {
+            return None;
+        }
+        self.lookup(key)
     }
 
     /// No partial match, automatic fallback or cross-environment inheritance.
