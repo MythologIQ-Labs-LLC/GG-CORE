@@ -15,6 +15,9 @@ pub use tool_intent::{ToolIntent, ToolIntentContract};
 
 pub const MAX_SCHEMA_BYTES: usize = 16_384;
 pub const MAX_OUTPUT_BYTES: usize = 65_536;
+/// The single output-token ceiling for structured generation (wire, queue,
+/// engine admission and native decode all read this constant).
+pub const MAX_STRUCTURED_OUTPUT_TOKENS: usize = 4096;
 const MAX_SCHEMA_DEPTH: usize = 6;
 const MAX_SCHEMA_NODES: usize = 64;
 const MAX_PROPERTIES: usize = 16;
@@ -91,6 +94,13 @@ impl StructuredContract {
     }
 }
 
+/// Structured work is unary, deadline-bound and output-token bounded.
+pub(crate) fn unary_params_ok(params: &crate::engine::InferenceParams) -> bool {
+    !params.stream
+        && params.timeout_ms.is_some()
+        && (1..=MAX_STRUCTURED_OUTPUT_TOKENS).contains(&params.max_tokens)
+}
+
 fn parse_node(value: &Value, depth: usize, count: &mut usize) -> Result<Node, StructuredError> {
     use StructuredError::UnsupportedSchema as Invalid;
     *count += 1;
@@ -119,17 +129,14 @@ fn keys_are(obj: &Map<String, Value>, allowed: &[&str]) -> bool {
     obj.keys().all(|key| allowed.contains(&key.as_str()))
 }
 
-fn parse_object(
-    obj: &Map<String, Value>,
-    depth: usize,
-    count: &mut usize,
-) -> Result<Node, StructuredError> {
+const OBJECT_KEYWORDS: &[&str] = &["type", "properties", "required", "additionalProperties"];
+
+/// The closed-object shape: only these keywords, `additionalProperties:
+/// false`, at most `MAX_PROPERTIES`, and `required` naming each property once.
+fn closed_object(obj: &Map<String, Value>) -> Result<&Map<String, Value>, StructuredError> {
     use StructuredError::UnsupportedSchema as Invalid;
-    if !keys_are(
-        obj,
-        &["type", "properties", "required", "additionalProperties"],
-    ) || obj.get("additionalProperties") != Some(&Value::Bool(false))
-    {
+    let closed = obj.get("additionalProperties") == Some(&Value::Bool(false));
+    if !keys_are(obj, OBJECT_KEYWORDS) || !closed {
         return Err(Invalid);
     }
     let properties = obj
@@ -147,13 +154,23 @@ fn parse_object(
         .iter()
         .map(|v| v.as_str().ok_or(Invalid))
         .collect::<Result<_, _>>()?;
-    if names.len() != properties.len() {
+    let all_required = names.len() == properties.len()
+        && properties.keys().all(|name| names.contains(name.as_str()));
+    if !all_required {
         return Err(Invalid);
     }
+    Ok(properties)
+}
+
+fn parse_object(
+    obj: &Map<String, Value>,
+    depth: usize,
+    count: &mut usize,
+) -> Result<Node, StructuredError> {
     let mut fields = Vec::new();
-    for (name, value) in properties {
-        if !names.contains(name.as_str()) || !safe_name(name) {
-            return Err(Invalid);
+    for (name, value) in closed_object(obj)? {
+        if !safe_name(name) {
+            return Err(StructuredError::UnsupportedSchema);
         }
         fields.push((name.clone(), parse_node(value, depth + 1, count)?));
     }
@@ -214,3 +231,7 @@ impl Node {
 #[cfg(test)]
 #[path = "structured_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "structured_limits_tests.rs"]
+mod limits_tests;

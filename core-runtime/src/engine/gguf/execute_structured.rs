@@ -7,14 +7,17 @@ use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::sampling::LlamaSampler;
 use llama_cpp_2::token::{data_array::LlamaTokenDataArray, LlamaToken};
+use llama_cpp_2::vocab::LlamaVocab;
 
 use super::backend::{add_one, build_sampler, decode, ensure_prompt_room, LlamaBackendInner};
 use super::prefill::StopCheck;
 use super::stop_observe::{stopped, Phase};
-use crate::engine::structured::{StructuredContract, MAX_OUTPUT_BYTES};
+use crate::engine::structured::{
+    StructuredContract, MAX_OUTPUT_BYTES, MAX_STRUCTURED_OUTPUT_TOKENS,
+};
 use crate::engine::{FinishReason, GenerationResult, InferenceConfig, InferenceError};
 
-const MAX_STRUCTURED_TOKENS: u32 = 4096;
+const MAX_STRUCTURED_TOKENS: u32 = MAX_STRUCTURED_OUTPUT_TOKENS as u32;
 const MAX_VOCAB: i32 = 262_144;
 
 pub(super) fn incomplete() -> InferenceError {
@@ -38,6 +41,37 @@ pub(super) fn validate_config(config: &InferenceConfig) -> Result<(), InferenceE
 struct Samplers {
     grammar: LlamaSampler,
     sampling: LlamaSampler,
+    /// Indexed by token id: control tokens that are not end-of-generation.
+    /// llama.cpp's grammar matches each candidate's special-rendered text, so
+    /// a control token such as `<|im_start|>` could otherwise be accepted
+    /// inside a JSON string. Masking them keeps every grammar-checked byte
+    /// identical to an emitted byte and keeps template markers out of data.
+    blocked: Vec<bool>,
+}
+
+/// One pass over the vocabulary per request (at most `MAX_VOCAB` lookups).
+fn blocked_tokens(backend: &LlamaBackendInner, n_vocab: i32) -> Vec<bool> {
+    let vocab = backend.model.vocab();
+    (0..n_vocab)
+        .map(|id| {
+            let token = LlamaToken::new(id);
+            vocab.is_control(token) && !vocab.is_eog(token)
+        })
+        .collect()
+}
+
+/// Out-of-range ids are treated as blocked (fail closed).
+fn is_blocked(blocked: &[bool], token: LlamaToken) -> bool {
+    usize::try_from(token.0)
+        .ok()
+        .and_then(|index| blocked.get(index).copied())
+        .unwrap_or(true)
+}
+
+fn accept(sampler: &mut LlamaSampler, token: LlamaToken) -> Result<(), InferenceError> {
+    // try_accept surfaces a native grammar/sampler exception as an error
+    // instead of discarding it, so a rejected token fails the request closed.
+    sampler.try_accept(token).map_err(|_| incomplete())
 }
 
 impl Samplers {
@@ -60,19 +94,46 @@ impl Samplers {
         let mut sampling = build_sampler(config, vocab);
         // Only the regular sampler sees prompt tokens. The grammar starts
         // at the root of the generated document, never the rendered prompt.
-        sampling.accept_many(prompt.iter().copied());
-        Ok(Self { grammar, sampling })
+        for token in prompt {
+            accept(&mut sampling, *token)?;
+        }
+        let blocked = blocked_tokens(backend, vocab);
+        Ok(Self {
+            grammar,
+            sampling,
+            blocked,
+        })
+    }
+
+    /// Append exactly the bytes the grammar matched (special = true).
+    fn render(
+        &self,
+        vocab: &LlamaVocab<'_>,
+        token: LlamaToken,
+        bytes: &mut Vec<u8>,
+    ) -> Result<(), InferenceError> {
+        if is_blocked(&self.blocked, token) {
+            return Err(incomplete()); // unreachable: masked before sampling
+        }
+        let piece = vocab.token_to_piece(token, true, None);
+        if piece.len() > MAX_OUTPUT_BYTES - bytes.len() {
+            return Err(incomplete());
+        }
+        bytes.extend_from_slice(&piece);
+        Ok(())
     }
 
     fn next(&mut self, ctx: &LlamaContext<'_>) -> Result<LlamaToken, InferenceError> {
         let mut candidates = ctx.token_data_array_ith(-1);
         self.grammar.apply(&mut candidates);
-        // Avoid native sampling of an all-masked or nonfinite distribution.
-        // Rebuild the array so selected/sorted metadata from the grammar
-        // pass cannot influence the ordinary sampling chain.
-        candidates
-            .data
-            .retain(|candidate| candidate.logit().is_finite());
+        // Avoid native sampling of an all-masked or nonfinite distribution,
+        // and never offer a non-EOG control token (see `blocked`). Rebuild the
+        // array so selected/sorted metadata from the grammar pass cannot
+        // influence the ordinary sampling chain.
+        let blocked = &self.blocked;
+        candidates.data.retain(|candidate| {
+            candidate.logit().is_finite() && !is_blocked(blocked, candidate.id())
+        });
         if candidates.data.is_empty() {
             return Err(incomplete());
         }
@@ -87,8 +148,8 @@ impl Samplers {
             return Err(incomplete());
         }
         // apply() does not accept; advance each sampler exactly once.
-        self.grammar.accept(token);
-        self.sampling.accept(token);
+        accept(&mut self.grammar, token)?;
+        accept(&mut self.sampling, token)?;
         Ok(token)
     }
 }
@@ -150,11 +211,7 @@ impl LlamaBackendInner {
             if vocab.is_eog(token) {
                 return Ok((bytes, offset));
             }
-            let piece = vocab.token_to_piece(token, false, None);
-            if piece.len() > MAX_OUTPUT_BYTES - bytes.len() {
-                return Err(incomplete());
-            }
-            bytes.extend_from_slice(&piece);
+            samplers.render(&vocab, token, &mut bytes)?;
             if offset + 1 == limit {
                 break;
             }
@@ -167,3 +224,7 @@ impl LlamaBackendInner {
         Err(incomplete())
     }
 }
+
+#[cfg(test)]
+#[path = "execute_structured_tests.rs"]
+mod tests;

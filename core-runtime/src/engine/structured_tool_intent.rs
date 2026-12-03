@@ -139,22 +139,7 @@ pub(super) fn parse_choice(value: &Value) -> Result<Node, StructuredError> {
         let Node::Object(fields) = &mut node else {
             return Err(invalid());
         };
-        let name = match fields.iter().find(|(key, _)| key == "tool") {
-            Some((_, Node::String(Some(values)))) if values.len() == 1 => values[0].clone(),
-            _ => return Err(invalid()),
-        };
-        if !valid_name(&name) || !names.insert(name.clone()) {
-            return Err(invalid());
-        }
-        if name == NONE {
-            if fields.len() != 1 {
-                return Err(invalid());
-            }
-        } else if fields.len() != 2
-            || !fields
-                .iter()
-                .any(|(key, node)| key == "arguments" && matches!(node, Node::Object(_)))
-        {
+        if !names.insert(branch_name(fields)?) {
             return Err(invalid());
         }
         // Emit the discriminator first, so native grammar can eliminate
@@ -166,6 +151,27 @@ pub(super) fn parse_choice(value: &Value) -> Result<Node, StructuredError> {
         return Err(invalid());
     }
     Ok(Node::Choice(branches))
+}
+
+/// A branch is exactly `{"tool": <singleton enum>}` for the no-tool case, or
+/// that plus an object `arguments` for a named tool. Returns the name.
+fn branch_name(fields: &[(String, Node)]) -> Result<String, StructuredError> {
+    let name = match fields.iter().find(|(key, _)| key == "tool") {
+        Some((_, Node::String(Some(values)))) if values.len() == 1 => values[0].clone(),
+        _ => return Err(invalid()),
+    };
+    let has_arguments = fields
+        .iter()
+        .any(|(key, node)| key == "arguments" && matches!(node, Node::Object(_)));
+    let shape = if name == NONE {
+        fields.len() == 1
+    } else {
+        fields.len() == 2 && has_arguments
+    };
+    if !valid_name(&name) || !shape {
+        return Err(invalid());
+    }
+    Ok(name)
 }
 
 #[cfg(test)]

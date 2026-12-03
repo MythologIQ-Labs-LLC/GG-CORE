@@ -14,7 +14,7 @@ impl InferenceEngine {
         control: &StopControl,
     ) -> Result<Arc<dyn Model>, InferenceError> {
         params.validate()?;
-        if params.stream || params.timeout_ms.is_none() || params.max_tokens > 4096 {
+        if !crate::engine::structured::unary_params_ok(params) {
             return Err(InferenceError::InvalidParams(
                 "structured inference requires unary execution, a deadline and at most 4096 output tokens".into(),
             ));
