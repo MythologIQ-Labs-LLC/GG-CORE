@@ -99,3 +99,18 @@ Candidate `claude/v1-gpu-int` @ `6b9a598` on develop `372211d`: S9 policy `00dc3
 | A04 L3 | #137 switching | S9 owner decision implemented and natively exercised (drain refusal, drain success with in-flight request, A->B->A reclamation). Remaining acceptance: S1-S14 matrix on an installed binary, peak memory/Job Object receipt, Linux (A12). | C5 |
 | A17 L2 | #164 chart | Default hardening, rendered hardening, mutually exclusive rollout modes (no selector changes, chart 0.9.0, `docs/operations/K8S_ROLLOUT_SELECTOR_MIGRATION.md`), startup probes: render matrix and static tests PASS. Installed cluster upgrade/acceptance NOT RUN; rollout modes remain unqualified. | C5 |
 | A18 L2 | S9 review notes | Speculative-draft fence bypass (`advanced` only) and same-id prior-release `release_pending` path documented, not changed. | C4 |
+
+## A12 Linux targeted run on integrated develop (2026-12-03, owner-authorized)
+
+Isolated qualification-only branch `qual/v1-linux-fc3487d` (orphan; one workflow, exact-branch push filter, `contents: read`, SHA-pinned actions, Rust 1.99.1, no persisted credentials, secrets or caches) checking out develop `fc3487db7d17ce66d58a958979cb7f55ce22e83a` by exact SHA on GitHub-hosted ubuntu-24.04 (kernel 7.0.0-azure). Logs with SHA256SUMS: `D:\ggcore-qual-evidence\linux-a12-20261203\`.
+
+| Run | Result |
+| --- | --- |
+| 47144331473 (retained) | FAIL at feature clippy: `candle-onnx` build script needs `protoc`, absent on the runner (harness defect, mine). Passed before it: fmt, locked metadata (runtime + fuzz), mapped-custody mutation harness, seccomp journal 27/27, default lib 1221/0, default clippy. |
+| 47145823622 (one corrected run; adds the same `protobuf-compiler` apt install as `rust.yml`) | **PASS, every step:** fmt; locked metadata runtime + fuzz; **mapped-custody mutation harness on the integrated tree** (public-loader FIFO and directory mutants killed, source restored, worktree clean); **switch journal under the real seccomp filter** (append OK with filter active, runtime fsync killed by SIGSYS); default lib 1221/0 (1 ignored); clippy `-D warnings` default and `onnx,gguf,ffi` all targets; feature lib 1336/0 (1 ignored); security ITs 9 + 9; chart ITs 5 + 4; fuzz crate check; source tree unchanged. |
+
+Scope note: Linux has no staged real models, so real-model tests (GGUF/ONNX switch, journey, replay) ran only on Windows; Linux real-model and installed-package acceptance remain at C5.
+
+| ID / risk | Item | Status | Due |
+| --- | --- | --- | --- |
+| A12 L3 | Linux on the integrated tree | Targeted model-free Linux gate PASS on exact develop `fc3487d` (run 47145823622). Closes the A03 "Linux mutation on the integrated tree" and A04 "Linux journal/seccomp on integrated tree" remainders. | Closed (targeted); Linux real-model/installed at C5 |

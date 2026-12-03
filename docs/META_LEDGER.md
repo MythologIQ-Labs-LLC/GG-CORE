@@ -11923,3 +11923,21 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `b664bc8fd8811ee9d94940cfb6417db4aa62f6145a2a2932cc13591906b29c6f`
 
 **Decision**: Implement the owner's S9 decision (2026-12-02, #137): the operator switch path uses `ReleasePolicy::DrainBeforeUnload`; a drain that does not finish within the wait refuses the switch and the source keeps serving. The original S9 FAIL under the former baseline is preserved, not reclassified. Independent review PASS WITH NOTES, findings fixed or recorded (A18). Native evidence on exact heads: journey 18/18 with drain refusal (`a3e485d`), real-model A->B->A under drain with reclamation (`09a9730`). #164: integrate ChatGPT hardening net delta (from `8baa4d2`, intermediate excluded) and startup probes (`d234e5a`); make rollout modes mutually exclusive with no selector change (chart 0.9.0, upgrade table and acceptance criteria documented); pinned Helm 3.18.6 matrix and static chart tests PASS on `6b9a598`. Installed Kubernetes, Linux, S1-S14 and GPU remain NOT RUN. No main merge, tag, release or hosted CI.
+
+---
+
+### Entry #231: VERIFY — A12 Linux targeted gate on integrated develop fc3487d
+
+**Entry ID**: `1474b06c4e41`
+**Timestamp**: 2026-12-03 UTC
+**Phase**: VERIFY (accelerated delivery, development-only)
+**Author**: Claude
+**Risk Grade**: L3 verification
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `0db3ba0ade7dad37ca8e14415878a28a197c3c8b6e7a99517f8a93e0085301ea`
+
+**Previous Hash**: `b664bc8fd8811ee9d94940cfb6417db4aa62f6145a2a2932cc13591906b29c6f`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `1474b06c4e41d1b5becf7dc261324f00bf935a675fe8f3b272e7a0d76c136164`
+
+**Decision**: Owner-authorized single Linux allocation via an isolated qualification-only branch against exact develop `fc3487d`. Run 47144331473 failed on a harness defect (no protoc) and is retained; one corrected run 47145823622 passed every step: fmt, locked metadata, mapped-custody mutation harness, seccomp journal with SIGSYS negative control, default and feature lib suites (1221/0, 1336/0), clippy default and features, security and chart ITs, fuzz check, clean tree. A12 closed for targeted model-free scope; Linux real-model and installed acceptance stay at C5. No production workflow change, main merge, tag or release.
