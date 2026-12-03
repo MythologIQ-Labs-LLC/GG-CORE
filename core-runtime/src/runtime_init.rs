@@ -203,12 +203,12 @@ pub async fn run_inference(args: &[String]) -> i32 {
 
     if model_id.is_empty() || prompt.is_empty() {
         eprintln!(
-            "Usage: GG-CORE infer --model <MODEL> --prompt <PROMPT> [--max-tokens N] [--stream] [--timeout-ms MS] [--chat-template qwen2.5] [--system TEXT]"
+            "Usage: GG-CORE infer --model <MODEL> --prompt <PROMPT> [--max-tokens N] [--stream] [--timeout-ms MS] [--chat-template ID] [--system TEXT]"
         );
         return 1;
     }
 
-    // Explicit Qwen2.5 ChatML opt-in. Raw completions stay unchanged for
+    // Explicit chat-template opt-in. Raw completions stay unchanged for
     // compatibility with the frozen runtime and unrelated model families.
     // The daemon still performs all auth, ingress/egress and resource checks.
     let prompt = match format_prompt(

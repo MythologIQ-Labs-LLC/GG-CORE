@@ -187,7 +187,8 @@ OPTIONS:
     --model <MODEL>      Model ID to use for inference
     --prompt <PROMPT>    Input prompt for generation
     --max-tokens <N>     Maximum tokens to generate (default: 256)
-    --chat-template ID   Opt-in model-specific prompt format: qwen2.5
+    --chat-template ID   Opt-in model prompt format: qwen2.5, chatml, phi3,
+                         llama3, gemma (must match the loaded model)
     --system TEXT        System instructions (requires --chat-template)
     --stream             Enable token-by-token streaming output
     --timeout-ms <MS>    Request deadline enforced by the daemon (default: 300000)
@@ -197,7 +198,7 @@ EXIT CODES:
     1  Inference failed or connection error
 
 DESCRIPTION:
-    Default: raw completion. Qwen2.5 ChatML is explicit opt-in only;
+    Default: raw completion. Chat formats are explicit opt-in only;
     it does NOT inspect model metadata or change daemon security policy.
     Reject reserved role-token syntax in chat message text.
 
