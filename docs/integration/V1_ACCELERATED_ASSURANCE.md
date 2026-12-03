@@ -114,3 +114,40 @@ Scope note: Linux has no staged real models, so real-model tests (GGUF/ONNX swit
 | ID / risk | Item | Status | Due |
 | --- | --- | --- | --- |
 | A12 L3 | Linux on the integrated tree | Targeted model-free Linux gate PASS on exact develop `fc3487d` (run 47145823622). Closes the A03 "Linux mutation on the integrated tree" and A04 "Linux journal/seccomp on integrated tree" remainders. | Closed (targeted); Linux real-model/installed at C5 |
+
+## Consolidated checkpoint on `f20c4f3` (2026-12-03, Claude)
+
+Integrated since develop `796ee29`:
+- #137 speculative draft admission fence: ChatGPT `66740c8`, merged as `54aeab8`. Closes A18.
+- #171 typed `--stdin`: ChatGPT `136545b`, merged as `098662e`. Tests added in `2af5e86`; journey step in `a8c692c`.
+- GPU C3 remainder: ChatGPT `fc44d28`, merged as `7c60bb0`. It brings the receipt parser, pool-demand preflight and the device boundary. Review blockers fixed in `12d9f8a`: the ggml Metal registry name is `"MTL"`, and the file needed fmt.
+- #50 selection evidence, artifact set, workload and observations: ChatGPT `1f1e494`, merged as `ae90814`. Review fixes in `c456ec9` (fmt, `ptr::addr_eq`, observable engine mismatch). 31 parser tests added in `f20c4f3`.
+- Research follow-up `4568939`: library-only features relabelled; llama-cpp-2 requirement set to the locked 0.1.161.
+- Regenerated `gg_core.h`: `728e194`. Constants only.
+
+ChatGPT's #315 snapshot `18c70f4` was reviewed (issue #315) and not consumed. It fails on fmt and two over-length functions, plus four should-fixes. Waiting for the successor handoff.
+
+Evidence: offline VM, `Run-Consolidated-Host.ps1`. Host copies with SHA256SUMS are in `D:\ggcore-qual-evidence\consolidated-f20c4f3\`.
+
+| Gate (exact `f20c4f3`, exe `7c42349c...ee0c`) | Result |
+| --- | --- |
+| Locks, fmt, cargo-deny, clippy default and `onnx,gguf,ffi` | PASS |
+| Library tests, `onnx,gguf,ffi`, real Qwen staged | 1354 passed / 0 failed / 1 ignored. Includes the real-model HOL tests `stalled_reader_does_not_starve_the_next_client` and `short_request_is_not_serialized_behind_a_long_stream`, cancel/deadline, held-instance release and redaction tests. |
+| Library tests, default | 1239 / 0 |
+| Security ITs; chart ITs | 2 + 9; 5 + 4 |
+| Real-model A->B->A under drain | PASS |
+| Fuzz check; release build | PASS |
+| #186 replay; standalone journey | 10/10; 18/18, including `--stdin` embed and drain refusal |
+| **N7 packaged stop/tail matrix** (contexts 8192 and 16384 x threads 1/2/0 x 3 reps, two daemon labels) | **266 records, 0 not ok, 0 not quiesced, 0 late or unexpected frames**. Tail wall time (p50 / p95 / max): prefill cancel 665 / 1437 / 1567 ms; prefill deadline 438 / 1321 / 1747 ms; decode cancel 116 / 224 / 224 ms; stream cancel 126 / 234 / 234 ms. Queued cancel and recovery 36/36 each. |
+| **Resource reclamation probe** | PASS on all of A-E: stable PID, steady-state growth within bounds, unload lowers the working set and reload serves, output hash stable, no WER |
+| **#219 Ctrl+Break graceful shutdown** (active stream plus admitted queued request) | harness exit 0; 0 orphans, 0 Application Errors, 0 access violations, 0 new dumps |
+| Crash events and leftover processes (batch) | 0 / 0 |
+
+`spawn_blocking` scan at this head: callers are in `inference_streaming.rs`, `model_ops.rs`, `transition_checks.rs`, `transition_load.rs`, `runtime_facade.rs`, `worker_admission.rs` and `worker_streaming.rs`. None contains `unsafe`, a pointer-to-integer cast or `transmute`. `worker_streaming.rs` is `#![forbid(unsafe_code)]`.
+
+| ID / risk | Item | Status | Due |
+| --- | --- | --- | --- |
+| A02 L3 | #226 P0 native acceptance on an integrated release binary | N7, reclamation, graceful shutdown, real-model suite and crash scan all PASS on exact `f20c4f3`. | Closed (native targeted); installed-package acceptance at C5 |
+| A05 L3 | GPU | Source integrated through the C3 remainder plus the Metal-name fix. Native CUDA not run yet: the CUDA 12.9.1 toolkit is staged (MD5 and NVIDIA signature verified) for a VM build and RTX 5070 Ti development runs. | C3/C5 |
+| A15 L3 | #50 | Evidence catalog, artifact set and workload parsers compiled and unit-tested (inside lib 1354/1239). Still missing: daemon ingestion, per-instance source binding, runtime and environment digests, a non-refusing policy. | C5 |
+| A18 L2 | Speculative draft fence bypass | Fixed (`54aeab8`). Only `ReleasePending` after a separate same-id unload remains, documented. | Closed |

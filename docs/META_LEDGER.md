@@ -11941,3 +11941,34 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `1474b06c4e41d1b5becf7dc261324f00bf935a675fe8f3b272e7a0d76c136164`
 
 **Decision**: Owner-authorized single Linux allocation via an isolated qualification-only branch against exact develop `fc3487d`. Run 47144331473 failed on a harness defect (no protoc) and is retained; one corrected run 47145823622 passed every step: fmt, locked metadata, mapped-custody mutation harness, seccomp journal with SIGSYS negative control, default and feature lib suites (1221/0, 1336/0), clippy default and features, security and chart ITs, fuzz check, clean tree. A12 closed for targeted model-free scope; Linux real-model and installed acceptance stay at C5. No production workflow change, main merge, tag or release.
+
+---
+
+### Entry #232: INTEGRATION + VERIFY — consolidated checkpoint f20c4f3 (native P0 matrix)
+
+**Entry ID**: `a98103beff23`
+**Timestamp**: 2026-12-03 UTC
+**Phase**: INTEGRATION + VERIFY (accelerated delivery, development-only)
+**Author**: Claude
+**Risk Grade**: L3
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `8ac26d7bcedaa17e1740e6ec796e102a6bc9bbf7a1918e0b2ff7aae1e8e02b6f`
+
+**Previous Hash**: `1474b06c4e41d1b5becf7dc261324f00bf935a675fe8f3b272e7a0d76c136164`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `a98103beff23cf806b8302bfac3f7835ce7fb4e1df4318a507ebaf51922925c7`
+
+**Decision**: Integrate the following, each after independent review, with review defects fixed on the integration line:
+- #137 draft fence `66740c8`;
+- #171 typed stdin `136545b`;
+- the GPU C3 remainder `fc44d28`, with the Metal registry-name fix;
+- #50 selection evidence `1f1e494`, with fmt, `addr_eq`, an observable engine mismatch and 31 parser tests.
+
+Hold #315 `18c70f4` pending the successor handoff. Consolidated native checkpoint on exact `f20c4f3` in the offline Windows VM:
+- full targeted batch PASS (lib 1354/0 and 1239/0);
+- real-model switch, replay 10/10 and journey 18/18;
+- N7 matrix: 266 records, all quiesced, max tail 1.75 s;
+- reclamation probe A-E PASS;
+- graceful shutdown clean, with no crash, AV or dump.
+
+No hosted CI, main merge, tag or release.
