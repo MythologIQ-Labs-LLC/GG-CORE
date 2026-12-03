@@ -29,42 +29,9 @@ use crate::engine::InferenceCapability;
 pub(crate) use close::ReleasePolicy;
 pub(crate) use preparer::{CanonicalPreparer, Preparer, TargetFacts, SOURCE_CHANGED};
 
-/// One operator request to switch the serving model from A to B.
-#[derive(Debug, Clone)]
-pub(crate) struct ColdSwitchRequest {
-    pub(crate) from_id: String,
-    /// The exact instance the operator observed; a replacement is refused.
-    pub(crate) expected_handle: ModelHandle,
-    pub(crate) to_path: String,
-    pub(crate) to_id: String,
-    /// Bound on waiting for A's in-flight requests to release its memory.
-    pub(crate) release_wait: Duration,
-    /// How A is closed while requests hold it. Not on the wire: the IPC path
-    /// always uses the production policy, drain before unload (S9 decision).
-    pub(crate) policy: ReleasePolicy,
-}
-
-impl ColdSwitchRequest {
-    /// The operator (IPC/CLI) request. The release policy is always the
-    /// production policy, [`ReleasePolicy::DrainBeforeUnload`] (S9 owner
-    /// decision 2026-12-02); it is not selectable by a client.
-    pub(crate) fn operator(
-        from_id: String,
-        expected_handle: ModelHandle,
-        to_path: String,
-        to_id: String,
-        release_wait: Duration,
-    ) -> Self {
-        Self {
-            from_id,
-            expected_handle,
-            to_path,
-            to_id,
-            release_wait,
-            policy: ReleasePolicy::DrainBeforeUnload,
-        }
-    }
-}
+#[path = "transition_request.rs"]
+mod request;
+pub(crate) use request::ColdSwitchRequest;
 
 /// What the switch actually loaded as B: the backend recorded with B's
 /// verified source and the loaded model's own capabilities. A switch may
@@ -177,7 +144,8 @@ async fn run(
     }
     let release_ms = released_at.elapsed().as_millis();
     let loading = Instant::now();
-    match load_checked(&lifecycle, &prep, &req.to_path, &req.to_id).await {
+    let expected = req.expected_to_sha256.as_deref();
+    match load_checked_expecting(&lifecycle, &prep, &req.to_path, &req.to_id, expected).await {
         Ok((to, target)) => SwitchOutcome::Switched {
             from_handle: req.expected_handle.id(),
             to_handle: to.id(),
@@ -202,7 +170,7 @@ mod preparer;
 #[path = "transition_load.rs"]
 mod load;
 pub(crate) use load::load_operated;
-use load::{load_checked, prepare, LoadFailure};
+use load::{load_checked, load_checked_expecting, prepare, LoadFailure};
 
 #[path = "transition_recover.rs"]
 mod recover;
@@ -234,6 +202,10 @@ mod backend_tests;
 #[cfg(test)]
 #[path = "transition_custody_tests.rs"]
 mod custody_tests;
+
+#[cfg(test)]
+#[path = "transition_rebind_tests.rs"]
+mod rebind_tests;
 
 #[cfg(all(test, feature = "gguf", feature = "onnx"))]
 #[path = "transition_real_fixtures.rs"]

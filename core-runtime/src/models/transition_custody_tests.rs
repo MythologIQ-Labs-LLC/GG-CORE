@@ -105,7 +105,7 @@ async fn a_source_without_a_digest_is_not_verified() {
         relative_path: "models/e.gguf".into(),
         sha256: String::new(),
         backend: ModelBackend::Gguf,
-        artifact_set_sha256: None,
+        artifact_set: None,
     };
     assert!(lc.record_source(e, empty).await);
     assert_eq!(custody(&lc, &engine).await, vec![("e".to_string(), false)]);

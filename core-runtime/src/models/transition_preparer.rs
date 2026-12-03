@@ -11,7 +11,7 @@ use crate::engine::Model;
 use crate::memory::ResourceLimits;
 use crate::models::backend_dispatch::{plan_backend, BackendChoice};
 use crate::models::integrity::{check_identity_unchanged, hash_file};
-use crate::models::lifecycle::{ModelBackend, ModelSource};
+use crate::models::lifecycle::{ArtifactSetBinding, ModelBackend, ModelSource};
 use crate::models::loader::ModelLoader;
 use crate::models::model_ops::{prepare_model_with_spec, ModelOpError, PoolSpec, PreparedModel};
 
@@ -43,6 +43,17 @@ pub(crate) trait Preparer: Send + Sync + 'static {
     /// serving readiness; a passing check here never establishes that.
     fn verify_ready(&self, _model: &Arc<dyn Model>) -> Result<(), String> {
         Ok(())
+    }
+
+    /// Re-verify a pinned artifact set for a reloaded source (recovery).
+    /// Without a loader nothing can be re-verified, so the default refuses
+    /// and the caller leaves the source unbound (fail closed).
+    fn rebind_artifact_set(
+        &self,
+        _source: &mut ModelSource,
+        _binding: &ArtifactSetBinding,
+    ) -> Result<(), String> {
+        Err("artifact-set re-verification is unavailable for this preparer".into())
     }
 }
 
@@ -107,9 +118,21 @@ impl Preparer for CanonicalPreparer {
             relative_path: relative_path.to_string(),
             sha256,
             backend,
-            artifact_set_sha256: None,
+            artifact_set: None,
         };
         Ok((prepared, source))
+    }
+
+    /// The same verification as the original binding, with the daemon's own
+    /// loader, over the kept manifest bytes and the reloaded source.
+    fn rebind_artifact_set(
+        &self,
+        source: &mut ModelSource,
+        binding: &ArtifactSetBinding,
+    ) -> Result<(), String> {
+        source
+            .bind_artifact_set(&self.loader, &binding.manifest, &binding.sha256)
+            .map_err(|e| e.to_string())
     }
 }
 

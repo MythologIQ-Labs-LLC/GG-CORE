@@ -89,20 +89,9 @@ impl ModelLoader {
         // without relying on the OS/filesystem which could be vulnerable to TOCTOU.
         let normalized = normalize_path(&full_path)
             .ok_or_else(|| LoadError::PathNotAllowed(full_path.clone()))?;
-
-        let is_allowed = ALLOWED_DIRS.iter().any(|dir| {
-            let allowed = self.base_path.join(dir);
-            // Lexically normalize the allowed path as well
-            if let Some(allowed_normalized) = normalize_path(&allowed) {
-                normalized.starts_with(&allowed_normalized)
-            } else {
-                false
-            }
-        });
-
-        if !is_allowed {
+        let Some(root) = self.lexical_root(&normalized) else {
             return Err(LoadError::PathNotAllowed(normalized));
-        }
+        };
 
         // Physical containment: an existing entry must *resolve* under an
         // allowed root (symlinks and other indirection cannot escape). The
@@ -112,11 +101,23 @@ impl ModelLoader {
             .map(|d| self.base_path.join(d))
             .collect();
         match containment::check(&normalized, &roots) {
-            containment::Physical::Contained | containment::Physical::Absent => {
-                Ok(ModelPath { path: normalized })
-            }
-            containment::Physical::Escapes => Err(LoadError::PathNotAllowed(normalized)),
+            containment::Physical::Contained | containment::Physical::Absent => {}
+            containment::Physical::Escapes => return Err(LoadError::PathNotAllowed(normalized)),
         }
+        // No directory below the root may be a link or reparse point, even
+        // one that resolves inside it (aliasing, junction swaps).
+        if containment::has_intermediate_link(&normalized, &root) {
+            return Err(LoadError::PathNotAllowed(normalized));
+        }
+        Ok(ModelPath { path: normalized })
+    }
+
+    /// The lexically normalized allowed root that `normalized` lies under.
+    fn lexical_root(&self, normalized: &Path) -> Option<PathBuf> {
+        ALLOWED_DIRS
+            .iter()
+            .filter_map(|dir| normalize_path(&self.base_path.join(dir)))
+            .find(|allowed| normalized.starts_with(allowed))
     }
 
     /// Load model metadata from validated path.
