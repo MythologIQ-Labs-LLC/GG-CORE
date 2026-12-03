@@ -88,6 +88,42 @@ pub(super) fn admit_context(
     Ok(Some(guard))
 }
 
+/// Total initial pool demand; CPU and intentionally empty pools need no GPU check.
+fn pool_demand(
+    gpu_offload: bool,
+    slot_bytes: usize,
+    capacity: usize,
+) -> Result<Option<usize>, InferenceError> {
+    if !gpu_offload || capacity == 0 {
+        return Ok(None);
+    }
+    if slot_bytes == 0 || slot_bytes == usize::MAX {
+        return Err(InferenceError::ModelError(
+            "unbounded GPU pool slot demand".into(),
+        ));
+    }
+    slot_bytes
+        .checked_mul(capacity)
+        .filter(|bytes| *bytes != usize::MAX)
+        .map(Some)
+        .ok_or_else(|| InferenceError::ModelError("GPU pool demand overflow".into()))
+}
+
+/// Refuse an already-oversubscribed initial pool before creating its first slot.
+/// The snapshot is advisory after releasing the guard; each actual allocation
+/// still takes its own guard and checks fresh device capacity.
+pub(super) fn preflight_pool(
+    shape: &ContextShape,
+    slot_bytes: usize,
+    capacity: usize,
+) -> Result<(), InferenceError> {
+    if let Some(bytes) = pool_demand(shape.gpu_offload, slot_bytes, capacity)? {
+        let _guard = lock_gpu_allocation()?;
+        check_context_memory(bytes)?;
+    }
+    Ok(())
+}
+
 /// Refuse a non-zero offload request when no GPU device is present.
 pub(super) fn require_offload_device(
     n_gpu_layers: u32,

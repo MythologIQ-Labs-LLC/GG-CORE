@@ -166,3 +166,37 @@ fn direct_out_of_range_offload_refuses_before_model_access() {
         Ok(_) => panic!("out-of-range GPU layers accepted"),
     }
 }
+
+#[test]
+fn aggregate_pool_demand_rejects_overflow_and_unknown_estimates() {
+    use super::pool_demand;
+
+    assert_eq!(pool_demand(true, GIB, 3).unwrap(), Some(3 * GIB));
+    for (bytes, count) in [(0, 1), (usize::MAX, 1), (usize::MAX / 2 + 1, 2)] {
+        assert!(pool_demand(true, bytes, count).is_err());
+    }
+}
+
+#[test]
+fn aggregate_pool_preflight_refuses_before_partial_allocation() {
+    let device = [(3 * GIB, 8 * GIB)];
+    let demand = super::pool_demand(true, GIB, 3).unwrap().unwrap();
+    assert!(super::admit_gpu_working_set(GIB, &device).is_ok());
+    assert!(super::admit_gpu_working_set(demand, &device).is_err());
+    assert!(super::admit_gpu_working_set(demand, &[(4 * GIB, 8 * GIB)]).is_ok());
+}
+
+#[test]
+fn cpu_and_empty_gpu_pools_bypass_device_sampling() {
+    use super::super::working_memory::ContextShape;
+    let cpu = ContextShape::new(1024);
+    let gpu = ContextShape {
+        gpu_offload: true,
+        ..cpu
+    };
+    assert_eq!(super::pool_demand(false, usize::MAX, 3).unwrap(), None);
+    assert_eq!(super::pool_demand(true, usize::MAX, 0).unwrap(), None);
+    // Invalid/absent estimate cannot reach native device sampling here.
+    assert!(super::preflight_pool(&cpu, usize::MAX, 3).is_ok());
+    assert!(super::preflight_pool(&gpu, usize::MAX, 0).is_ok());
+}

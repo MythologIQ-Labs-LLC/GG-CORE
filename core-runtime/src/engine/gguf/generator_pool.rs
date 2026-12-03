@@ -39,6 +39,7 @@ impl GgufGenerator {
                 "contexts already prepared".into(),
             ));
         }
+        super::offload::preflight_pool(&inner.shape, inner.working_memory_estimate(), capacity)?;
         let owner = Arc::clone(inner);
         let pool = prepare(capacity, move |_slot| {
             PreparedContext::create(&owner).map_err(|e| e.to_string())
