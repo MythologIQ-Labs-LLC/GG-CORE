@@ -9,6 +9,8 @@ pub const VERSION: &str = gg_core::build_identity::VERSION;
 pub const COMMIT: &str = gg_core::build_identity::COMMIT;
 pub const BUILD_DATE: &str = env!("VERGEN_BUILD_DATE");
 pub const RUSTC: &str = env!("VERGEN_RUSTC_SEMVER");
+/// `CMAKE_CUDA_ARCHITECTURES` of a gguf-cuda build (`build_cuda_archs.rs`).
+pub const CUDA_ARCHITECTURES: &str = env!("GG_CORE_CUDA_ARCHITECTURES");
 
 /// Cargo features compiled into this binary that change its capability set.
 pub fn compiled_features() -> Vec<&'static str> {
@@ -59,7 +61,8 @@ pub fn version_json() -> String {
         concat!(
             "{{\"name\":\"GG-CORE\",\"version\":\"{}\",\"commit\":\"{}\",",
             "\"build_date\":\"{}\",\"rust_version\":\"{}\",\"features\":[{}],",
-            "\"protocol_version\":\"{}\",\"target\":\"{}-{}\"}}"
+            "\"protocol_version\":\"{}\",\"target\":\"{}-{}\",",
+            "\"cuda_architectures\":\"{}\"}}"
         ),
         VERSION,
         COMMIT,
@@ -69,6 +72,7 @@ pub fn version_json() -> String {
         protocol,
         std::env::consts::OS,
         std::env::consts::ARCH,
+        CUDA_ARCHITECTURES,
     )
 }
 
@@ -94,6 +98,7 @@ mod tests {
         assert!(doc["features"].is_array());
         assert_eq!(doc["protocol_version"], "V1");
         assert!(doc["target"].as_str().unwrap().contains('-'));
+        assert_eq!(doc["cuda_architectures"], CUDA_ARCHITECTURES);
     }
 
     #[test]

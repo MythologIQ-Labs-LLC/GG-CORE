@@ -99,6 +99,7 @@ pub fn load_with_flash(
         n_gpu_layers,
         n_contexts: 1,
         flash_attn,
+        ..Default::default()
     };
     GgufGenerator::load("qwen".into(), path, &config).map_err(|e| e.to_string())
 }

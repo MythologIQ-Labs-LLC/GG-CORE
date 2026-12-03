@@ -15,6 +15,7 @@ fn configured_context_and_threads_reach_the_model_loader() {
         n_threads: 6,
         n_gpu_layers: 3,
         flash_attn: crate::engine::gguf::FlashAttentionPolicy::Enabled,
+        moe_experts: crate::engine::gguf::MoeExpertPlacement::Cpu,
     };
     let load = gguf_load_config(&runtime, 4);
     assert_eq!(load.n_ctx, 8192);
@@ -23,6 +24,10 @@ fn configured_context_and_threads_reach_the_model_loader() {
     assert_eq!(
         load.flash_attn, runtime.flash_attn,
         "flash policy reaches the loader"
+    );
+    assert_eq!(
+        load.moe_experts, runtime.moe_experts,
+        "MoE expert placement reaches the loader"
     );
 }
 

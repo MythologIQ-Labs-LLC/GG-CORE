@@ -83,6 +83,7 @@ fn measure(path: &str, n_ctx: u32, flash_attn_disabled: bool) -> (usize, usize) 
         } else {
             FlashAttentionPolicy::Auto
         },
+        ..Default::default()
     };
     let backend =
         LlamaBackendInner::load(std::path::Path::new(path), &config).expect("model loads");

@@ -287,7 +287,7 @@ mod metal_impl {
     impl MetalBuffer {
         /// Allocate a new buffer on the device
         pub fn new(device: &Device, size: usize) -> Result<Self, MetalError> {
-            let buffer = device.new_buffer(size, MTLResourceOptions::StorageModeShared);
+            let buffer = device.new_buffer(size as u64, MTLResourceOptions::StorageModeShared);
 
             if buffer.length() != size {
                 return Err(MetalError::AllocationFailed(format!(
@@ -307,7 +307,7 @@ mod metal_impl {
         /// Allocate a buffer with unsafe storage mode (for Apple Silicon unified memory)
         pub fn new_unified(device: &Device, size: usize) -> Result<Self, MetalError> {
             // StorageModeMemoryless is for tile memory, use Shared for unified
-            let buffer = device.new_buffer(size, MTLResourceOptions::StorageModeShared);
+            let buffer = device.new_buffer(size as u64, MTLResourceOptions::StorageModeShared);
 
             Ok(Self {
                 buffer,
