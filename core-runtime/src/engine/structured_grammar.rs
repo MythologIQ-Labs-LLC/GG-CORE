@@ -23,6 +23,7 @@ fn rule(node: &Node, rules: &mut Vec<String>) -> String {
     let index = rules.len();
     rules.push(String::new());
     let body = match node {
+        Node::Object(fields) if fields.is_empty() => r#""{" ws "}""#.to_owned(),
         Node::Object(fields) => {
             let parts: Vec<_> = fields.iter().map(|(key, node)| {
                 format!(r#"{} ws ":" ws {}"#, literal(key), rule(node, rules))
@@ -36,7 +37,7 @@ fn rule(node: &Node, rules: &mut Vec<String>) -> String {
         Node::Null => r#""null""#.to_owned(),
         Node::Array(item) => {
             let child = rule(item, rules);
-            format!(r#""[" ws ({child} (ws "," ws {child})*)? ws "]""#)
+            format!(r#""[" ws ({child} ws ("," ws {child} ws)*)? "]""#)
         }
     };
     rules[index] = body;

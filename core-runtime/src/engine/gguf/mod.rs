@@ -14,6 +14,8 @@ pub(crate) mod context_pool;
 pub(crate) mod context_refill;
 #[cfg(feature = "gguf")]
 mod execute;
+#[cfg(feature = "gguf")]
+mod execute_structured;
 mod generator;
 #[cfg(feature = "gguf")]
 mod generator_pool;
