@@ -12,6 +12,10 @@ pub use typed::{TypedQueuedRequest, TypedResponseRx};
 
 #[path = "typed_queue.rs"]
 mod typed;
+
+#[path = "structured_queue.rs"]
+mod structured;
+pub(super) use structured::StructuredQueuedRequest;
 use crate::engine::inference::InferenceResult;
 use crate::engine::InferenceParams;
 
@@ -46,6 +50,7 @@ pub struct RequestQueue {
     queue: Arc<Mutex<PriorityQueue<QueuedRequest>>>,
     streaming: Arc<Mutex<VecDeque<StreamingQueuedRequest>>>,
     typed: Arc<Mutex<VecDeque<TypedQueuedRequest>>>,
+    structured: Mutex<VecDeque<StructuredQueuedRequest>>,
     next_id: AtomicU64,
     closed: AtomicBool,
     config: RequestQueueConfig,
@@ -58,6 +63,7 @@ impl RequestQueue {
             queue: Arc::new(Mutex::new(PriorityQueue::new())),
             streaming: Arc::new(Mutex::new(VecDeque::new())),
             typed: Arc::new(Mutex::new(VecDeque::new())),
+            structured: Mutex::new(VecDeque::new()),
             next_id: AtomicU64::new(1),
             closed: AtomicBool::new(false),
             config,
@@ -159,7 +165,7 @@ impl RequestQueue {
         }
         let streaming = self.streaming.lock().await;
         let typed = self.typed.lock().await;
-        let total = queue.len() + streaming.len() + typed.len();
+        let total = queue.len() + streaming.len() + typed.len() + self.structured_len().await;
         drop((streaming, typed));
         if total >= self.config.max_pending {
             return Err(QueueError::QueueFull);
@@ -187,7 +193,7 @@ impl RequestQueue {
                 return true;
             }
         }
-        false
+        self.cancel_structured(request_id).await
     }
 
     /// Dequeue the highest priority request, skipping cancelled/expired.
@@ -216,7 +222,7 @@ impl RequestQueue {
             if let Some(req) = self.dequeue().await {
                 return Some(req);
             }
-            if self.streaming_len().await > 0 || self.typed_len().await > 0 {
+            if self.streaming_len().await > 0 || self.typed_len().await > 0 || self.structured_len().await > 0 {
                 return None;
             }
             self.notify.notified().await;
@@ -280,7 +286,7 @@ impl RequestQueue {
         }
         let mut streaming = self.streaming.lock().await;
         let typed = self.typed.lock().await;
-        let pending = queue.len() + streaming.len() + typed.len();
+        let pending = queue.len() + streaming.len() + typed.len() + self.structured_len().await;
         drop(typed);
         if pending >= self.config.max_pending {
             return Err(QueueError::QueueFull);

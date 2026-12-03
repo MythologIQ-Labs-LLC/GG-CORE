@@ -87,7 +87,7 @@ impl RequestQueue {
         }
         let streaming = self.streaming.lock().await;
         let mut typed = self.typed.lock().await;
-        if queue.len() + streaming.len() + typed.len() >= self.config.max_pending {
+        if queue.len() + streaming.len() + typed.len() + self.structured_len().await >= self.config.max_pending {
             return Err(QueueError::QueueFull);
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);

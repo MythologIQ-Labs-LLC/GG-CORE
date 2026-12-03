@@ -97,7 +97,7 @@ impl GgufGenerator {
     /// safety. The secured caller must retain its model lease, deadline and
     /// resource guards and validate the post-egress document before delivery.
     /// No partial document is returned as a successful result.
-    pub fn generate_structured_unfiltered(
+    pub(crate) fn generate_structured_unfiltered(
         &self,
         prompt: &str,
         config: &InferenceConfig,
