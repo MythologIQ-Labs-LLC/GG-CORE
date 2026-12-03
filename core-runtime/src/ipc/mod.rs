@@ -24,6 +24,7 @@ pub mod protocol_model_types;
 pub mod protocol_release_types;
 pub mod protocol_selection_types;
 pub mod protocol_switch_types;
+pub mod protocol_structured;
 pub mod protocol_typed;
 pub mod protocol_types;
 pub mod server;

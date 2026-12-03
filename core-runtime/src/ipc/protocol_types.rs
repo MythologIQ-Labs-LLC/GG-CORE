@@ -340,6 +340,10 @@ pub enum IpcMessage {
     TypedInferenceRequest(super::protocol_typed::TypedInferenceRequest),
     #[serde(rename = "typed_inference_response")]
     TypedInferenceResponse(super::protocol_typed::TypedInferenceResponse),
+    #[serde(rename = "structured_inference_request")]
+    StructuredInferenceRequest(super::protocol_structured::StructuredInferenceRequest),
+    #[serde(rename = "structured_inference_response")]
+    StructuredInferenceResponse(super::protocol_structured::StructuredInferenceResponse),
     #[serde(rename = "model_release_wait_request")]
     ModelReleaseWaitRequest(super::protocol_release_types::ModelReleaseWaitRequest),
     #[serde(rename = "model_release_wait_response")]

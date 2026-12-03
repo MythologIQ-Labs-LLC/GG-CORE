@@ -9,6 +9,7 @@ pub use super::protocol_codec::*;
 pub use super::protocol_model_types::*;
 pub use super::protocol_release_types::*;
 pub use super::protocol_selection_types::*;
+pub use super::protocol_structured::*;
 pub use super::protocol_switch_types::*;
 pub use super::protocol_types::*;
 

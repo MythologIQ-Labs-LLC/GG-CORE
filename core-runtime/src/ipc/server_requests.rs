@@ -74,3 +74,53 @@ pub(super) fn spawn_typed<W: AsyncWriteExt + Unpin + Send + 'static>(
         let _ = writer.write_frame(&bytes).await;
     });
 }
+
+/// Structured execution always requires a validated connection session,
+/// including in embedded configurations that relax legacy request auth.
+pub(super) async fn admit_structured<W: AsyncWriteExt + Unpin>(
+    handler: &IpcHandler,
+    session: Option<&SessionToken>,
+    writer: &Arc<ConnWriter<W>>,
+    active: &ActiveRequests,
+    id: u64,
+) -> Admission {
+    let valid = match session {
+        Some(token) => handler.auth.validate(token).await.is_ok(),
+        None => false,
+    };
+    if !valid {
+        let err = r#"{"type":"error","code":401,"message":"Not authenticated"}"#;
+        let _ = writer.write_frame(err.as_bytes()).await;
+        return Admission::Close;
+    }
+    admit(handler, session, writer, active, id).await
+}
+
+pub(super) fn spawn_structured<W: AsyncWriteExt + Unpin + Send + 'static>(
+    handler: Arc<IpcHandler>,
+    writer: Arc<ConnWriter<W>>,
+    active: ActiveRequests,
+    request: crate::ipc::protocol_structured::StructuredInferenceRequest,
+    cancel: CancellationToken,
+) {
+    use crate::ipc::protocol_structured::StructuredInferenceResponse;
+    use crate::ipc::protocol::InferenceErrorCode;
+    tokio::spawn(async move {
+        let id = request.request_id;
+        let response = handler.handle_structured_controlled(request, cancel).await;
+        active.lock().await.remove(&id.0);
+        let bytes = match encode_message(&IpcMessage::StructuredInferenceResponse(response)) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                let fallback = StructuredInferenceResponse::error(
+                    id, "structured response could not be encoded", InferenceErrorCode::ExecutionFailed,
+                );
+                match encode_message(&IpcMessage::StructuredInferenceResponse(fallback)) {
+                    Ok(bytes) => bytes,
+                    Err(_) => return,
+                }
+            }
+        };
+        let _ = writer.write_frame(&bytes).await;
+    });
+}

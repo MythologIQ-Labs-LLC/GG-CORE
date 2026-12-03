@@ -18,10 +18,14 @@ use crate::models::selection_trace::{selection_trace, SelectionTraceInput};
 
 /// Additive protocol features this daemon advertises in `handshake_ack`.
 pub(super) fn handshake_features() -> Vec<String> {
-    vec![
+    let mut features = vec![
         TYPED_INFERENCE_FEATURE.to_string(),
         SELECTION_TRACE_FEATURE.to_string(),
-    ]
+    ];
+    if cfg!(feature = "gguf") {
+        features.push(super::protocol_structured::STRUCTURED_INFERENCE_FEATURE.to_string());
+    }
+    features
 }
 
 impl IpcHandler {
