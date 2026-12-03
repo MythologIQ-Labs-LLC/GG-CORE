@@ -17,17 +17,16 @@ fuzz_target!(|data: &str| {
     // Output should be valid UTF-8 (guaranteed by String type)
     // Check that length is reasonable
     assert!(
-        result.sanitized.len() <= data.len() * 2 + 100,
+        result.output.len() <= data.len() * 2 + 100,
         "sanitized output unexpectedly large"
     );
 
-    // If modifications were made, the output should differ
-    if result.modifications_made > 0 {
-        // Note: output could still equal input if modifications cancel out
-        // but that's an edge case we don't need to assert on
+    // An unmodified result must return the input unchanged.
+    if !result.modified {
+        assert_eq!(result.output, data, "unmodified output differs from input");
     }
 
     // validate_format() should never panic
     let _ = sanitizer.validate_format(data);
-    let _ = sanitizer.validate_format(&result.sanitized);
+    let _ = sanitizer.validate_format(&result.output);
 });
