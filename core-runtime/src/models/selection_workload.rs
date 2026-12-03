@@ -172,3 +172,7 @@ impl WorkloadWire {
             .is_ok()
     }
 }
+
+#[cfg(test)]
+#[path = "selection_workload_tests.rs"]
+mod tests;

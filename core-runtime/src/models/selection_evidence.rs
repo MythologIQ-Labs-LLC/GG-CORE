@@ -183,3 +183,7 @@ pub(super) fn valid_digest(value: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
+
+#[cfg(test)]
+#[path = "selection_evidence_tests.rs"]
+mod tests;

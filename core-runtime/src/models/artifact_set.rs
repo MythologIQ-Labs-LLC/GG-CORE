@@ -208,3 +208,7 @@ fn verify_asset(path: &Path, asset: &Asset, index: usize) -> Result<(), Artifact
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "artifact_set_tests.rs"]
+mod tests;
