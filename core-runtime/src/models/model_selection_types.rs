@@ -33,7 +33,7 @@ pub struct ModelOffer<'a> {
 /// Host-selected degraded model planning preference. No preference changes
 /// required quality, task, custody, model pin or execution authority.
 /// This is advisory ordering, not a promise of model readiness or admission.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum DegradedModelPreference {

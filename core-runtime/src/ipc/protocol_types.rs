@@ -356,6 +356,10 @@ pub enum IpcMessage {
     ModelSwitchStatusRequest(super::protocol_switch_types::ModelSwitchStatusRequest),
     #[serde(rename = "model_switch_status_response")]
     ModelSwitchStatusResponse(super::protocol_switch_types::ModelSwitchStatusResponse),
+    #[serde(rename = "selection_trace_request")]
+    SelectionTraceRequest(super::protocol_selection_types::SelectionTraceRequest),
+    #[serde(rename = "selection_trace_response")]
+    SelectionTraceResponse(super::protocol_selection_types::SelectionTraceResponse),
     #[serde(rename = "error")]
     Error { code: u32, message: String },
 }

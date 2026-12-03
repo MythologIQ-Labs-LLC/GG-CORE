@@ -123,8 +123,7 @@ pub(crate) fn load_gguf_config() -> Result<GgufEnvConfig, ConfigError> {
         i32::MAX as u32,
         "decimal integer in 0..=2147483647",
     )?;
-    // An explicitly requested GPU offload must never be silently ignored by
-    // a CPU-only build. Native installed GPU execution is qualified separately.
+    // A requested GPU offload is never silently ignored by a CPU-only build.
     if n_gpu_layers > 0
         && !cfg!(any(
             feature = "gguf-cuda",

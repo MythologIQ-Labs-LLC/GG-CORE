@@ -84,7 +84,7 @@ core-runtime/
 └── Cargo.toml
 ```
 
-Recommended crates: `candle` or `llama-cpp-rs`, `serde`, `tokio`, `interprocess`
+Recommended crates: `candle` or `llama-cpp-rs`, `serde`, `tokio` (native Unix sockets and Windows named pipes)
 
 ## Key Documents
 

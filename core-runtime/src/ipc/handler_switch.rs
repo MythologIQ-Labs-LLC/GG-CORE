@@ -32,10 +32,12 @@ pub(super) fn cold_switch_request(request: &ModelSwitchRequest) -> ColdSwitchReq
 }
 
 /// Refusal once every operation ID the journal can hold is consumed. The
-/// daemon never purges IDs; recovery is an explicit operator/owner action.
+/// daemon never purges IDs; recovery is the explicit offline archive
+/// (`switch_journal_archive.rs`), with the daemon stopped.
 pub(super) const JOURNAL_CAPACITY_EXHAUSTED: &str = "journal_capacity_exhausted: every operation \
-    ID this switch journal can hold is consumed; new switches are refused until an operator or \
-    owner performs the documented recovery outside the daemon";
+    ID this switch journal can hold is consumed; new switches are refused until an operator \
+    stops the daemon and runs 'models switch-journal-archive --confirm' (history is archived, \
+    not deleted)";
 
 /// The reply for an operation that must not start: a read-only repeat or a
 /// refusal. `None` only for a new, durably admitted operation.

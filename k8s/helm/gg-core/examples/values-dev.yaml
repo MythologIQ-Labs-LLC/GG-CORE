@@ -52,6 +52,9 @@ securityContext:
   runAsUser: 1000
   allowPrivilegeEscalation: false
   readOnlyRootFilesystem: false # Allow writes for development
+  capabilities:
+    drop:
+      - ALL
 
 # Pod security context
 podSecurityContext:

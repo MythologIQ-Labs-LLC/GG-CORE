@@ -93,3 +93,6 @@ fn spawn_worker(runtime: &Runtime, shutdown: &tokio_util::sync::CancellationToke
 
 #[path = "server_capability_tests.rs"]
 mod capability_tests;
+
+#[path = "server_selection_tests.rs"]
+mod selection_tests;

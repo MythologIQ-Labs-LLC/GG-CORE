@@ -11869,3 +11869,39 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `d0056ddb4202775d083be0c2c8d2cec1b5f56ab2121f2e1cbcd777426a97d7a2`
 
 **Decision**: History-preserving merges onto develop `df7ecb9`: #226 `0d24341` (automatic, tree equals prospective `d1066a4`), #50 `a71cecf` (ledger #215-#220 renumbered #221-#226), WS2 `da5aa20` (one `backend_dispatch.rs` conflict; #312 custody kept). Targeted Windows gates on exact C1 `50c8b70` and C2 `0e7504f` passed (fmt, clippy default and `onnx,gguf,ffi`, cargo-deny with a yanked-crate negative control, targeted and full lib suites, security integration tests, mapped custody mutation). Linux on the integrated trees and fresh native release-binary acceptance are NOT RUN and recorded as assurance debt (A02-A04, A12). Corrected develop Entry #220 chain hash and re-chained #221+ (A09), stale generated `gg_core.h` (A10). No main merge, tag, release or new hosted allocation.
+
+---
+
+### Entry #228: VERIFY — integrated standalone journey harness and first PASS (#161)
+
+**Entry ID**: `b5cf2fcd4d84`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: VERIFY (accelerated delivery, development-only)
+**Author**: Claude
+**Risk Grade**: L2 test tooling
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `a95564f62d0f4daff2ca34bc330a95931d6f083f02d4fa830612f24b83b4f4ca`
+
+**Previous Hash**: `d0056ddb4202775d083be0c2c8d2cec1b5f56ab2121f2e1cbcd777426a97d7a2`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `b5cf2fcd4d843fae336c1f329a753d2466b5cf78539e809d19f3d98568607deb`
+
+**Decision**: Add a public-CLI journey harness (no production change) and record its first exact-binary PASS (14/14) on an integrated release build of the develop tree, offline Windows VM. NOT_RUN never counts as PASS; Linux, graceful shutdown, N7, reclamation and the S1-S14 matrix remain deferred (A02, A04, A12, A14). No hosted CI, main merge, tag or release.
+
+---
+
+### Entry #229: INTEGRATION — C3 development checkpoint: #305, GPU C2, #186 replay, #50 selection trace, switching completion
+
+**Entry ID**: `662f66275661`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: INTEGRATION (accelerated delivery, development-only)
+**Author**: Claude
+**Risk Grade**: L3 integration
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `16b606009ca7f415591c5c1b8578850eb44eda3969a7ef28155938ea692e589a`
+
+**Previous Hash**: `b5cf2fcd4d843fae336c1f329a753d2466b5cf78539e809d19f3d98568607deb`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `662f6627566189e08964a8d897a30055a06d026421dfc26fc37fecb42a917b83`
+
+**Decision**: History-preserving integration onto develop `bda1804` under the owner's accelerated directive: #305 unused `interprocess` removal with a Cargo-regenerated fuzz lock; WS2 offline `models switch-journal-archive --confirm` (daemon-stopped, byte-preserving, never overwrites, explicit replay boundary); opt-in chat templates (chatml, phi3, llama3, gemma); ChatGPT GPU C2 reconciliation `4035922` (#224) with independent-review fixes; ChatGPT #186 replay harness `f2cbe0a`; default Helm securityContext hardening; #50 advisory read-only selection trace `39439af` (L3 plan audited: revision 1 VETO, revision 2 PASS with conditions; owner-approved merge); streaming ingress refusal unified with unary/typed wording. Targeted Windows gate on exact `499207a`: locks, fmt, deny, clippy, lib 1309/0 and 1195/0, security ITs, fuzz check, release build, #186 replay 10/10, standalone journey 17/17 (incl. GGUF->ONNX->GGUF switch), selection smoke; 0 crashes. Native GPU, Linux (A12), S1-S14, N7/reclamation/shutdown and Helm render remain NOT RUN and deferred to C5. No main merge, tag, release or hosted CI.

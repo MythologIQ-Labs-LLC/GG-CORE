@@ -195,6 +195,13 @@ pub(super) fn compact(dir: &Path, records: &[PersistedRecord]) -> io::Result<()>
     os::sync_dir(dir)
 }
 
+/// Durably rename `from` to `to` inside `dir` (pre-sandbox or offline
+/// maintenance only: rename and fsync are outside the seccomp allowlist).
+pub(super) fn rename_durable_in(dir: &Path, from: &Path, to: &Path) -> io::Result<()> {
+    os::rename_durable(from, to)?;
+    os::sync_dir(dir)
+}
+
 /// The append-only handle plus the exclusive lock, opened before the
 /// sandbox. Nothing is written without the lock: it travels with the file.
 pub(super) struct JournalFile {

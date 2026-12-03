@@ -13,6 +13,7 @@ pub mod manifest;
 pub mod model_selection_policy;
 pub mod pool;
 pub mod pool_types;
+pub(crate) mod selection_trace;
 pub mod smart_loader;
 mod smart_loader_ops;
 pub mod smart_loader_types;

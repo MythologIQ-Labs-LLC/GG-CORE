@@ -4,6 +4,22 @@
 #include <ostream>
 #include <new>
 
+/// Smallest explicit value accepted for either variable (1 MiB).
+constexpr static const uintptr_t MIN_EXPLICIT_MEMORY = (1 << 20);
+
+/// Working-memory reservation for a request without an estimate (1 GiB),
+/// lowered to the total when the total is smaller.
+constexpr static const uintptr_t DEFAULT_PER_CALL_FALLBACK = (1 << 30);
+
+/// Fixed micro-batch the context is created with (llama.cpp's default).
+constexpr static const uint32_t N_UBATCH = 512;
+
+/// Maximum explicit timeout whose duration fits in a signed 64-bit
+/// nanosecond count (~292 years). Platform clocks have different ranges;
+/// a u64 millisecond value alone does not establish a portable deadline.
+/// Use None for no deadline instead of an unbounded numeric sentinel.
+constexpr static const uint64_t InferenceParams_MAX_TIMEOUT_MS = ((uint64_t)INT64_MAX / 1000000);
+
 /// Maximum text input size in bytes (64KB).
 constexpr static const uintptr_t MAX_TEXT_BYTES = 65536;
 
@@ -16,8 +32,32 @@ constexpr static const uintptr_t MAX_INPUT_TOKENS = 4096;
 /// Block size for quantized formats.
 constexpr static const uintptr_t QUANT_BLOCK_SIZE = 32;
 
+/// Longest wait accepted over IPC, in milliseconds.
+constexpr static const uint64_t MAX_RELEASE_WAIT_MS = 120000;
+
+/// Upper bound on a host allow-list.
+constexpr static const uintptr_t MAX_TRACE_ALLOWED_IDS = 64;
+
+/// Upper bound on one allow-listed model id, in bytes.
+constexpr static const uintptr_t MAX_TRACE_MODEL_ID_BYTES = 256;
+
+constexpr static const uint64_t MAX_SWITCH_WAIT_MS = 120000;
+
+constexpr static const uintptr_t SWITCH_OPERATION_ID_HEX_LEN = 64;
+
+/// Floor for the default total-memory budget (the historical default).
+constexpr static const uintptr_t MIN_DEFAULT_TOTAL_MEMORY = (((2 * 1024) * 1024) * 1024);
+
 /// Tokens stored per page (vLLM standard).
 constexpr static const uintptr_t PAGE_TOKENS = 16;
+
+/// Version of this additive metadata representation, not IPC protocol V1.
+constexpr static const uint16_t CAPABILITY_SCHEMA_VERSION = 1;
+
+constexpr static const uint16_t HARDWARE_PROFILE_SCHEMA_VERSION = 1;
+
+/// Version of the trace JSON shape, not the IPC protocol version.
+constexpr static const uint16_t SELECTION_TRACE_SCHEMA_VERSION = 1;
 
 /// Maximum history entries per model (default).
 constexpr static const uintptr_t DEFAULT_MAX_HISTORY = 10;
@@ -100,6 +140,12 @@ constexpr static const uintptr_t MAX_FIELD_LENGTH = 256;
 constexpr static const int32_t EXIT_HEALTHY = 0;
 
 constexpr static const int32_t EXIT_UNHEALTHY = 1;
+
+/// Default release wait when `--wait-ms` is absent.
+constexpr static const uint64_t DEFAULT_SWITCH_WAIT_MS = 30000;
+
+/// Longest `switch-status --wait-ms` (15 minutes).
+constexpr static const uint64_t MAX_STATUS_WAIT_MS = 900000;
 
 /// Error codes for FFI functions
 enum class CoreErrorCode : int32_t {

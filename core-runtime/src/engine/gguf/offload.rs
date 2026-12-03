@@ -30,7 +30,8 @@ pub(super) fn validate_request(n_gpu_layers: u32, compiled: bool) -> Result<(), 
     }
     if n_gpu_layers > 0 && !compiled {
         return Err(InferenceError::ModelError(
-            "Native GGUF GPU inference not compiled for this platform; refusing CPU fallback".into(),
+            "Native GGUF GPU inference not compiled for this platform; refusing CPU fallback"
+                .into(),
         ));
     }
     Ok(())
@@ -145,8 +146,8 @@ const GPU_HEADROOM_FRACTION: usize = 10;
 
 /// Check GPU context demand before llama.cpp creates the KV/compute buffers.
 ///
-/// The default llama.cpp device list can select any visible GPU. Until the
-/// selected model's device mapping is separately attested, conservatively
+/// Model placement is restricted to the local registry allowlist. Until the
+/// selected model's exact device mapping is separately attested, conservatively
 /// require the full working set to fit on *each* eligible GPU. This also
 /// refuses drivers reporting unknown or inconsistent dedicated-memory data.
 /// This is a pre-allocation safety gate, not a promise that external processes
@@ -181,7 +182,9 @@ fn admit_gpu_working_set(
                 .is_some_and(|need| need <= free_bytes);
         if !within_capacity {
             return Err(InferenceError::ModelError(format!(
-                "GPU context admission refused before allocation: estimated {required_bytes} bytes,                  device free {free_bytes} bytes, total {total_bytes} bytes;                  refusing driver-managed host-memory fallback"
+                "GPU context admission refused before allocation: estimated {required_bytes} bytes, \
+                 device free {free_bytes} bytes, total {total_bytes} bytes; \
+                 refusing driver-managed host-memory fallback"
             )));
         }
     }

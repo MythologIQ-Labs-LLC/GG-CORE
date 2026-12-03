@@ -12,6 +12,7 @@ pub mod encoding;
 mod handler;
 mod handler_capabilities;
 mod handler_models;
+mod handler_selection;
 mod handler_switch;
 mod health_handler;
 mod listener;
@@ -21,12 +22,14 @@ pub mod protocol_codec;
 pub mod protocol_compat;
 pub mod protocol_model_types;
 pub mod protocol_release_types;
+pub mod protocol_selection_types;
 pub mod protocol_switch_types;
 pub mod protocol_typed;
 pub mod protocol_types;
 pub mod server;
 mod stream_bridge;
 mod switch_journal;
+mod switch_journal_archive;
 mod switch_journal_store;
 mod switch_reconcile;
 
@@ -45,5 +48,6 @@ pub use protocol::{
     WarmupResponse,
 };
 pub use stream_bridge::IpcStreamBridge;
+pub use switch_journal_archive::{archive_switch_journal, SwitchJournalArchive};
 // Re-export MetricsSnapshot for IPC consumers
 pub use crate::telemetry::MetricsSnapshot;

@@ -109,3 +109,37 @@ fn default_deny_networkpolicy_selects_all_release_pods_without_allow_rules() {
     assert!(!NETWORK.contains("ipBlock:"));
     assert!(!NETWORK.contains("ports:"));
 }
+
+/// The default and example serve containers drop every capability and
+/// forbid privilege escalation; only the init helper adds CHOWN (#164).
+#[test]
+fn default_and_example_serve_containers_are_hardened() {
+    const EXAMPLES: [&str; 4] = [
+        include_str!("../../k8s/helm/gg-core/examples/values-dev.yaml"),
+        include_str!("../../k8s/helm/gg-core/examples/values-production.yaml"),
+        include_str!("../../k8s/helm/gg-core/examples/values-single-gpu.yaml"),
+        include_str!("../../k8s/helm/gg-core/examples/values-multi-gpu.yaml"),
+    ];
+    for (i, values) in std::iter::once(VALUES).chain(EXAMPLES).enumerate() {
+        let start = values.find("\nsecurityContext:").expect("securityContext");
+        let block: String = values[start + 1..]
+            .lines()
+            .skip(1)
+            .take_while(|l| l.starts_with(' ') || l.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            block.contains("allowPrivilegeEscalation: false"),
+            "values #{i}"
+        );
+        assert!(block.contains("runAsNonRoot: true"), "values #{i}");
+        assert!(
+            block.contains("- ALL"),
+            "values #{i}: capabilities.drop ALL"
+        );
+        assert!(
+            !block.contains("add:"),
+            "values #{i}: no added capabilities"
+        );
+    }
+}
