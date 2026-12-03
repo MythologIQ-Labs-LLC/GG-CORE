@@ -1,6 +1,6 @@
 """Type stubs for gg_core._core native module."""
 
-from typing import Dict, Iterator, List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Tuple, Union
 
 __version__: str
 
@@ -132,18 +132,6 @@ class Session:
         """Unload a model by identifier."""
         ...
 
-    def infer_streaming(
-        self,
-        model_id: int,
-        tokens: List[int],
-        params: Optional[InferenceParams] = None,
-    ) -> Iterator[StreamingResult]:
-        """Run streaming inference.
-
-        Yields tokens as they are generated.
-        """
-        ...
-
     def __enter__(self) -> Session:
         ...
 
@@ -155,11 +143,11 @@ class AsyncSession:
 
     async def infer(
         self,
-        model_id: int,
-        tokens: List[int],
+        model_id: str,
+        prompt: str,
         params: Optional[InferenceParams] = None,
     ) -> InferenceResult:
-        """Async inference."""
+        """Async text generation (same secure path as Session.infer)."""
         ...
 
     def __aenter__(self) -> AsyncSession:
@@ -195,6 +183,17 @@ class InferenceResult:
     output: str
     tokens_generated: int
     finished: bool
+    prompt_tokens: Optional[int]
+    """Tokenized prompt length, or None when the backend did not report it."""
+    completion_tokens: int
+    """Generated tokens (equals tokens_generated)."""
+    finish_reason: Optional[str]
+    """"stop", "length", "cancelled" or "deadline"; None when unknown."""
+
+    def usage(self) -> Dict[str, object]:
+        """Usage as {"prompt_tokens": Optional[int], "completion_tokens": int,
+        "finish_reason": Optional[str]}."""
+        ...
 
     def __len__(self) -> int:
         ...
