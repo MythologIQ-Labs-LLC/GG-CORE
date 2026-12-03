@@ -30,8 +30,22 @@ assert_contains() {
     }
 }
 
+# Check the rendered serving-container defaults, not just the values source.
+# These cases leave the optional privileged socket init disabled.
+assert_hardened() {
+    local file="$1" expected="$2"
+    assert_count "$file" '^kind: Deployment$' "$expected"
+    assert_count "$file" '^            allowPrivilegeEscalation: false$' "$expected"
+    assert_count "$file" '^            runAsNonRoot: true$' "$expected"
+    assert_count "$file" '^            readOnlyRootFilesystem: true$' "$expected"
+    assert_count "$file" '^                - ALL$|^              - ALL$' "$expected"
+    assert_count "$file" '^              add:' 0
+    assert_count "$file" '^            privileged: true$' 0
+}
+
 helm lint "$chart"
 render default
+assert_hardened default 1
 assert_count default '^kind: NetworkPolicy$' 1
 assert_count default '^kind: Role$' 0
 assert_count default '^kind: RoleBinding$' 0
@@ -60,11 +74,13 @@ fi
 
 render canary --set canary.enabled=true \
     --set-string canary.canary.version=source-test
+assert_hardened canary 3
 assert_count canary '^kind: NetworkPolicy$' 1
 assert_count canary '^      automountServiceAccountToken: false$' 3
 render bluegreen --set bluegreen.enabled=true \
     --set-string bluegreen.blue.version=source-test-blue \
     --set-string bluegreen.green.version=source-test-green
+assert_hardened bluegreen 3
 assert_count bluegreen '^kind: NetworkPolicy$' 1
 assert_count bluegreen '^      automountServiceAccountToken: false$' 3
 
