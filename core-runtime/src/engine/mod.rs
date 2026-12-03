@@ -145,9 +145,7 @@ pub use multi_gpu_tensor::TensorParallelExecutor;
 
 // CUDA backend re-exports
 #[cfg(feature = "cuda")]
-pub use cuda::{
-    CudaBackend, CudaDeviceInfo, CudaError, CudaExecutionStream, CudaMemoryBuffer, FlashAttention,
-};
+pub use cuda::{CudaBackend, CudaDeviceInfo, CudaError, CudaExecutionStream, CudaMemoryBuffer};
 
 // Metal backend re-exports
 #[cfg(all(feature = "metal", target_os = "macos"))]

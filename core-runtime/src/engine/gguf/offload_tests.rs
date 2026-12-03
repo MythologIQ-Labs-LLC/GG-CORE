@@ -156,3 +156,32 @@ fn cpu_and_empty_gpu_pools_bypass_device_sampling() {
     assert!(super::preflight_pool(&cpu, usize::MAX, 3).is_ok());
     assert!(super::preflight_pool(&gpu, usize::MAX, 0).is_ok());
 }
+
+#[test]
+fn flash_attention_on_without_gpu_offload_refuses_before_model_access() {
+    use super::super::{FlashAttentionPolicy, GgufConfig};
+    let on_cpu = GgufConfig {
+        flash_attn: FlashAttentionPolicy::Enabled,
+        ..Default::default()
+    };
+    assert!(matches!(
+        super::validate_load_config(&on_cpu),
+        Err(InferenceError::InputValidation(_))
+    ));
+    for flash_attn in [FlashAttentionPolicy::Auto, FlashAttentionPolicy::Disabled] {
+        let cpu = GgufConfig {
+            flash_attn,
+            ..Default::default()
+        };
+        assert!(super::validate_load_config(&cpu).is_ok());
+    }
+    let dir = tempfile::tempdir().expect("fixture directory");
+    let missing = dir.path().join("never-created.gguf");
+    match super::super::backend::LlamaBackendInner::load(&missing, &on_cpu) {
+        Err(InferenceError::InputValidation(message)) => {
+            assert!(message.contains("flash attention"), "{message}");
+        }
+        Err(other) => panic!("wrong refusal: {other:?}"),
+        Ok(_) => panic!("flash attention `on` accepted without GPU offload"),
+    }
+}

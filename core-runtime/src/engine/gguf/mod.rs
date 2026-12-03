@@ -14,6 +14,7 @@ pub(crate) mod context_pool;
 pub(crate) mod context_refill;
 #[cfg(feature = "gguf")]
 mod execute;
+mod flash_attn_policy;
 mod generator;
 #[cfg(feature = "gguf")]
 mod generator_pool;
@@ -42,6 +43,7 @@ pub use adaptive_speculative::{GgufBlockDraftModel, GgufTargetVerifier};
 pub use backend::LlamaBackendInner;
 #[cfg(feature = "gguf")]
 pub use context_pool::PoolStatus;
+pub use flash_attn_policy::FlashAttentionPolicy;
 pub use generator::GgufGenerator;
 #[cfg(all(feature = "gguf", feature = "advanced"))]
 pub use speculative_session::GgufSpeculativeSession;
@@ -63,6 +65,9 @@ pub struct GgufConfig {
     /// Contexts `GgufGenerator::load` prepares (unadmitted path only; the
     /// admitted load path sizes the pool from its worker/limits policy).
     pub n_contexts: u32,
+    /// llama.cpp flash-attention policy (default `Auto`); `Enabled` requires
+    /// `n_gpu_layers > 0`.
+    pub flash_attn: FlashAttentionPolicy,
 }
 
 impl Default for GgufConfig {
@@ -72,6 +77,7 @@ impl Default for GgufConfig {
             n_ctx: 2048,     // Default context
             n_gpu_layers: 0, // CPU only for sandbox
             n_contexts: 1,
+            flash_attn: FlashAttentionPolicy::Auto,
         }
     }
 }

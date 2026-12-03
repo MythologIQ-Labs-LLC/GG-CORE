@@ -72,7 +72,8 @@ impl CudaDeviceInfo {
         (self.compute_major, self.compute_minor) >= (major, minor)
     }
 
-    /// Check if device supports flash attention (requires compute 8.0+)
+    /// Informational compute-capability check (8.0+). Serving does not gate on
+    /// it: llama.cpp decides flash-attention support per backend and model.
     pub fn supports_flash_attention(&self) -> bool {
         self.supports_compute(8, 0)
     }

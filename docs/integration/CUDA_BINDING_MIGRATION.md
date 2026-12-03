@@ -51,3 +51,33 @@ resolves lazily; the qualification host's driver must support CUDA 12.9.
   other buffer calls.
 - The public arbitrary-PTX `FlashAttention::load_kernel(&str)` (no callers) is
   removed.
+
+## GPU allocator
+
+`CudaGpuAllocator` (`engine/gpu_allocator_cuda.rs`, feature `cuda`) replaces
+the former HashMap simulation. It owns a context and its own stream, records
+real `CudaSlice<u8>` allocations in a ledger capped at
+`total - max(256 MiB, total / 10)`, and takes the same process-wide admission
+gate and predicate as GGUF offload (`engine/gpu_admission.rs`) before every
+native allocation. `GpuManager` builds it for the CUDA backend and refuses
+instead of falling back to the CPU. Native evidence:
+`tests/cuda_allocator_native_test.rs` (`GG_CORE_NATIVE_CUDA=1`).
+
+## GPU flash attention
+
+GPU flash attention is delivered through llama.cpp: its
+`GGML_OP_FLASH_ATTN_EXT` kernel is selected per GGUF load by
+`GgufConfig::flash_attn` (`FlashAttentionPolicy::{Auto, Enabled, Disabled}`,
+mapped to `llama_flash_attn_type` -1/1/0) and by `GG_CORE_FLASH_ATTN=auto|on|off`
+for the daemon. `Enabled` is refused without GPU layer offload. The
+working-memory estimate always keeps the non-flash score bound, so it stays
+conservative under every policy. The former `CudaFlashAttn`, `MetalFlashAttn`
+and `cuda::FlashAttention` types never executed a kernel and had no serving
+caller; they are retired. Native evidence is pending:
+`tests/gguf_cuda_flash_attn_test.rs` (`GG_CORE_NATIVE_CUDA=1`, pinned model).
+
+## Metal
+
+The Metal allocator is an explicit, unqualified stub that refuses every
+allocation. A native Metal allocator needs Apple hardware for qualification.
+GG-CORE does not claim Metal GPU support.

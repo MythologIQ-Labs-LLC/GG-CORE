@@ -102,6 +102,7 @@ fn print_config(cfg: &EffectiveConfig) {
     let threads = describe(cfg.n_threads, cfg.resource_max_concurrent);
     println!("GG_CORE_N_THREADS={threads}");
     println!("GG_CORE_N_GPU_LAYERS={}", cfg.n_gpu_layers);
+    println!("GG_CORE_FLASH_ATTN={}", cfg.flash_attn);
     println!("GG_CORE_IPC_FRAME_LIMIT={}", cfg.ipc_frame_limit);
     println!("GG_CORE_MAX_CONNECTIONS={}", cfg.max_connections);
     println!("GG_CORE_STREAM_STALL_MS={}", cfg.stream_stall_ms);
@@ -126,6 +127,7 @@ mod tests {
         "GG_CORE_N_CTX",
         "GG_CORE_N_THREADS",
         "GG_CORE_N_GPU_LAYERS",
+        "GG_CORE_FLASH_ATTN",
         "GG_CORE_IPC_FRAME_LIMIT",
         "GG_CORE_MAX_CONNECTIONS",
         "GG_CORE_STREAM_STALL_MS",
@@ -183,6 +185,7 @@ mod tests {
             n_ctx: 2048,
             n_threads: 0,
             n_gpu_layers: 0,
+            flash_attn: crate::engine::gguf::FlashAttentionPolicy::Auto,
             ipc_frame_limit: 16_777_216,
             max_connections: 64,
             stream_stall_ms: 5_000,

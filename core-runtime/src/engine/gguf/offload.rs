@@ -53,7 +53,11 @@ pub(super) fn validate_load_config(config: &GgufConfig) -> Result<(), InferenceE
             feature = "gguf-cuda",
             all(feature = "gguf-metal", target_os = "macos")
         )),
-    )
+    )?;
+    config
+        .flash_attn
+        .validate(config.n_gpu_layers)
+        .map_err(|reason| InferenceError::InputValidation(reason.into()))
 }
 
 /// Serialize native GPU weight loading with every prepared-context allocation.
@@ -71,6 +75,8 @@ pub(super) fn load_weights(
         .map_err(|e| InferenceError::ModelError(format!("load: {e}")))?;
     let (mut shape, bytes) = shape_for(&model, config.n_ctx);
     shape.gpu_offload = config.n_gpu_layers > 0;
+    // The estimate keeps the non-flash score bound whatever the policy.
+    shape.flash_attn = config.flash_attn;
     if shape.gpu_offload {
         check_context_memory(bytes)?;
     }

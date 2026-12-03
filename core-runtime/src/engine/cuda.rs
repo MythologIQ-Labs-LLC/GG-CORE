@@ -7,6 +7,9 @@
 //! cudarc 0.19 driver API. Every entry point first runs the fail-closed,
 //! cached driver probe in `cuda_driver.rs`, so a host without a usable driver
 //! receives an error instead of a loader panic.
+//!
+//! GPU flash attention is not implemented here: llama.cpp's
+//! `GGML_OP_FLASH_ATTN_EXT` kernel is selected through `GgufConfig::flash_attn`.
 
 use std::sync::Arc;
 
@@ -18,7 +21,7 @@ pub use types::{CudaDeviceInfo, CudaError};
 #[path = "cuda_buffers.rs"]
 mod buffers;
 pub(crate) use buffers::{download, upload};
-pub use buffers::{CudaExecutionStream, CudaMemoryBuffer, FlashAttention};
+pub use buffers::{CudaExecutionStream, CudaMemoryBuffer};
 #[path = "cuda_driver.rs"]
 pub(crate) mod driver;
 #[path = "cuda_query.rs"]

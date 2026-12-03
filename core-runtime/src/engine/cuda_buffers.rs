@@ -145,27 +145,3 @@ impl CudaExecutionStream {
             .map_err(|e| CudaError::KernelLaunchFailed(e.to_string()))
     }
 }
-
-/// Compute-capability gate only. It loads no kernel and runs no attention:
-/// GPU flash attention is llama.cpp's kernel, selected through `GgufConfig`.
-pub struct FlashAttention {
-    device: Arc<CudaDevice>,
-}
-
-impl FlashAttention {
-    pub fn new(device: Arc<CudaDevice>) -> Result<Self, CudaError> {
-        let candidate = Self { device };
-        if !candidate.is_supported() {
-            return Err(CudaError::Other(
-                "Flash Attention requires compute capability 8.0 or higher".into(),
-            ));
-        }
-        Ok(candidate)
-    }
-
-    pub fn is_supported(&self) -> bool {
-        self.device
-            .compute_capability()
-            .is_ok_and(|version| version >= (8, 0))
-    }
-}

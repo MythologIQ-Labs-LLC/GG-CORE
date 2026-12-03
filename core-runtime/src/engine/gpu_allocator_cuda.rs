@@ -1,7 +1,7 @@
 //! Real CUDA device-memory allocator (cudarc 0.19 driver API).
 //!
 //! Each allocation is an owned, zero-initialised `CudaSlice<u8>` on this
-//! allocator's own stream, recorded in a [`Ledger`] under a cap of
+//! allocator's own stream, recorded in a `Ledger` under a cap of
 //! `total - max(256 MiB, total / 10)` sampled at construction. Allocation
 //! takes the process-wide GPU admission gate shared with GGUF offload, checks
 //! the ledger cap, then re-samples free device memory and applies the same
