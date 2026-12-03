@@ -48,7 +48,8 @@ pub struct StructuredParameters {
 
 impl StructuredInferenceRequest {
     pub fn validate(&self) -> Result<(InferenceParams, StructuredContract), &'static str> {
-        if self.model_id.is_empty() || self.model_id.len() > 256
+        if self.model_id.is_empty()
+            || self.model_id.len() > 256
             || self.model_id.chars().any(char::is_control)
             || self.prompt.len() > crate::engine::MAX_TEXT_BYTES
             || self.schema_json.len() > MAX_SCHEMA_BYTES
@@ -69,8 +70,12 @@ impl StructuredInferenceRequest {
             stream: false,
             timeout_ms: Some(self.parameters.timeout_ms),
         };
-        params.validate().map_err(|_| "invalid structured generation parameters")?;
-        InferenceInput::Text(self.prompt.clone()).validate().map_err(|_| "invalid structured prompt")?;
+        params
+            .validate()
+            .map_err(|_| "invalid structured generation parameters")?;
+        InferenceInput::Text(self.prompt.clone())
+            .validate()
+            .map_err(|_| "invalid structured prompt")?;
         let contract = StructuredContract::compile(self.schema_json.as_bytes())
             .map_err(|_| "invalid or unsupported structured schema")?;
         Ok((params, contract))
@@ -95,26 +100,44 @@ impl std::fmt::Debug for StructuredInferenceResponse {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StructuredOutcome {
-    Complete { json: String, tokens_generated: usize },
-    Refused { error: String, error_code: InferenceErrorCode },
+    Complete {
+        json: String,
+        tokens_generated: usize,
+    },
+    Refused {
+        error: String,
+        error_code: InferenceErrorCode,
+    },
 }
 
 impl StructuredInferenceResponse {
-    pub(crate) fn complete(
-        id: RequestId, json: String, tokens_generated: usize,
-    ) -> Self {
-        if json.is_empty() || json.len() > MAX_OUTPUT_BYTES
+    pub(crate) fn complete(id: RequestId, json: String, tokens_generated: usize) -> Self {
+        if json.is_empty()
+            || json.len() > MAX_OUTPUT_BYTES
             || !(1..=MAX_STRUCTURED_TOKENS).contains(&tokens_generated)
         {
-            return Self::error(id, "invalid structured worker result", InferenceErrorCode::ExecutionFailed);
+            return Self::error(
+                id,
+                "invalid structured worker result",
+                InferenceErrorCode::ExecutionFailed,
+            );
         }
-        Self { request_id: id, outcome: StructuredOutcome::Complete { json, tokens_generated } }
+        Self {
+            request_id: id,
+            outcome: StructuredOutcome::Complete {
+                json,
+                tokens_generated,
+            },
+        }
     }
 
     pub fn error(id: RequestId, message: &str, code: InferenceErrorCode) -> Self {
         Self {
             request_id: id,
-            outcome: StructuredOutcome::Refused { error: message.to_string(), error_code: code },
+            outcome: StructuredOutcome::Refused {
+                error: message.to_string(),
+                error_code: code,
+            },
         }
     }
 }

@@ -206,9 +206,21 @@ async fn handle_connection<S: AsyncReadExt + AsyncWriteExt + Unpin + Send + 'sta
             }
 
             IpcMessage::StructuredInferenceRequest(req) => {
-                match requests::admit_structured(&handler, session.as_ref(), &write_half, &active_requests, req.request_id.0).await {
+                match requests::admit_structured(
+                    &handler,
+                    session.as_ref(),
+                    &write_half,
+                    &active_requests,
+                    req.request_id.0,
+                )
+                .await
+                {
                     requests::Admission::Run(cancel) => requests::spawn_structured(
-                        Arc::clone(&handler), Arc::clone(&write_half), Arc::clone(&active_requests), req, cancel,
+                        Arc::clone(&handler),
+                        Arc::clone(&write_half),
+                        Arc::clone(&active_requests),
+                        req,
+                        cancel,
                     ),
                     requests::Admission::Continue => continue,
                     requests::Admission::Close => break,

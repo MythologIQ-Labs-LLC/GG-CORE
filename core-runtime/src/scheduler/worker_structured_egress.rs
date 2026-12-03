@@ -2,14 +2,16 @@
 //! decoded scalar content, so JSON escaping is not a sanitizer bypass.
 
 use crate::engine::inference::{InferenceError, InferenceResult};
-use crate::engine::{FinishReason, GenerationResult, structured::StructuredContract};
+use crate::engine::{structured::StructuredContract, FinishReason, GenerationResult};
 use crate::security::SecurityPipeline;
 use serde_json::Value;
 
 const MAX_VISITED_NODES: usize = 1024;
 
 fn rejected() -> InferenceError {
-    InferenceError::SecurityRejected("structured output rejected by security or schema policy".into())
+    InferenceError::SecurityRejected(
+        "structured output rejected by security or schema policy".into(),
+    )
 }
 
 pub(super) fn validate(
@@ -39,12 +41,20 @@ struct Totals {
     visited: usize,
 }
 
-fn unchanged(security: &SecurityPipeline, text: &str, totals: &mut Totals) -> Result<(), InferenceError> {
+fn unchanged(
+    security: &SecurityPipeline,
+    text: &str,
+    totals: &mut Totals,
+) -> Result<(), InferenceError> {
     let result = security.sanitize_output(text);
     totals.latency = totals.latency.saturating_add(result.latency_us);
     totals.redactions = totals.redactions.saturating_add(result.redactions as u64);
-    if result.modified || result.redactions != 0 || result.output != text
-        || text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    if result.modified
+        || result.redactions != 0
+        || result.output != text
+        || text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
     {
         return Err(rejected());
     }
@@ -63,11 +73,17 @@ fn validate_document(
         return Err(rejected());
     }
     unchanged(security, text, totals)?;
-    let value = contract.validate_output(text.as_bytes()).map_err(|_| rejected())?;
+    let value = contract
+        .validate_output(text.as_bytes())
+        .map_err(|_| rejected())?;
     scan_value(security, &value, totals)
 }
 
-fn scan_value(security: &SecurityPipeline, value: &Value, totals: &mut Totals) -> Result<(), InferenceError> {
+fn scan_value(
+    security: &SecurityPipeline,
+    value: &Value,
+    totals: &mut Totals,
+) -> Result<(), InferenceError> {
     totals.visited += 1;
     if totals.visited > MAX_VISITED_NODES {
         return Err(rejected());

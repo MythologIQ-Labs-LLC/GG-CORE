@@ -1,10 +1,10 @@
 //! Enqueue methods for the shared request queue, preserving the existing lock order.
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::{atomic::Ordering, Arc};
 use std::time::Instant;
 
 use super::{
-    check_context, InferenceParams, Priority, QueueError, QueuedRequest, RequestQueue,
-    ResponseRx, ResponseTx, StreamingQueuedRequest,
+    check_context, InferenceParams, Priority, QueueError, QueuedRequest, RequestQueue, ResponseRx,
+    ResponseTx, StreamingQueuedRequest,
 };
 
 impl RequestQueue {
@@ -173,5 +173,4 @@ impl RequestQueue {
         self.notify.notify_one();
         Ok(id)
     }
-
 }

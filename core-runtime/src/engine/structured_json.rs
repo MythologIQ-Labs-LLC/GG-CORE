@@ -80,7 +80,9 @@ impl<'de> Visitor<'de> for Seed {
         let mut values = Map::new();
         while let Some(key) = map.next_key::<String>()? {
             if values.len() == MAX_CONTAINER_ITEMS || values.contains_key(&key) {
-                return Err(de::Error::custom("duplicate key or JSON object limit exceeded"));
+                return Err(de::Error::custom(
+                    "duplicate key or JSON object limit exceeded",
+                ));
             }
             values.insert(key, map.next_value_seed(Seed(self.0 + 1))?);
         }

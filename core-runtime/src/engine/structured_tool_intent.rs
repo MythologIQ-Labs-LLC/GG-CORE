@@ -12,7 +12,10 @@ const NONE: &str = "none";
 #[derive(Debug, Clone, PartialEq)]
 pub enum ToolIntent {
     None,
-    Proposed { tool: String, arguments: Map<String, Value> },
+    Proposed {
+        tool: String,
+        arguments: Map<String, Value>,
+    },
 }
 
 pub struct ToolIntentContract {
@@ -32,7 +35,10 @@ impl ToolIntentContract {
         if obj.len() != 2 || obj.get("schema_version").and_then(Value::as_u64) != Some(1) {
             return Err(invalid());
         }
-        let tools = obj.get("tools").and_then(Value::as_array).ok_or(invalid())?;
+        let tools = obj
+            .get("tools")
+            .and_then(Value::as_array)
+            .ok_or(invalid())?;
         if tools.is_empty() || tools.len() > MAX_TOOLS {
             return Err(invalid());
         }
@@ -50,12 +56,15 @@ impl ToolIntentContract {
             let arguments = tool.get("arguments").ok_or(invalid())?;
             branches.push(branch(name, Some(arguments.clone())));
         }
-        let schema_json = serde_json::to_string(&value_json!({"oneOf": branches}))
-            .map_err(|_| invalid())?;
+        let schema_json =
+            serde_json::to_string(&value_json!({"oneOf": branches})).map_err(|_| invalid())?;
         // Reuse the very same compiler and all aggregate bounds that the
         // daemon applies to the wire schema, including nested node counts.
         let contract = StructuredContract::compile(schema_json.as_bytes())?;
-        Ok(Self { schema_json, contract })
+        Ok(Self {
+            schema_json,
+            contract,
+        })
     }
 
     pub fn schema_json(&self) -> &str {
@@ -89,8 +98,11 @@ fn invalid() -> StructuredError {
 }
 
 fn valid_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 64
-        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
 }
 
 fn branch(name: &str, arguments: Option<Value>) -> Value {
@@ -112,7 +124,10 @@ fn branch(name: &str, arguments: Option<Value>) -> Value {
 /// using the normal schema parser; no nested or general-purpose unions.
 pub(super) fn parse_choice(value: &Value) -> Result<Node, StructuredError> {
     let obj = value.as_object().ok_or(invalid())?;
-    let choices = obj.get("oneOf").and_then(Value::as_array).ok_or(invalid())?;
+    let choices = obj
+        .get("oneOf")
+        .and_then(Value::as_array)
+        .ok_or(invalid())?;
     if obj.len() != 1 || !(2..=MAX_TOOLS + 1).contains(&choices.len()) {
         return Err(invalid());
     }
@@ -135,9 +150,11 @@ pub(super) fn parse_choice(value: &Value) -> Result<Node, StructuredError> {
             if fields.len() != 1 {
                 return Err(invalid());
             }
-        } else if fields.len() != 2 || !fields.iter().any(|(key, node)| {
-            key == "arguments" && matches!(node, Node::Object(_))
-        }) {
+        } else if fields.len() != 2
+            || !fields
+                .iter()
+                .any(|(key, node)| key == "arguments" && matches!(node, Node::Object(_)))
+        {
             return Err(invalid());
         }
         // Emit the discriminator first, so native grammar can eliminate

@@ -204,8 +204,12 @@ impl IpcHandler {
 
             IpcMessage::StructuredInferenceRequest(request) => {
                 // Always require a real session for this new capability.
-                self.auth.validate(session.ok_or(HandlerError::NotAuthenticated)?).await?;
-                let response = self.handle_structured_controlled(request, CancellationToken::new()).await;
+                self.auth
+                    .validate(session.ok_or(HandlerError::NotAuthenticated)?)
+                    .await?;
+                let response = self
+                    .handle_structured_controlled(request, CancellationToken::new())
+                    .await;
                 Ok((IpcMessage::StructuredInferenceResponse(response), None))
             }
 

@@ -1,9 +1,9 @@
 //! Exact-instance admission for structured inference (#315).
 //! The worker owns resource accounting, native execution and egress.
 
-use std::sync::Arc;
 use super::{InferenceEngine, InferenceError, InferenceParams};
 use crate::engine::{GgufGenerator, InferenceInput, Model, StopControl};
+use std::sync::Arc;
 
 impl InferenceEngine {
     pub(crate) async fn admit_structured(
@@ -19,7 +19,8 @@ impl InferenceEngine {
                 "structured inference requires unary execution, a deadline and at most 4096 output tokens".into(),
             ));
         }
-        InferenceInput::Text(prompt.to_owned()).validate()
+        InferenceInput::Text(prompt.to_owned())
+            .validate()
             .map_err(|_| InferenceError::InvalidParams("invalid structured prompt".into()))?;
         self.check_context(prompt)?;
         if let Some(error) = control.stop_error() {

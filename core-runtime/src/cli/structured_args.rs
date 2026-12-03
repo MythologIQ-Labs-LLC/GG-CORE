@@ -1,9 +1,9 @@
 //! Strict CLI argument parsing; no prompt content in argument diagnostics.
-use std::collections::BTreeSet;
-use std::path::PathBuf;
 use crate::ipc::protocol_structured::{
     StructuredParameters, MAX_STRUCTURED_TIMEOUT_MS, MAX_STRUCTURED_TOKENS,
 };
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 pub(super) enum Prompt {
     File(PathBuf),
@@ -26,7 +26,11 @@ pub(super) fn parse(input: &[String]) -> Result<Args, &'static str> {
     let mut seen = BTreeSet::new();
     let (mut model, mut schema, mut prompt) = (None, None, None);
     let mut parameters = StructuredParameters {
-        max_tokens: 256, temperature: 0.7, top_p: 0.9, top_k: 40, timeout_ms: 120_000,
+        max_tokens: 256,
+        temperature: 0.7,
+        top_p: 0.9,
+        top_k: 40,
+        timeout_ms: 120_000,
     };
     let mut iter = input.iter();
     while let Some(flag) = iter.next() {
@@ -40,19 +44,25 @@ pub(super) fn parse(input: &[String]) -> Result<Args, &'static str> {
             prompt = Some(Prompt::Stdin);
             continue;
         }
-        let value = iter.next().filter(|v| !v.is_empty() && !v.starts_with("--"))
+        let value = iter
+            .next()
+            .filter(|v| !v.is_empty() && !v.starts_with("--"))
             .ok_or("missing argument value")?;
         match flag.as_str() {
             "--model" => model = Some(value.clone()),
             "--schema" if schema.is_none() => schema = Some(Schema::Document(PathBuf::from(value))),
             "--toolset" if schema.is_none() => schema = Some(Schema::Toolset(PathBuf::from(value))),
             "--schema" | "--toolset" => return Err("choose exactly one schema or toolset"),
-            "--prompt-file" if prompt.is_none() => prompt = Some(Prompt::File(PathBuf::from(value))),
+            "--prompt-file" if prompt.is_none() => {
+                prompt = Some(Prompt::File(PathBuf::from(value)))
+            }
             "--prompt-file" => return Err("choose exactly one prompt input"),
             "--max-tokens" => parameters.max_tokens = decimal(value)?,
             "--timeout-ms" => parameters.timeout_ms = decimal(value)?,
             "--top-k" => parameters.top_k = decimal(value)?,
-            "--temperature" => parameters.temperature = value.parse().map_err(|_| "invalid temperature")?,
+            "--temperature" => {
+                parameters.temperature = value.parse().map_err(|_| "invalid temperature")?
+            }
             "--top-p" => parameters.top_p = value.parse().map_err(|_| "invalid top_p")?,
             _ => return Err("unsupported argument"),
         }

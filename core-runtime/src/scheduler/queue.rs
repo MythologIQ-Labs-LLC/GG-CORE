@@ -17,9 +17,9 @@ mod enqueue;
 
 #[path = "structured_queue.rs"]
 mod structured;
-pub(super) use structured::StructuredQueuedRequest;
 use crate::engine::inference::InferenceResult;
 use crate::engine::InferenceParams;
+pub(super) use structured::StructuredQueuedRequest;
 
 pub use super::queued_request::{QueuedRequest, ResponseTx};
 
@@ -124,7 +124,10 @@ impl RequestQueue {
             if let Some(req) = self.dequeue().await {
                 return Some(req);
             }
-            if self.streaming_len().await > 0 || self.typed_len().await > 0 || self.structured_len().await > 0 {
+            if self.streaming_len().await > 0
+                || self.typed_len().await > 0
+                || self.structured_len().await > 0
+            {
                 return None;
             }
             self.notify.notified().await;

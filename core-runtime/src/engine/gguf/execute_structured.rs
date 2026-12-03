@@ -53,8 +53,10 @@ impl Samplers {
                 "structured generation vocabulary exceeds supported bounds".into(),
             ));
         }
-        let grammar = LlamaSampler::grammar(&backend.model, contract.gbnf(), "root")
-            .map_err(|_| InferenceError::ModelError("native grammar initialization failed".into()))?;
+        let grammar =
+            LlamaSampler::grammar(&backend.model, contract.gbnf(), "root").map_err(|_| {
+                InferenceError::ModelError("native grammar initialization failed".into())
+            })?;
         let mut sampling = build_sampler(config, vocab);
         // Only the regular sampler sees prompt tokens. The grammar starts
         // at the root of the generated document, never the rendered prompt.
@@ -68,14 +70,20 @@ impl Samplers {
         // Avoid native sampling of an all-masked or nonfinite distribution.
         // Rebuild the array so selected/sorted metadata from the grammar
         // pass cannot influence the ordinary sampling chain.
-        candidates.data.retain(|candidate| candidate.logit().is_finite());
+        candidates
+            .data
+            .retain(|candidate| candidate.logit().is_finite());
         if candidates.data.is_empty() {
             return Err(incomplete());
         }
         let mut allowed = LlamaTokenDataArray::new(candidates.data, false);
         self.sampling.apply(&mut allowed);
         let token = allowed.selected_token().ok_or_else(incomplete)?;
-        if !allowed.data.iter().any(|c| c.id() == token && c.logit().is_finite()) {
+        if !allowed
+            .data
+            .iter()
+            .any(|c| c.id() == token && c.logit().is_finite())
+        {
             return Err(incomplete());
         }
         // apply() does not accept; advance each sampler exactly once.
@@ -100,14 +108,16 @@ impl LlamaBackendInner {
         if !self.prefill(ctx, &tokens, stop)? {
             return Err(incomplete());
         }
-        let limit = (config.max_tokens.unwrap_or(0) as usize)
-            .min(ctx.n_ctx() as usize - tokens.len());
+        let limit =
+            (config.max_tokens.unwrap_or(0) as usize).min(ctx.n_ctx() as usize - tokens.len());
         let bytes = self.decode_structured(ctx, tokens.len(), limit, &mut samplers, stop)?;
         if stopped(stop, Phase::Decode, bytes.1, 0) {
             return Err(incomplete());
         }
         let text = String::from_utf8(bytes.0).map_err(|_| incomplete())?;
-        contract.validate_output(text.as_bytes()).map_err(|_| incomplete())?;
+        contract
+            .validate_output(text.as_bytes())
+            .map_err(|_| incomplete())?;
         if stopped(stop, Phase::Decode, bytes.1, 0) {
             return Err(incomplete());
         }

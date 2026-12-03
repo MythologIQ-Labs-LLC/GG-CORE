@@ -6,12 +6,14 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::{get_socket_path, CliError, CliIpcClient};
-use crate::engine::structured::{StructuredContract, ToolIntentContract, MAX_SCHEMA_BYTES, MAX_OUTPUT_BYTES};
+use crate::engine::structured::{
+    StructuredContract, ToolIntentContract, MAX_OUTPUT_BYTES, MAX_SCHEMA_BYTES,
+};
 use crate::engine::MAX_TEXT_BYTES;
 use crate::ipc::protocol::{decode_message, encode_message, IpcMessage, RequestId};
 use crate::ipc::protocol_structured::{
-    StructuredInferenceRequest, StructuredOutcome,
-    STRUCTURED_INFERENCE_FEATURE, TOOL_INTENT_FEATURE,
+    StructuredInferenceRequest, StructuredOutcome, STRUCTURED_INFERENCE_FEATURE,
+    TOOL_INTENT_FEATURE,
 };
 
 #[path = "structured_args.rs"]
@@ -35,8 +37,12 @@ impl CliIpcClient {
         toolset: &ToolIntentContract,
     ) -> Result<(String, usize), CliError> {
         request.schema_json = toolset.schema_json().to_owned();
-        let (json, tokens) = self.send_structured_with_feature(request, Some(TOOL_INTENT_FEATURE)).await?;
-        toolset.validate_output(json.as_bytes()).map_err(|_| protocol_error("invalid tool intent"))?;
+        let (json, tokens) = self
+            .send_structured_with_feature(request, Some(TOOL_INTENT_FEATURE))
+            .await?;
+        toolset
+            .validate_output(json.as_bytes())
+            .map_err(|_| protocol_error("invalid tool intent"))?;
         Ok((json, tokens))
     }
 
@@ -53,10 +59,15 @@ impl CliIpcClient {
         let exchange = async {
             let mut stream = self.connect_authenticated().await?;
             let features = self.handshake_features_on(&mut stream).await?;
-            if !features.iter().any(|feature| feature == STRUCTURED_INFERENCE_FEATURE) {
+            if !features
+                .iter()
+                .any(|feature| feature == STRUCTURED_INFERENCE_FEATURE)
+            {
                 return Err(protocol_error("daemon lacks structured_inference_v1"));
             }
-            if required.is_some_and(|feature| !features.iter().any(|advertised| advertised == feature)) {
+            if required
+                .is_some_and(|feature| !features.iter().any(|advertised| advertised == feature))
+            {
                 return Err(protocol_error("daemon lacks tool_intent_v1"));
             }
             let reply = self.exchange_data(&mut stream, &bytes).await?;
@@ -65,7 +76,8 @@ impl CliIpcClient {
         // One total budget for connect, handshake, writes and reply, not a
         // fresh timeout for each operation. Drop closes the connection.
         tokio::time::timeout(self.timeout_duration, exchange)
-            .await.map_err(|_| CliError::Timeout)?
+            .await
+            .map_err(|_| CliError::Timeout)?
     }
 }
 
@@ -74,35 +86,49 @@ fn protocol_error(message: &str) -> CliError {
 }
 
 fn decode_reply(
-    bytes: &[u8], id: RequestId, max_tokens: usize, contract: &StructuredContract,
+    bytes: &[u8],
+    id: RequestId,
+    max_tokens: usize,
+    contract: &StructuredContract,
 ) -> Result<(String, usize), CliError> {
     match decode_message(bytes).map_err(|_| protocol_error("invalid structured response frame"))? {
         IpcMessage::StructuredInferenceResponse(response) if response.request_id == id => {
             match response.outcome {
-                StructuredOutcome::Complete { json, tokens_generated } => {
-                    if tokens_generated == 0 || tokens_generated > max_tokens
+                StructuredOutcome::Complete {
+                    json,
+                    tokens_generated,
+                } => {
+                    if tokens_generated == 0
+                        || tokens_generated > max_tokens
                         || json.len() > MAX_OUTPUT_BYTES
                     {
                         return Err(protocol_error("invalid structured response limits"));
                     }
-                    contract.validate_output(json.as_bytes())
-                        .map_err(|_| protocol_error("structured response violates requested schema"))?;
+                    contract.validate_output(json.as_bytes()).map_err(|_| {
+                        protocol_error("structured response violates requested schema")
+                    })?;
                     Ok((json, tokens_generated))
                 }
-                StructuredOutcome::Refused { error_code, .. } => {
-                    Err(CliError::Protocol(format!("structured request refused ({error_code:?})")))
-                }
+                StructuredOutcome::Refused { error_code, .. } => Err(CliError::Protocol(format!(
+                    "structured request refused ({error_code:?})"
+                ))),
             }
         }
-        IpcMessage::StructuredInferenceResponse(_) => Err(protocol_error("structured response ID mismatch")),
-        IpcMessage::Error { code, .. } => Err(CliError::Protocol(format!("daemon refused request ({code})"))),
+        IpcMessage::StructuredInferenceResponse(_) => {
+            Err(protocol_error("structured response ID mismatch"))
+        }
+        IpcMessage::Error { code, .. } => Err(CliError::Protocol(format!(
+            "daemon refused request ({code})"
+        ))),
         _ => Err(protocol_error("unexpected structured response frame")),
     }
 }
 
 fn read_bounded(reader: impl Read, limit: usize) -> Result<String, &'static str> {
     let mut bytes = Vec::new();
-    reader.take((limit + 1) as u64).read_to_end(&mut bytes)
+    reader
+        .take((limit + 1) as u64)
+        .read_to_end(&mut bytes)
         .map_err(|_| "cannot read structured input")?;
     if bytes.len() > limit || bytes.is_empty() {
         return Err("structured input is empty or exceeds byte limit");
@@ -118,7 +144,10 @@ fn read_file(path: &Path, limit: usize) -> Result<String, &'static str> {
 
 async fn execute(parsed: args::Args) -> Result<(), CliError> {
     let (schema_json, toolset) = match parsed.schema {
-        args::Schema::Document(path) => (read_file(&path, MAX_SCHEMA_BYTES).map_err(protocol_error)?, None),
+        args::Schema::Document(path) => (
+            read_file(&path, MAX_SCHEMA_BYTES).map_err(protocol_error)?,
+            None,
+        ),
         args::Schema::Toolset(path) => {
             let raw = read_file(&path, MAX_SCHEMA_BYTES).map_err(protocol_error)?;
             let toolset = ToolIntentContract::compile(raw.as_bytes())
@@ -129,7 +158,8 @@ async fn execute(parsed: args::Args) -> Result<(), CliError> {
     let prompt = match parsed.prompt {
         args::Prompt::File(path) => read_file(&path, MAX_TEXT_BYTES),
         args::Prompt::Stdin => read_bounded(std::io::stdin().lock(), MAX_TEXT_BYTES),
-    }.map_err(protocol_error)?;
+    }
+    .map_err(protocol_error)?;
     let client = CliIpcClient::new(get_socket_path())
         .with_timeout(Duration::from_millis(parsed.parameters.timeout_ms + 5000));
     let request = StructuredInferenceRequest {

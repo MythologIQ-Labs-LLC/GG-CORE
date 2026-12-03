@@ -5,10 +5,15 @@ const SCHEMA: &[u8] = br#"{"type":"object","properties":{"answer":{"type":"integ
 #[test]
 fn exact_contract_validates_and_grammar_is_deterministic() {
     let contract = StructuredContract::compile(SCHEMA).unwrap();
-    assert!(contract.validate_output(br#"{"kind":"ok","answer":42}"#).is_ok());
+    assert!(contract
+        .validate_output(br#"{"kind":"ok","answer":42}"#)
+        .is_ok());
     assert!(contract.gbnf().starts_with("root ::= ws node-0 ws\n"));
     assert!(contract.gbnf().contains(r#" "\"answer\"" "#));
-    assert_eq!(contract.gbnf(), StructuredContract::compile(SCHEMA).unwrap().gbnf());
+    assert_eq!(
+        contract.gbnf(),
+        StructuredContract::compile(SCHEMA).unwrap().gbnf()
+    );
 }
 
 #[test]
@@ -25,7 +30,10 @@ fn rejects_ambiguous_incomplete_or_out_of_contract_output() {
         r#"{"kind":"ok","answer":1} false"#,
         r#"{"kind":"ok","answer":"#,
     ] {
-        assert!(contract.validate_output(output.as_bytes()).is_err(), "{output}");
+        assert!(
+            contract.validate_output(output.as_bytes()).is_err(),
+            "{output}"
+        );
     }
 }
 
@@ -37,6 +45,9 @@ fn rejects_schema_keywords_and_ambiguous_properties() {
         r#"{"type":"object","properties":{"x":{"type":"string","pattern":"a"}},"required":["x"],"additionalProperties":false}"#,
         r#"{"type":"object","properties":{"x":{"type":"string"}},"required":[],"additionalProperties":false}"#,
     ] {
-        assert!(StructuredContract::compile(schema.as_bytes()).is_err(), "{schema}");
+        assert!(
+            StructuredContract::compile(schema.as_bytes()).is_err(),
+            "{schema}"
+        );
     }
 }

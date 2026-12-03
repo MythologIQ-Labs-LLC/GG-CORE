@@ -16,10 +16,16 @@ fn response_is_correlated_and_validated_before_return() {
     ] {
         let message = IpcMessage::StructuredInferenceResponse(StructuredInferenceResponse {
             request_id: RequestId(id),
-            outcome: StructuredOutcome::Complete { json: json.to_owned(), tokens_generated: tokens },
+            outcome: StructuredOutcome::Complete {
+                json: json.to_owned(),
+                tokens_generated: tokens,
+            },
         });
         let bytes = encode_message(&message).unwrap();
-        assert_eq!(decode_reply(&bytes, RequestId(1), 8, &contract).is_ok(), allowed);
+        assert_eq!(
+            decode_reply(&bytes, RequestId(1), 8, &contract).is_ok(),
+            allowed
+        );
     }
 }
 
@@ -35,15 +41,23 @@ fn bounded_input_preserves_whitespace_and_rejects_overflow() {
 fn argument_modes_are_exclusive_and_limits_are_strict() {
     let base = ["--model", "m", "--schema", "s.json", "--stdin"];
     let parse = |extra: &[&str]| {
-        let values: Vec<String> = base.iter().chain(extra.iter()).map(|v| v.to_string()).collect();
+        let values: Vec<String> = base
+            .iter()
+            .chain(extra.iter())
+            .map(|v| v.to_string())
+            .collect();
         args::parse(&values)
     };
     assert!(parse(&[]).is_ok());
     for extra in [
-        vec!["--stdin"], vec!["--prompt-file", "p.txt"],
-        vec!["--timeout-ms", "0"], vec!["--timeout-ms", "300001"],
-        vec!["--max-tokens", "4097"], vec!["--max-tokens", "+1"],
-        vec!["--temperature", "NaN"], vec!["--stream"],
+        vec!["--stdin"],
+        vec!["--prompt-file", "p.txt"],
+        vec!["--timeout-ms", "0"],
+        vec!["--timeout-ms", "300001"],
+        vec!["--max-tokens", "4097"],
+        vec!["--max-tokens", "+1"],
+        vec!["--temperature", "NaN"],
+        vec!["--stream"],
     ] {
         assert!(parse(&extra).is_err());
     }

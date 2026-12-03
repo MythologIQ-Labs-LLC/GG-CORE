@@ -9,7 +9,9 @@ use gg_core::models::integrity::open_nofollow;
 fn read(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
     let file = open_nofollow(path).map_err(|_| "cannot open input file")?;
     let mut bytes = Vec::new();
-    file.take((cap + 1) as u64).read_to_end(&mut bytes).map_err(|_| "cannot read input")?;
+    file.take((cap + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "cannot read input")?;
     if bytes.len() > cap {
         return Err("input exceeds byte limit".into());
     }
@@ -25,7 +27,9 @@ fn run() -> Result<(), String> {
     let contract = StructuredContract::compile(&schema).map_err(|e| e.to_string())?;
     if args.len() == 2 {
         let output = read(Path::new(&args[1]), MAX_OUTPUT_BYTES)?;
-        contract.validate_output(&output).map_err(|e| e.to_string())?;
+        contract
+            .validate_output(&output)
+            .map_err(|e| e.to_string())?;
         println!("Complete JSON matches supported schema (not a security or inference receipt)");
     } else {
         print!("{}", contract.gbnf());

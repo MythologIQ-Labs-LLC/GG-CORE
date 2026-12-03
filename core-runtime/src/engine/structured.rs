@@ -125,17 +125,27 @@ fn parse_object(
     count: &mut usize,
 ) -> Result<Node, StructuredError> {
     use StructuredError::UnsupportedSchema as Invalid;
-    if !keys_are(obj, &["type", "properties", "required", "additionalProperties"])
-        || obj.get("additionalProperties") != Some(&Value::Bool(false))
+    if !keys_are(
+        obj,
+        &["type", "properties", "required", "additionalProperties"],
+    ) || obj.get("additionalProperties") != Some(&Value::Bool(false))
     {
         return Err(Invalid);
     }
-    let properties = obj.get("properties").and_then(Value::as_object).ok_or(Invalid)?;
-    let required = obj.get("required").and_then(Value::as_array).ok_or(Invalid)?;
+    let properties = obj
+        .get("properties")
+        .and_then(Value::as_object)
+        .ok_or(Invalid)?;
+    let required = obj
+        .get("required")
+        .and_then(Value::as_array)
+        .ok_or(Invalid)?;
     if properties.len() > MAX_PROPERTIES || required.len() != properties.len() {
         return Err(Invalid);
     }
-    let names: BTreeSet<&str> = required.iter().map(|v| v.as_str().ok_or(Invalid))
+    let names: BTreeSet<&str> = required
+        .iter()
+        .map(|v| v.as_str().ok_or(Invalid))
         .collect::<Result<_, _>>()?;
     if names.len() != properties.len() {
         return Err(Invalid);
@@ -152,8 +162,11 @@ fn parse_object(
 }
 
 fn safe_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 64
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
 fn parse_enum(value: &Value) -> Result<Vec<String>, StructuredError> {
@@ -178,22 +191,22 @@ impl Node {
             Self::Choice(branches) => branches.iter().any(|branch| branch.matches(value)),
             Self::Object(fields) => value.as_object().is_some_and(|obj| {
                 obj.len() == fields.len()
-                    && fields.iter().all(|(key, node)| {
-                        obj.get(key).is_some_and(|value| node.matches(value))
-                    })
+                    && fields
+                        .iter()
+                        .all(|(key, node)| obj.get(key).is_some_and(|value| node.matches(value)))
             }),
             Self::String(None) => value.is_string(),
-            Self::String(Some(values)) => value.as_str().is_some_and(|v| {
-                values.iter().any(|allowed| allowed == v)
-            }),
-            Self::Integer => value.as_i64().is_some_and(|v| {
-                v.unsigned_abs() <= 999_999_999_999_999_999
-            }),
+            Self::String(Some(values)) => value
+                .as_str()
+                .is_some_and(|v| values.iter().any(|allowed| allowed == v)),
+            Self::Integer => value
+                .as_i64()
+                .is_some_and(|v| v.unsigned_abs() <= 999_999_999_999_999_999),
             Self::Boolean => value.is_boolean(),
             Self::Null => value.is_null(),
-            Self::Array(item) => value.as_array().is_some_and(|values| {
-                values.iter().all(|v| item.matches(v))
-            }),
+            Self::Array(item) => value
+                .as_array()
+                .is_some_and(|values| values.iter().all(|v| item.matches(v))),
         }
     }
 }

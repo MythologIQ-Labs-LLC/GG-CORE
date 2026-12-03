@@ -23,16 +23,25 @@ fn rule(node: &Node, rules: &mut Vec<String>) -> String {
     let index = rules.len();
     rules.push(String::new());
     let body = match node {
-        Node::Choice(branches) => branches.iter().map(|branch| rule(branch, rules)).collect::<Vec<_>>().join(" | "),
+        Node::Choice(branches) => branches
+            .iter()
+            .map(|branch| rule(branch, rules))
+            .collect::<Vec<_>>()
+            .join(" | "),
         Node::Object(fields) if fields.is_empty() => r#""{" ws "}""#.to_owned(),
         Node::Object(fields) => {
-            let parts: Vec<_> = fields.iter().map(|(key, node)| {
-                format!(r#"{} ws ":" ws {}"#, literal(key), rule(node, rules))
-            }).collect();
+            let parts: Vec<_> = fields
+                .iter()
+                .map(|(key, node)| format!(r#"{} ws ":" ws {}"#, literal(key), rule(node, rules)))
+                .collect();
             format!(r#""{{" ws {} ws "}}""#, parts.join(r#" ws "," ws "#))
         }
         Node::String(None) => "json-string".to_owned(),
-        Node::String(Some(values)) => values.iter().map(|v| literal(v)).collect::<Vec<_>>().join(" | "),
+        Node::String(Some(values)) => values
+            .iter()
+            .map(|v| literal(v))
+            .collect::<Vec<_>>()
+            .join(" | "),
         Node::Integer => "json-integer".to_owned(),
         Node::Boolean => r#""true" | "false""#.to_owned(),
         Node::Null => r#""null""#.to_owned(),

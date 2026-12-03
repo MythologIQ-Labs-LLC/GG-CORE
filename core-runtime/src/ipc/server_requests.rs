@@ -103,8 +103,8 @@ pub(super) fn spawn_structured<W: AsyncWriteExt + Unpin + Send + 'static>(
     request: crate::ipc::protocol_structured::StructuredInferenceRequest,
     cancel: CancellationToken,
 ) {
-    use crate::ipc::protocol_structured::StructuredInferenceResponse;
     use crate::ipc::protocol::InferenceErrorCode;
+    use crate::ipc::protocol_structured::StructuredInferenceResponse;
     tokio::spawn(async move {
         let id = request.request_id;
         let response = handler.handle_structured_controlled(request, cancel).await;
@@ -113,7 +113,9 @@ pub(super) fn spawn_structured<W: AsyncWriteExt + Unpin + Send + 'static>(
             Ok(bytes) => bytes,
             Err(_) => {
                 let fallback = StructuredInferenceResponse::error(
-                    id, "structured response could not be encoded", InferenceErrorCode::ExecutionFailed,
+                    id,
+                    "structured response could not be encoded",
+                    InferenceErrorCode::ExecutionFailed,
                 );
                 match encode_message(&IpcMessage::StructuredInferenceResponse(fallback)) {
                     Ok(bytes) => bytes,

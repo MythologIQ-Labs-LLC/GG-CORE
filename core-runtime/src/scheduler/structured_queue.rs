@@ -1,10 +1,13 @@
 //! Structured unary requests share the global bounded scheduler queue.
 //! Lock order for enqueues: main -> streaming -> typed -> structured.
 
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 
-use super::{check_context, QueuedRequest, RequestQueue, ResponseRx, QueueError};
-use crate::engine::{InferenceInput, InferenceParams, structured::StructuredContract};
+use super::{check_context, QueueError, QueuedRequest, RequestQueue, ResponseRx};
+use crate::engine::{structured::StructuredContract, InferenceInput, InferenceParams};
 
 pub(in crate::scheduler) struct StructuredQueuedRequest {
     pub(in crate::scheduler) request: QueuedRequest,
@@ -27,7 +30,9 @@ impl RequestQueue {
         if params.stream || params.timeout_ms.is_none() || params.max_tokens > 4096 {
             return Err("structured requests require unary execution, a deadline and at most 4096 output tokens".into());
         }
-        InferenceInput::Text(prompt.clone()).validate().map_err(|e| e.to_string())?;
+        InferenceInput::Text(prompt.clone())
+            .validate()
+            .map_err(|e| e.to_string())?;
         check_context(&prompt, self.config.max_context_tokens).map_err(|e| e.to_string())?;
         let main = self.queue.lock().await;
         if self.is_closed() {
