@@ -148,8 +148,8 @@ pub(crate) fn trace_policy<'p>(
         quality_floor_bps: input.quality_floor_bps.unwrap_or(0),
         max_model_memory_bytes: input
             .max_model_memory_bytes
-            .or(budget_bytes)
-            .unwrap_or(u64::MAX),
+            .unwrap_or(u64::MAX)
+            .min(budget_bytes.unwrap_or(u64::MAX)),
         max_estimated_total_ms: input.max_estimated_total_ms.unwrap_or(u64::MAX),
         current_model_id: None,
         allow_resident_reroute: false,
@@ -197,7 +197,7 @@ fn daemon_offers(
     let mut offers = Vec::new();
     let mut excluded = Vec::new();
     for model in &snapshot.loaded {
-        match offer_for(snapshot, model, path) {
+        match offer_for(model, path) {
             Ok(offer) => offers.push(offer),
             Err(reason) => excluded.push(TraceExclusion {
                 model_id: &model.model_id,
@@ -209,11 +209,10 @@ fn daemon_offers(
 }
 
 /// One offer from snapshot facts. Unproven facts stay unproven.
-fn offer_for<'s>(
-    snapshot: &CapabilitySnapshot,
-    model: &'s LoadedModelCapability,
+fn offer_for(
+    model: &LoadedModelCapability,
     path: ServingPath,
-) -> Result<ModelOffer<'s>, ExclusionReason> {
+) -> Result<ModelOffer<'_>, ExclusionReason> {
     let backend = model.backend.ok_or(ExclusionReason::UnknownBackend)?;
     if !model.paths.contains(&path) {
         return Err(ExclusionReason::TaskNotServed);
@@ -223,7 +222,7 @@ fn offer_for<'s>(
         backend,
         task: path.task,
         target: path.target,
-        evidence_qualified: snapshot.qualified.contains(&path),
+        evidence_qualified: false, // Global path qualification is not instance evidence.
         custody_verified: false,
         streaming_supported: false,
         quality_bps: None,

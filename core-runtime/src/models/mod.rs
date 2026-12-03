@@ -2,15 +2,20 @@
 //!
 //! Handles model loading, registry tracking, manifest parsing, and hot-swap operations.
 
+pub mod accelerator_observation;
 pub mod artifact_preflight;
+pub mod artifact_set;
 pub mod backend_capabilities;
 pub mod backend_dispatch;
 pub mod backend_eligibility;
 pub mod backend_selection;
 pub mod capability_snapshot;
+pub mod hardware_observation;
 pub mod hardware_profile;
 pub mod manifest;
 pub mod model_selection_policy;
+pub mod selection_evidence;
+pub mod selection_workload;
 pub mod pool;
 pub mod pool_types;
 pub(crate) mod selection_trace;

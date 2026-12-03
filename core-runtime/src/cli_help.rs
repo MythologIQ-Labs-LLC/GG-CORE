@@ -30,7 +30,9 @@ SUBCOMMANDS:
                           journal beside it; never deletes history. Replay
                           boundary: archived operation IDs are released.
     select --task T [--prefer-degraded P] [--require-streaming] [--allow ID]...
-           [--json]       Explain the daemon's advisory model choice for task T
+           [--quality-floor-bps N] [--max-model-memory-bytes N]
+           [--max-estimated-total-ms N] [--json]
+                          Explain the daemon's advisory model choice for task T
                           (text_generation|embedding|classification); P is
                           fastest_eligible|prefer_ready_resident|
                           require_ready_resident. Read-only: loads nothing.

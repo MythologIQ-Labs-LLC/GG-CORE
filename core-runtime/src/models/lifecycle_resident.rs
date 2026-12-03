@@ -192,6 +192,13 @@ impl Resident {
         provenance::check(limits, self.model.as_deref(), self.guard.as_ref())
     }
 
+    /// Compare borrowed objects without creating a lease.
+    pub(super) fn matches_model(&self, model: &dyn Model) -> bool {
+        self.model
+            .as_deref()
+            .is_some_and(|resident| std::ptr::eq(resident, model))
+    }
+
     pub(super) fn clone_model(&self) -> Arc<dyn Model> {
         Arc::clone(self.model.as_ref().expect("resident model present"))
     }
