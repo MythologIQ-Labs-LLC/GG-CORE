@@ -323,9 +323,10 @@ The CLI accepts `--quality-floor-bps`, `--max-model-memory-bytes` and `--max-est
 | `task`, `target`, `preference` | The inputs the plan used (`target` is `cpu`) |
 | `cooldown_evaluated` | Always `false`: switch cooldown is not consulted |
 | `evidence_source` | `daemon_capability_snapshot` |
+| `runtime_sha256` | SHA-256 of the daemon executable file, hashed once (no-follow, exact length) on first use; `null` when it could not be hashed. Identifies the runtime build the trace came from; it is not proof of the mapped image |
 | `hardware` | `logical_cpus` and the `cpu`/`cuda`/`metal` target availability only. Live budget headroom and the CPU architecture are never reported |
 | `excluded` | Loaded models that never reached the planner, with `reason` `unknown_backend` or `task_not_served` |
-| `assessments` | One per candidate: `model_id`, `refusal` (or `null`), `estimated_total_ms` |
+| `assessments` | One per candidate: `model_id`, `custody_verified`, `refusal` (or `null`), `estimated_total_ms`. `custody_verified` is `true` only when an operator load recorded a verified source (digest and file identity) for exactly that model's current handle; embedded and FFI loads report `false`. It is reported whatever refusal takes precedence |
 | `action` | The planner's action. With the trace's fixed policy it is always `{ "refuse": "<reason>" }` |
 
 Unauthenticated callers get `error{code:401}` before any validation, and the connection closes. Invalid policy on an authenticated session gets `error{code:400}` and the connection stays open. A client-sent `selection_trace_response` is refused with `error{code:400}`, and nothing is ingested. When a future evidence registry lets candidates reach the memory-headroom checks, the `over_hardware_headroom` and `hardware_headroom_unknown` refusals would reveal shared-budget occupancy. That disclosure must be re-reviewed before such a registry ships.
