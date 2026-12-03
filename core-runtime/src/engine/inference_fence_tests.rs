@@ -163,3 +163,21 @@ async fn blocking_admission_is_bounded_by_its_stop_check() {
         .expect("joined")
         .expect("admitted once unfenced");
 }
+
+#[cfg(all(feature = "gguf", feature = "advanced"))]
+#[tokio::test]
+async fn optional_draft_admission_counts_leases_and_never_waits_on_fence() {
+    let engine = engine_with_stub().await;
+    let draft = engine.try_admit_draft("m").await.expect("draft lease");
+    let (fence, count) = engine.fence_admissions("m").await.expect("fenced");
+    assert_eq!(count, 2);
+    drop(draft);
+    let miss = tokio::time::timeout(Duration::from_millis(100), engine.try_admit_draft("m"))
+        .await
+        .expect("optional draft must not wait for fence");
+    assert!(miss.is_none());
+    assert_eq!(engine.strong_count("m").await, Some(1));
+    drop(fence);
+    assert!(engine.try_admit_draft("m").await.is_some());
+    assert!(engine.try_admit_draft("absent").await.is_none());
+}

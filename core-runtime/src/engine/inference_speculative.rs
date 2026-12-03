@@ -59,7 +59,7 @@ impl InferenceEngine {
         }
         let target_gen = target_model.as_any().downcast_ref::<GgufGenerator>()?;
         let draft_model = match self.draft_pairs.read().await.get(target_id).cloned() {
-            Some(draft_id) => self.get_model(&draft_id).await.ok(),
+            Some(draft_id) => self.try_admit_draft(&draft_id).await,
             None => None,
         };
         Some(

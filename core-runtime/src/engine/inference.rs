@@ -185,9 +185,9 @@ impl InferenceEngine {
     }
 
     /// Look up a model by ID, cloning the Arc (drops the read lock), without
-    /// honouring an admission fence: for inspection and the optional
-    /// speculative draft. Requests take their lease through `admit`, which
-    /// waits while the model is fenced for a drain-before-unload switch.
+    /// honouring an admission fence: for inspection only. Requests take
+    /// their lease through `admit` or the optional draft admission, which
+    /// respect fences during a drain-before-unload switch.
     async fn get_model(&self, model_id: &str) -> Result<Arc<dyn Model>, InferenceError> {
         let models = self.models.read().await;
         models
