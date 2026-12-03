@@ -3,18 +3,20 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 MODULE = Path(__file__).with_name("gguf_cuda_hidden_device_gate.py")
 SPEC = importlib.util.spec_from_file_location("cuda_hidden_device_gate", MODULE)
 gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
 
 ONE_PASS = (
-    "running 1 test\n"
-    "test cuda_build_without_a_visible_device_refuses_offload_but_serves_cpu ... ok\n"
+    "running 2 tests\n"
+    "test cuda_build_without_a_visible_device_refuses_offload_but_serves_cpu ... {marker}\nok\n"
     "test common::fixture_integrity_tests::pinned_fixture_check_rejects_wrong_bytes_and_wrong_hash ... ok\n"
     "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
 )
@@ -22,7 +24,7 @@ ONE_PASS = (
 
 class EvidencePassTests(unittest.TestCase):
     def test_real_marker_and_one_executed_test(self):
-        self.assertTrue(gate.evidence_pass(gate.PASS_MARKER + "\n" + ONE_PASS, 0))
+        self.assertTrue(gate.evidence_pass(ONE_PASS.format(marker=gate.PASS_MARKER), 0))
 
     def test_one_pass_without_fixture_regression_is_refused(self):
         old = (
@@ -41,12 +43,11 @@ class EvidencePassTests(unittest.TestCase):
         self.assertFalse(gate.evidence_pass(fake, 0))
 
     def test_successful_exit_without_marker_is_not_qualified(self):
-        self.assertFalse(gate.evidence_pass(ONE_PASS, 0))
+        self.assertFalse(gate.evidence_pass(ONE_PASS.format(marker=""), 0))
 
     def test_conditional_skip_cannot_be_counted_as_pass(self):
         skipped = (
-            "GPUQUAL hidden_device.qual_status=NOT_QUALIFIED (opt-in missing)\n"
-            + ONE_PASS
+            ONE_PASS.format(marker="GPUQUAL hidden_device.qual_status=NOT_QUALIFIED (opt-in missing)")
         )
         self.assertFalse(gate.evidence_pass(skipped, 0))
 
@@ -58,8 +59,8 @@ class EvidencePassTests(unittest.TestCase):
         self.assertFalse(gate.evidence_pass(log, 0))
 
     def test_failure_or_abort_cannot_pass(self):
-        self.assertFalse(gate.evidence_pass(gate.PASS_MARKER + "\n" + ONE_PASS, 101))
-        self.assertFalse(gate.evidence_pass(gate.PASS_MARKER + "\n" + ONE_PASS, 127))
+        self.assertFalse(gate.evidence_pass(ONE_PASS.format(marker=gate.PASS_MARKER), 101))
+        self.assertFalse(gate.evidence_pass(ONE_PASS.format(marker=gate.PASS_MARKER), 127))
 
     def test_unexpected_extra_ignored_test_does_not_pass(self):
         log = (
@@ -141,7 +142,7 @@ class ExactHiddenDeviceExecution(unittest.TestCase):
                     })
                     return subprocess.CompletedProcess(cmd, 0, stdout=event + "\n")
                 self.assertEqual(Path(cmd[0]), exe.resolve())
-                kwargs["stdout"].write(gate.PASS_MARKER + "\n" + ONE_PASS)
+                kwargs["stdout"].write(ONE_PASS.format(marker=gate.PASS_MARKER))
                 if mutate:
                     exe.write_bytes(b"tampered-after-hash")
                 return subprocess.CompletedProcess(cmd, 0)

@@ -1,53 +1,6 @@
 //! Offload refusal tests (#216).
 
-use super::require_offload_device;
 use crate::engine::InferenceError;
-
-#[test]
-fn zero_layers_never_requires_a_device() {
-    assert!(require_offload_device(0, false).is_ok());
-    assert!(require_offload_device(0, true).is_ok());
-}
-
-#[test]
-fn nonzero_layers_without_a_device_are_refused() {
-    for layers in [1, 33, i32::MAX as u32] {
-        match require_offload_device(layers, false) {
-            Err(InferenceError::ModelError(m)) => assert!(m.contains("refusing CPU fallback")),
-            other => panic!("expected refusal for {layers}, got {other:?}"),
-        }
-    }
-}
-
-#[test]
-fn nonzero_layers_with_a_device_are_allowed() {
-    assert!(require_offload_device(33, true).is_ok());
-}
-
-#[test]
-fn gpu_capability_flag_alone_does_not_prove_local_device() {
-    use llama_cpp_2::LlamaBackendDeviceType as DeviceType;
-
-    // General backend support can be true without a registered GPU (e.g. RPC).
-    assert!(!super::has_registered_gpu(true, &[]));
-    assert!(!super::has_registered_gpu(
-        true,
-        &[
-            DeviceType::Cpu,
-            DeviceType::Accelerator,
-            DeviceType::Unknown,
-        ]
-    ));
-    assert!(!super::has_registered_gpu(false, &[DeviceType::Gpu]));
-    assert!(super::has_registered_gpu(
-        true,
-        &[DeviceType::Cpu, DeviceType::Gpu]
-    ));
-    assert!(super::has_registered_gpu(
-        true,
-        &[DeviceType::IntegratedGpu]
-    ));
-}
 
 /// A CPU-only build must refuse an in-process offload request before any
 /// model file is opened, rather than silently running on the CPU.
@@ -168,4 +121,38 @@ fn direct_out_of_range_offload_refuses_before_model_access() {
         Err(other) => panic!("wrong refusal: {other:?}"),
         Ok(_) => panic!("out-of-range GPU layers accepted"),
     }
+}
+
+#[test]
+fn aggregate_pool_demand_rejects_overflow_and_unknown_estimates() {
+    use super::pool_demand;
+
+    assert_eq!(pool_demand(true, GIB, 3).unwrap(), Some(3 * GIB));
+    for (bytes, count) in [(0, 1), (usize::MAX, 1), (usize::MAX / 2 + 1, 2)] {
+        assert!(pool_demand(true, bytes, count).is_err());
+    }
+}
+
+#[test]
+fn aggregate_pool_preflight_refuses_before_partial_allocation() {
+    let device = [(3 * GIB, 8 * GIB)];
+    let demand = super::pool_demand(true, GIB, 3).unwrap().unwrap();
+    assert!(super::admit_gpu_working_set(GIB, &device).is_ok());
+    assert!(super::admit_gpu_working_set(demand, &device).is_err());
+    assert!(super::admit_gpu_working_set(demand, &[(4 * GIB, 8 * GIB)]).is_ok());
+}
+
+#[test]
+fn cpu_and_empty_gpu_pools_bypass_device_sampling() {
+    use super::super::working_memory::ContextShape;
+    let cpu = ContextShape::new(1024);
+    let gpu = ContextShape {
+        gpu_offload: true,
+        ..cpu
+    };
+    assert_eq!(super::pool_demand(false, usize::MAX, 3).unwrap(), None);
+    assert_eq!(super::pool_demand(true, usize::MAX, 0).unwrap(), None);
+    // Invalid/absent estimate cannot reach native device sampling here.
+    assert!(super::preflight_pool(&cpu, usize::MAX, 3).is_ok());
+    assert!(super::preflight_pool(&gpu, usize::MAX, 0).is_ok());
 }

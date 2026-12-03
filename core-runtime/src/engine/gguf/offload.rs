@@ -10,16 +10,16 @@
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use llama_cpp_2::{
-    list_llama_ggml_backend_devices, llama_backend::LlamaBackend, LlamaBackendDeviceType,
-};
-
-use llama_cpp_2::model::{params::LlamaModelParams, LlamaModel};
+use llama_cpp_2::llama_backend::LlamaBackend;
+use llama_cpp_2::model::LlamaModel;
 
 use crate::engine::InferenceError;
 
 use super::working_memory::{shape_for, ContextShape};
 use super::GgufConfig;
+
+#[path = "offload_devices.rs"]
+mod devices;
 
 /// Validate direct embedding/FFI requests before native backend initialization.
 pub(super) fn validate_request(n_gpu_layers: u32, compiled: bool) -> Result<(), InferenceError> {
@@ -63,8 +63,7 @@ pub(super) fn load_weights(
     let _allocation = (config.n_gpu_layers > 0)
         .then(lock_gpu_allocation)
         .transpose()?;
-    check(backend, config.n_gpu_layers)?;
-    let params = LlamaModelParams::default().with_n_gpu_layers(config.n_gpu_layers);
+    let params = devices::model_params(backend, config.n_gpu_layers)?;
     let model = LlamaModel::load_from_file(backend, path, &params)
         .map_err(|e| InferenceError::ModelError(format!("load: {e}")))?;
     let (mut shape, bytes) = shape_for(&model, config.n_ctx);
@@ -89,50 +88,40 @@ pub(super) fn admit_context(
     Ok(Some(guard))
 }
 
-/// Refuse a non-zero offload request when no GPU device is present.
-pub(super) fn require_offload_device(
-    n_gpu_layers: u32,
-    device_present: bool,
+/// Total initial pool demand; CPU and intentionally empty pools need no GPU check.
+fn pool_demand(
+    gpu_offload: bool,
+    slot_bytes: usize,
+    capacity: usize,
+) -> Result<Option<usize>, InferenceError> {
+    if !gpu_offload || capacity == 0 {
+        return Ok(None);
+    }
+    if slot_bytes == 0 || slot_bytes == usize::MAX {
+        return Err(InferenceError::ModelError(
+            "unbounded GPU pool slot demand".into(),
+        ));
+    }
+    slot_bytes
+        .checked_mul(capacity)
+        .filter(|bytes| *bytes != usize::MAX)
+        .map(Some)
+        .ok_or_else(|| InferenceError::ModelError("GPU pool demand overflow".into()))
+}
+
+/// Refuse an already-oversubscribed initial pool before creating its first slot.
+/// The snapshot is advisory after releasing the guard; each actual allocation
+/// still takes its own guard and checks fresh device capacity.
+pub(super) fn preflight_pool(
+    shape: &ContextShape,
+    slot_bytes: usize,
+    capacity: usize,
 ) -> Result<(), InferenceError> {
-    if n_gpu_layers == 0 || device_present {
-        return Ok(());
+    if let Some(bytes) = pool_demand(shape.gpu_offload, slot_bytes, capacity)? {
+        let _guard = lock_gpu_allocation()?;
+        check_context_memory(bytes)?;
     }
-    Err(InferenceError::ModelError(format!(
-        "GPU offload of {n_gpu_layers} layers requested, but llama.cpp has no GPU device; \
-         refusing CPU fallback"
-    )))
-}
-
-/// A compiled GPU/RPC-capable backend is not proof of a registered local GPU.
-/// llama.cpp can report GPU offload support through RPC alone; this local
-/// CUDA/Metal offload path must see a native GPU or integrated GPU device.
-fn has_registered_gpu(
-    backend_supports_offload: bool,
-    device_types: &[LlamaBackendDeviceType],
-) -> bool {
-    backend_supports_offload
-        && device_types.iter().any(|kind| {
-            matches!(
-                kind,
-                LlamaBackendDeviceType::Gpu | LlamaBackendDeviceType::IntegratedGpu
-            )
-        })
-}
-
-/// Check a load request against the process backend's registered devices.
-/// Reject unsupported requests before opening/loading the GGUF model file.
-pub(super) fn check(backend: &LlamaBackend, n_gpu_layers: u32) -> Result<(), InferenceError> {
-    if n_gpu_layers == 0 {
-        return Ok(());
-    }
-    let types: Vec<_> = list_llama_ggml_backend_devices()
-        .into_iter()
-        .map(|device| device.device_type)
-        .collect();
-    require_offload_device(
-        n_gpu_layers,
-        has_registered_gpu(backend.supports_gpu_offload(), &types),
-    )
+    Ok(())
 }
 
 /// One process-wide critical section for GG-CORE-owned native GPU allocations.
@@ -157,23 +146,14 @@ const GPU_HEADROOM_FRACTION: usize = 10;
 
 /// Check GPU context demand before llama.cpp creates the KV/compute buffers.
 ///
-/// The default llama.cpp device list can select any visible GPU. Until the
-/// selected model's device mapping is separately attested, conservatively
+/// Model placement is restricted to the local registry allowlist. Until the
+/// selected model's exact device mapping is separately attested, conservatively
 /// require the full working set to fit on *each* eligible GPU. This also
 /// refuses drivers reporting unknown or inconsistent dedicated-memory data.
 /// This is a pre-allocation safety gate, not a promise that external processes
 /// cannot change free memory between sampling and allocation.
 pub(super) fn check_context_memory(required_bytes: usize) -> Result<(), InferenceError> {
-    let eligible: Vec<_> = list_llama_ggml_backend_devices()
-        .into_iter()
-        .filter(|dev| {
-            matches!(
-                dev.device_type,
-                LlamaBackendDeviceType::Gpu | LlamaBackendDeviceType::IntegratedGpu
-            )
-        })
-        .map(|dev| (dev.memory_free, dev.memory_total))
-        .collect();
+    let eligible = devices::memory_snapshot()?;
     admit_gpu_working_set(required_bytes, &eligible)
 }
 

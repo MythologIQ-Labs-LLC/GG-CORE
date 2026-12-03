@@ -14,6 +14,7 @@ import sys
 import time
 
 import gguf_cuda_hidden_device_gate as common
+from gpu_receipt import executed_tests_pass
 
 FIXTURE_BYTES = 491_400_032
 FIXTURE_TEST = "common::fixture_integrity_tests::pinned_fixture_check_rejects_wrong_bytes_and_wrong_hash"
@@ -32,11 +33,12 @@ GPU_MARKERS = (
     "GPUQUAL perf.gpu.run0.tokens=",
     "GPUQUAL cancel.stop_observed=true",
     "GPUQUAL vram.telemetry=AGGREGATE_DEVICE_ONLY",
+    "GPUQUAL concurrent.prepared_slots=3",
     "GPUQUAL concurrent.round0.matches_serial=true",
     "GPUQUAL concurrent.round1.matches_serial=true",
     "GPUQUAL concurrent.round2.matches_serial=true",
-    "GPUQUAL correctness.release_qualification=NOT_QUALIFIED",
-    "GPUQUAL vram.release_qualification=NOT_QUALIFIED",
+    "GPUQUAL correctness.release_qualification=NOT_QUALIFIED (tolerance not approved)",
+    "GPUQUAL vram.release_qualification=NOT_QUALIFIED (no process attribution or approved recovery bound)",
 )
 OOM_MARKERS = ("GPUQUAL oom.refusal=PASS",)
 UUID = re.compile(r"GPU-[0-9A-Za-z-]{8,}")
@@ -59,16 +61,6 @@ def pinned_gpu_information(output, uuid, memory_mib):
         raise RuntimeError("GPU model/driver identity missing")
     return dict(uuid=uuid, model=fields[1], memory_mib=actual_mib,
                 driver_version=fields[3])
-
-
-def executed_tests_pass(log, returncode, names, markers):
-    lines = log.splitlines()
-    summary = f"test result: ok. {len(names)} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;"
-    return (returncode == 0
-            and sum(summary in line for line in lines) == 1
-            and all(any(f"test {name} ... ok" in line for line in lines) for name in names)
-            and all(any(marker in line for line in lines) for marker in markers))
-
 
 
 # One authoritative artifact selector is shared with the hidden-device gate.
