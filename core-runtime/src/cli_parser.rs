@@ -14,6 +14,7 @@ COMMANDS:
     infer        Run inference on a model (supports streaming)
     embed        Typed embedding over authenticated IPC (--model ID --text T ...)
     classify     Typed text classification over authenticated IPC (--model ID --text T)
+    structured   Schema-constrained generation over authenticated IPC
     health       Full health check (exit 0 if healthy, 1 if unhealthy)
     live         Liveness probe for Kubernetes (exit 0 if alive)
     ready        Readiness probe for Kubernetes (exit 0 if ready)
@@ -68,6 +69,7 @@ pub fn print_command_help(command: &str) {
         "ready" | "readiness" => print_ready_help(),
         "status" => print_status_help(),
         "infer" => print_infer_help(),
+        "structured" => gg_core::cli::structured_cmd::print_help(),
         "verify" => print_verify_help(),
         "models" => print_models_help(),
         "config" => print_config_help(),
