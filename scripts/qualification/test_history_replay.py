@@ -1,7 +1,8 @@
 import subprocess
 import unittest
 from pathlib import Path
-from history_replay import REFUSAL, ReplayError, assert_case, exercise, QUOTED, SPOOFED
+from history_replay import (REFUSAL, ReplayError, assert_case, exercise, serve_path, QUOTED,
+                            SPOOFED)
 
 
 def result(code, out=b'', err=b''):
@@ -40,6 +41,13 @@ class ReplayTests(unittest.TestCase):
     def test_stops_when_guard_is_missing(self):
         with self.assertRaisesRegex(ReplayError, 'quoted-history-refusal-not-proven'):
             exercise(Path('fixture'), {}, lambda *args: result(0, b'Answer'))
+
+    def test_serve_path_is_base_relative_and_confined(self):
+        base = Path('stage').resolve()
+        self.assertEqual(serve_path(base / 'gg-core-cli.exe', base / 'models' / 'r.gguf'),
+                         'models/r.gguf')
+        with self.assertRaisesRegex(ReplayError, 'model-outside-daemon-base'):
+            serve_path(base / 'gg-core-cli.exe', base.parent / 'elsewhere.gguf')
 
 
 if __name__ == '__main__':

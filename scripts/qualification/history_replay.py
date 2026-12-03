@@ -82,6 +82,18 @@ def ready(binary, env, daemon):
     raise ReplayError('readiness-timeout')
 
 
+def serve_path(binary, model):
+    """Model path relative to the daemon base (the binary's directory).
+
+    The loader confines models to base-relative paths and refuses absolute
+    ones, so the fixture must be staged inside the base.
+    """
+    try:
+        return model.resolve().relative_to(binary.parent.resolve()).as_posix()
+    except ValueError as exc:
+        raise ReplayError('model-outside-daemon-base') from exc
+
+
 def run_replay(binary, model, sha, source):
     if not re.fullmatch(r'[0-9a-f]{64}', sha) or not re.fullmatch(r'[0-9a-f]{40}', source):
         raise ReplayError('invalid-identity')
@@ -99,7 +111,8 @@ def run_replay(binary, model, sha, source):
     with tempfile.TemporaryDirectory(prefix='gg186-') as temp:
         env['GG_CORE_SOCKET_PATH'] = (r'\\.\pipe\gg186-' + secrets.token_hex(16)
                                      if os.name == 'nt' else str(Path(temp) / 'gg-core.sock'))
-        daemon = subprocess.Popen([str(binary), 'serve', '--model', str(model), '--model-id', MODEL_ID],
+        daemon = subprocess.Popen([str(binary), 'serve', '--model', serve_path(binary, model),
+                                   '--model-id', MODEL_ID],
                                   cwd=binary.parent, env=env, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL)
         try:
