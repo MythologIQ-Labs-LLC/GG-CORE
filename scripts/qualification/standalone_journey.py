@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Integrated standalone operator journey through the packaged CLI (#161, C2).
 
-serve, infer/stream, concurrency, client-abort reclaim, auth/path refusals, typed ONNX,
-A->B->A switch, hard kill + restart, persisted status, reused-operation refusal. Offline,
+serve, infer/stream, concurrency, client-abort reclaim, auth/path refusals, typed ONNX
+embed/classify, A->B->A switch, hard kill + restart, persisted status, reused-operation
+refusal, GGUF->ONNX->GGUF cross-backend switch. Offline,
 hash-pinned inputs; redacted receipt (codes only). Missing optional fixture = NOT_RUN.
 """
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,39 +17,14 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 import journey_cli as cli
+import journey_typed as typed
+from journey_spec import verify_spec
 from journey_cli import JourneyError
 
 SEQUENCE = ("identity", "ready", "probes", "infer", "stream", "concurrency", "abort_reclaim",
-            "auth_refusals", "path_refusals", "typed_onnx", "switch_forward", "switch_back",
-            "restart_status", "reused_operation")
-
-
-def sha256_file(path):
-    digest = hashlib.sha256()
-    with path.open("rb") as data:
-        for chunk in iter(lambda: data.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def pinned(stage, rel, digest):
-    path = (stage / rel).resolve(strict=True)
-    if not path.is_relative_to(stage.resolve()) or not path.is_file():
-        raise JourneyError("input-outside-stage")
-    if sha256_file(path) != digest:
-        raise JourneyError("input-sha-mismatch")
-    return path
-
-
-def verify_spec(spec, stage):
-    binary = pinned(stage, spec["binary"], spec["binary_sha256"])
-    for key in ("model_a", "model_b"):
-        pinned(stage, spec[key]["path"], spec[key]["sha256"])
-    onnx = spec.get("onnx_embedding")
-    if onnx:
-        for k in ("path", "manifest"):
-            pinned(stage, onnx[k], onnx[k + "_sha256"])
-    return binary
+            "auth_refusals", "path_refusals", "typed_onnx", "typed_classify", "switch_forward",
+            "switch_back", "restart_status", "reused_operation", "switch_to_onnx",
+            "switch_from_onnx")
 
 
 class Journey:
@@ -122,18 +97,16 @@ class Journey:
             raise JourneyError("refused-load-changed-registry")
 
     def typed_onnx(self):
-        onnx = self.spec.get("onnx_embedding")
-        if not onnx:
-            return "NOT_RUN:no-onnx-fixture"
-        args = ["models", "load", onnx["path"], "--id", onnx["id"]]
-        if cli.invoke(self.binary, self.env, args, timeout=300).returncode != 0:
-            raise JourneyError("onnx-load-refused")
-        out = cli.invoke(self.binary, self.env, ["embed", "--model", onnx["id"], "--text", "x"])
-        reply = json.loads(out.stdout) if out.returncode == 0 else {}
-        if reply.get("dimensions") != onnx["dimensions"] or len(reply.get("vector", [])) != onnx["dimensions"]:
-            raise JourneyError("embedding-shape")
-        if cli.invoke(self.binary, self.env, ["models", "unload", onnx["id"]], timeout=120).returncode:
-            raise JourneyError("onnx-unload-refused")
+        return typed.typed_onnx(self)
+
+    def typed_classify(self):
+        return typed.typed_classify(self)
+
+    def switch_to_onnx(self):
+        return typed.switch_to_onnx(self)
+
+    def switch_from_onnx(self):
+        return typed.switch_from_onnx(self)
 
     def switch(self, src, dst, key):
         handle = cli.list_models(self.binary, self.env)[src["id"]][0]
@@ -172,19 +145,22 @@ class Journey:
                                                 stream=True),
             "concurrency": self.concurrency, "abort_reclaim": self.abort_reclaim,
             "auth_refusals": self.auth_refusals, "path_refusals": self.path_refusals,
-            "typed_onnx": self.typed_onnx,
+            "typed_onnx": self.typed_onnx, "typed_classify": self.typed_classify,
             "switch_forward": lambda: self.switch(self.a, self.b, "forward"),
             "switch_back": lambda: self.switch(self.b, self.a, "back"),
             "restart_status": self.restart_status, "reused_operation": self.reused_operation,
+            "switch_to_onnx": self.switch_to_onnx, "switch_from_onnx": self.switch_from_onnx,
         }
-        needs = {"switch_back": "switch_forward", "restart_status": "switch_back",
-                 "reused_operation": "restart_status"}
+        needs = {"switch_back": ("switch_forward",), "restart_status": ("switch_back",),
+                 "reused_operation": ("restart_status",),
+                 "switch_to_onnx": ("reused_operation", "typed_onnx"),
+                 "switch_from_onnx": ("switch_to_onnx",)}
         for name in SEQUENCE:
-            blocked = needs.get(name)
+            blocked = [d for d in needs.get(name, ()) if self.results.get(d) != "PASS"]
             if name != "identity" and self.results.get("ready", "PASS") != "PASS":
                 self.results[name] = "NOT_RUN:daemon-not-ready"
-            elif blocked and self.results.get(blocked) != "PASS":
-                self.results[name] = "NOT_RUN:needs-" + blocked
+            elif blocked:
+                self.results[name] = "NOT_RUN:needs-" + blocked[0]
             else:
                 self.run(name, steps[name])
         return self.results

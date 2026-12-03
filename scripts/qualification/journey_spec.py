@@ -1,0 +1,32 @@
+"""Hash-pinned journey inputs (#161): every file must sit inside the stage."""
+import hashlib
+
+from journey_cli import JourneyError
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as data:
+        for chunk in iter(lambda: data.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def pinned(stage, rel, digest):
+    path = (stage / rel).resolve(strict=True)
+    if not path.is_relative_to(stage.resolve()) or not path.is_file():
+        raise JourneyError("input-outside-stage")
+    if sha256_file(path) != digest:
+        raise JourneyError("input-sha-mismatch")
+    return path
+
+
+def verify_spec(spec, stage):
+    binary = pinned(stage, spec["binary"], spec["binary_sha256"])
+    for key in ("model_a", "model_b"):
+        pinned(stage, spec[key]["path"], spec[key]["sha256"])
+    for key in ("onnx_embedding", "onnx_classifier"):
+        fixture = spec.get(key)
+        for k in ("path", "manifest") if fixture else ():
+            pinned(stage, fixture[k], fixture[k + "_sha256"])
+    return binary
