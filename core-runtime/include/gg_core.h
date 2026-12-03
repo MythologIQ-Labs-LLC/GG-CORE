@@ -51,13 +51,19 @@ constexpr static const uintptr_t MIN_DEFAULT_TOTAL_MEMORY = (((2 * 1024) * 1024)
 /// Tokens stored per page (vLLM standard).
 constexpr static const uintptr_t PAGE_TOKENS = 16;
 
+constexpr static const uintptr_t MAX_ARTIFACT_MANIFEST_BYTES = 1048576;
+
 /// Version of this additive metadata representation, not IPC protocol V1.
 constexpr static const uint16_t CAPABILITY_SCHEMA_VERSION = 1;
 
 constexpr static const uint16_t HARDWARE_PROFILE_SCHEMA_VERSION = 1;
 
+constexpr static const uintptr_t MAX_CATALOG_BYTES = 1048576;
+
 /// Version of the trace JSON shape, not the IPC protocol version.
 constexpr static const uint16_t SELECTION_TRACE_SCHEMA_VERSION = 1;
+
+constexpr static const uintptr_t MAX_WORKLOAD_BYTES = 65536;
 
 /// Maximum history entries per model (default).
 constexpr static const uintptr_t DEFAULT_MAX_HISTORY = 10;
