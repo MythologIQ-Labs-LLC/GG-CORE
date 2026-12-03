@@ -7,6 +7,8 @@
 //! 4. lease drop: verified reset and return, or discard and refill.
 //!
 //! A native decode/batch error taints the lease (KV integrity unknown).
+//! A slot may hold KV kept for prefix reuse (`prepared_context_reuse.rs`);
+//! unscoped requests clear it first (`PreparedContext::ensure_clean`).
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -15,11 +17,12 @@ use std::time::Duration;
 use llama_cpp_2::context::LlamaContext;
 
 use super::backend::LlamaBackendInner;
-use super::context_pool::{PoolError, PoolStatus};
+use super::context_pool::{Lease, PoolError, PoolStatus};
 use super::context_refill::{prepare, PreparedPool};
 use super::generator::GgufGenerator;
 use super::prefill::StopCheck;
 use super::prepared_context::PreparedContext;
+use super::prepared_context_prefix::ReuseScope;
 use super::stop_observe::{setup_stop, stopped, Phase};
 use crate::engine::{FinishReason, GenerationResult, InferenceConfig, InferenceError};
 use crate::security::stream_sanitizer::StreamSanitizer;
@@ -130,48 +133,62 @@ impl GgufGenerator {
         Ok(())
     }
 
-    /// Lease, run `f` on the leased context, then return or discard it.
-    /// `Ok(None)`: stopped before any execution (S3 phase `setup`).
+    /// Lease, run `f` on the leased (clean) context, then return or
+    /// discard it. `Ok(None)`: stopped before any execution (S3 `setup`).
     fn with_lease<R>(
         &self,
         stop: StopCheck<'_>,
         f: impl FnOnce(&LlamaBackendInner, &mut LlamaContext<'_>) -> Result<R, InferenceError>,
     ) -> Result<Option<R>, InferenceError> {
-        let inner = self.loaded()?;
-        if setup_stop(stop) {
+        let Some(mut lease) = self.lease_bound(stop, MAX_LEASE_WAIT, None)? else {
             return Ok(None);
-        }
-        let prepared = self.pool.get().ok_or_else(|| {
-            InferenceError::ModelError("GGUF contexts were not prepared for this model".into())
-        })?;
-        let never = || false;
-        let check: &dyn Fn() -> bool = match stop {
-            Some(s) => s,
-            None => &never,
         };
-        let mut lease = match prepared.pool().lease(check, MAX_LEASE_WAIT) {
-            Ok(lease) => lease,
-            Err(PoolError::Stopped) => {
-                // S3 for a stop seen while waiting: phase setup, no decode.
-                let _ = stopped(stop, Phase::Setup, 0, 0);
-                return Ok(None);
-            }
-            Err(e) => return Err(no_context(e, prepared.pool().status())),
-        };
-        if !lease.get_mut().bound_to(inner) {
+        if let Err(reason) = lease.get_mut().ensure_clean() {
             lease.taint();
-            return Err(InferenceError::ModelError(
-                "prepared context bound to another model instance".into(),
-            ));
+            return Err(InferenceError::ModelError(format!(
+                "prepared context could not be cleared: {reason}"
+            )));
         }
-        #[cfg(test)]
-        test_hooks::after_lease();
         let result = lease.get_mut().with(f);
         if result.as_ref().is_err_and(is_native_error) {
             lease.taint();
         }
         drop(lease);
         result.map(Some)
+    }
+
+    /// Lease a context bound to this instance (cancel-aware, up to
+    /// `max_wait`), preferring a slot whose kept KV belongs to `scope`. The
+    /// lease may hold kept KV: callers either reuse it under the same scope
+    /// or call `ensure_clean`. `Ok(None)`: stopped first (S3 phase `setup`).
+    pub(super) fn lease_bound(
+        &self,
+        stop: StopCheck<'_>,
+        max_wait: Duration,
+        scope: Option<&ReuseScope>,
+    ) -> Result<Option<Lease<'_, PreparedContext>>, InferenceError> {
+        self.loaded()?;
+        if setup_stop(stop) {
+            return Ok(None);
+        }
+        let never = || false;
+        let check: &dyn Fn() -> bool = match stop {
+            Some(s) => s,
+            None => &never,
+        };
+        match self.acquire(check, max_wait, scope) {
+            Err(LeaseMiss::Pool(PoolError::Stopped)) => {
+                // S3 for a stop seen while waiting: phase setup, no decode.
+                let _ = stopped(stop, Phase::Setup, 0, 0);
+                Ok(None)
+            }
+            Err(miss) => Err(miss.into_error()),
+            Ok(lease) => {
+                #[cfg(test)]
+                test_hooks::after_lease();
+                Ok(Some(lease))
+            }
+        }
     }
 }
 
@@ -183,7 +200,7 @@ fn no_context(error: PoolError, status: PoolStatus) -> InferenceError {
 }
 
 /// Native failures whose KV effect is unknown (`decode:` / `batch:`).
-fn is_native_error(e: &InferenceError) -> bool {
+pub(super) fn is_native_error(e: &InferenceError) -> bool {
     matches!(e, InferenceError::ModelError(m) if m.starts_with("decode:") || m.starts_with("batch:"))
 }
 
@@ -207,6 +224,10 @@ pub(crate) mod test_hooks {
         }
     }
 }
+
+#[path = "generator_pool_lease.rs"]
+mod lease;
+use lease::LeaseMiss;
 
 #[cfg(test)]
 #[path = "generator_pool_real_tests.rs"]
