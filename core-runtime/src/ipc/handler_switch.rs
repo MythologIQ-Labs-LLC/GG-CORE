@@ -4,8 +4,9 @@
 //! coordinator's operator authority. A switch is detached from its caller,
 //! but the bounded, authenticated journal makes retries read-only.
 //! A successful registration is explicitly "loaded_unverified", NOT ready.
-//! The release policy is always the approved baseline (S9: drain before
-//! unload is not selectable from IPC, the CLI, config or the environment).
+//! The release policy is always drain before unload (S9 owner decision
+//! 2026-12-02); it is not selectable from IPC, the CLI, config or the
+//! environment.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,7 +21,7 @@ use crate::models::transition::{
 };
 
 /// The coordinator request for a wire request. Always
-/// `ReleasePolicy::UnloadThenWait` (via `ColdSwitchRequest::operator`).
+/// `ReleasePolicy::DrainBeforeUnload` (via `ColdSwitchRequest::operator`).
 pub(super) fn cold_switch_request(request: &ModelSwitchRequest) -> ColdSwitchRequest {
     ColdSwitchRequest::operator(
         request.from_id.clone(),

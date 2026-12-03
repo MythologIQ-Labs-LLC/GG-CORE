@@ -127,12 +127,13 @@ async fn run_status(socket_path: &str, args: StatusArgs) -> i32 {
     report(poll::until_terminal(socket_path, status, budget).await)
 }
 
-/// Total client wait for a switch: the release wait twice (A, and B on a
-/// rollback) plus two model loads (B, then A on a rollback) and slack.
+/// Total client wait for a switch: the wait three times (drain A, release
+/// A, and release B on a rollback) plus two model loads (B, then A on a
+/// rollback) and slack.
 pub fn switch_poll_budget(wait_ms: u64) -> Duration {
     let load = crate::cli::models_lifecycle_cmd::LOAD_RESPONSE_TIMEOUT;
     let wait = Duration::from_millis(wait_ms.min(MAX_SWITCH_WAIT_MS));
-    wait * 2 + load * 2 + Duration::from_secs(30)
+    wait * 3 + load * 2 + Duration::from_secs(30)
 }
 
 /// Print the status and return its exit code; `Err` is already a code.

@@ -6,8 +6,8 @@
 //! drained switch takes the canonical unload/load path, admissions during
 //! the drain wait without leasing and then see the outcome, waiters keep
 //! their own deadline and cancellation, an aborted switch lifts the fence,
-//! and the budget is never double-charged. The baseline policy is unchanged
-//! and remains the default.
+//! and the budget is never double-charged. Drain before unload is the
+//! production default (S9 owner decision 2026-12-02).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

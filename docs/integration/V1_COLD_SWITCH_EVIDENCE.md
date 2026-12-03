@@ -1,5 +1,7 @@
 # Cold-switch coordinator: evidence (#137 / #153)
 
+> **Policy update (2026-12-02):** the owner made drain before unload (`ReleasePolicy::DrainBeforeUnload`) the production S9 policy (#137). Statements below that `UnloadThenWait` is the reachable default describe the earlier state; the original S9 FAIL under that baseline stays on record.
+
 > **Evidence provenance:** All reported tests, memory numbers and qualifications below belong to historical source `ac27fab` or its named predecessors, not to draft PR #211 or current packaged Windows GG-CORE. They do **not** establish authenticated switch IPC, current-model readiness, error-path reclamation or v1.0.0 release GO. Owner-approved #153 policy was settled later.
 
 

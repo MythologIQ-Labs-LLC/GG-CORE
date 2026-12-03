@@ -46,7 +46,8 @@ impl Rig {
             .expect("load the GGUF source");
     }
 
-    /// The operator (IPC/CLI) switch: canonical preparer, baseline policy.
+    /// The operator (IPC/CLI) switch: canonical preparer, production policy
+    /// (drain before unload).
     async fn switch(&self, from: &str, to_path: &str, to: &str) -> SwitchOutcome {
         let handle = self.lifecycle.get_handle(from).await.expect("source");
         let prep: Arc<dyn Preparer> = Arc::new(CanonicalPreparer {

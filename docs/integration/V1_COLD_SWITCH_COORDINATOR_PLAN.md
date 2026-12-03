@@ -1,5 +1,7 @@
 # Cold-switch transition coordinator: plan (#137 / #153)
 
+> **Policy update (2026-12-02):** the owner made drain before unload (`ReleasePolicy::DrainBeforeUnload`) the production S9 policy (#137). Statements below that `UnloadThenWait` is the reachable default describe the earlier state; the original S9 FAIL under that baseline stays on record.
+
 > **Current-state notice (2026-11-16):** This is a preserved historical planning/audit record from the 2026-11-13 branch, not the current implementation or a v1 release claim. The owner settled conservative cold-switch behavior on 2026-11-14 in [#153](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/153#issuecomment-6879971853). Authenticated development IPC is now under qualification in [draft PR #211](https://github.com/MythologIQ-Labs-LLC/GG-CORE/pull/211). Older statements below that policy is undecided or IPC is absent describe the *original branch*, not current source. **Readiness, installed switching and release acceptance remain unproven.**
 
 

@@ -127,14 +127,14 @@ async fn cold(rig: &Rig, from: &str, to_path: &str, to: &str) -> SwitchOutcome {
         loader: Arc::clone(&rig.loader),
         workers: 1,
     });
-    let req = ColdSwitchRequest {
-        from_id: from.into(),
-        expected_handle: handle,
-        to_path: to_path.into(),
-        to_id: to.into(),
-        release_wait: Duration::from_secs(120),
-        policy: ReleasePolicy::default(),
-    };
+    // The production operator request: drain before unload (S9 decision).
+    let req = ColdSwitchRequest::operator(
+        from.into(),
+        handle,
+        to_path.into(),
+        to.into(),
+        Duration::from_secs(120),
+    );
     join_switch(spawn_cold_switch(Arc::clone(&rig.lifecycle), prep, req).expect("authority")).await
 }
 
@@ -166,10 +166,14 @@ async fn run_pair(base: &str, a_path: &str, b_path: &str) {
     );
 
     let engine = Arc::clone(&rig.engine);
-    let in_flight = tokio::spawn(async move { ask(&engine, "a", 96).await });
+    let in_flight = tokio::spawn(async move {
+        let out = ask(&engine, "a", 96).await;
+        (out, std::time::Instant::now())
+    });
     tokio::time::sleep(Duration::from_millis(300)).await;
+    let started = std::time::Instant::now();
     let first = cold(&rig, "a", b_path, "b").await;
-    let held = in_flight.await.expect("in-flight task");
+    let (held, finished_at) = in_flight.await.expect("in-flight task");
     note(
         &pair,
         "switched_to_b",
@@ -179,12 +183,15 @@ async fn run_pair(base: &str, a_path: &str, b_path: &str) {
             held.is_ok()
         ),
     );
-    let SwitchOutcome::Switched { release_ms, .. } = first else {
+    let SwitchOutcome::Switched { .. } = first else {
         panic!("{first:?}")
     };
-    // The switch waited for the in-flight request to release A: it really
-    // was in flight when admissions closed (not finished before the unload).
-    assert!(release_ms >= 100, "release waited only {release_ms} ms");
+    // Drain before unload: the request on A was still in flight when the
+    // switch fenced admissions, and the drain let it finish on A.
+    assert!(
+        finished_at > started,
+        "the A request finished before the switch began; nothing was drained"
+    );
     assert!(
         held.is_ok(),
         "the in-flight request on A completed exactly once: {held:?}"

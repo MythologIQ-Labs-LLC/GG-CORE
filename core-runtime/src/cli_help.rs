@@ -46,7 +46,8 @@ EXIT CODES (switch, switch-status):
     1  refused (source still serving, e.g. drain timed out), or a
        protocol/auth error
     3  connection failure, or still running when the client stopped waiting
-    4  release_pending: source unloaded, target not loaded (no model serves)
+    4  release_pending: source unloaded, target not loaded (no model serves;
+       only if an earlier unloaded instance of the source is still releasing)
     5  rolled_back_unverified: target failed, source restored
     6  rollback_failed: target failed and the source was not restored
     7  unknown: verify loaded models (e.g. interrupted by a daemon restart)
