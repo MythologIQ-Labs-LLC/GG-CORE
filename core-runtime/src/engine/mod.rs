@@ -39,6 +39,7 @@ pub mod request_control;
 pub mod simd_tokenizer;
 mod streaming;
 mod streaming_bound;
+pub mod structured;
 mod tokenizer;
 
 // --- Advanced modules (requires `advanced` feature, provided by TierSynergy) ---
