@@ -43,7 +43,7 @@ llama-cpp-2 = { version = "0.1.161", optional = true }
 self_cell = { version = "1", optional = true }
 
 # CUDA support - safe CUDA bindings
-cudarc = { version = "0.12", optional = true }
+cudarc = { version = "0.19", optional = true }
 
 # Metal support for macOS (metal-rs is the primary Rust Metal crate)
 metal = { version = "0.28", optional = true }
