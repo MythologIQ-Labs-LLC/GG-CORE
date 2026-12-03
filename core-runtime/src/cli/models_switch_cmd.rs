@@ -62,10 +62,12 @@ pub fn phase_name(phase: ModelSwitchPhase) -> &'static str {
     }
 }
 
-/// Dispatch `models switch ...` / `models switch-status ...`; `rest` is the
+/// Dispatch `models switch ...`, `models switch-status ...` and the offline
+/// `models switch-journal-archive`; `rest` is the
 /// argument list after the subcommand.
 pub async fn run(subcommand: &str, rest: &[String], socket_path: &str) -> i32 {
     let message = match subcommand {
+        "switch-journal-archive" => return super::models_journal_cmd::run_archive(rest),
         "switch" => match parse_switch_args(rest) {
             Ok(args) => return run_switch(socket_path, args).await,
             Err(message) => message,

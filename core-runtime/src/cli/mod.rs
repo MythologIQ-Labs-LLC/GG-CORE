@@ -20,6 +20,7 @@ pub mod health;
 pub mod ipc_client;
 pub mod ipc_client_auth;
 pub mod models_cmd;
+pub mod models_journal_cmd;
 pub mod models_lifecycle_cmd;
 pub mod models_release_cmd;
 pub mod models_switch_cmd;

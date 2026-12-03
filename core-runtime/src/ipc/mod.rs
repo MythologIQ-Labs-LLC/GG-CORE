@@ -27,6 +27,7 @@ pub mod protocol_types;
 pub mod server;
 mod stream_bridge;
 mod switch_journal;
+mod switch_journal_archive;
 mod switch_journal_store;
 mod switch_reconcile;
 
@@ -45,5 +46,6 @@ pub use protocol::{
     WarmupResponse,
 };
 pub use stream_bridge::IpcStreamBridge;
+pub use switch_journal_archive::{archive_switch_journal, SwitchJournalArchive};
 // Re-export MetricsSnapshot for IPC consumers
 pub use crate::telemetry::MetricsSnapshot;

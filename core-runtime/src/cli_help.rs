@@ -23,6 +23,10 @@ SUBCOMMANDS:
                           the operation ID first, then polls until done.
     switch-status <operation_id> [--wait-ms N]
                           Read a switch's status (poll up to N ms)
+    switch-journal-archive --confirm
+                          Offline (daemon stopped): archive a saturated switch
+                          journal beside it; never deletes history. Replay
+                          boundary: archived operation IDs are released.
 
 EXIT CODES (unload --wait-ms):
     0  Memory released

@@ -7,8 +7,9 @@
 //! tombstones and are never silently dropped: at most `MAX_CONSUMED_IDS`
 //! IDs (live records plus tombstones) can ever be consumed, and once that
 //! bound is reached every new switch is refused with
-//! `journal_capacity_exhausted`. Recovery from that state is an explicit
-//! operator/owner procedure outside the daemon; nothing purges it.
+//! `journal_capacity_exhausted`. Recovery from that state is the explicit
+//! offline archive (`models switch-journal-archive --confirm`, daemon
+//! stopped; see `switch_journal_archive.rs`); the daemon never purges it.
 //!
 //! Durability (WS2): the daemon restores the journal from its state file at
 //! startup (`switch_reconcile.rs`); from then on an admission is persisted
@@ -67,7 +68,7 @@ pub(super) enum Admission {
     /// `MAX_RECORDS` live outcomes are retained; one expires within the TTL.
     Capacity,
     /// `MAX_CONSUMED_IDS` IDs are consumed: refused until an explicit
-    /// operator/owner recovery outside the daemon (`journal_capacity_exhausted`).
+    /// offline journal archive (`journal_capacity_exhausted`).
     Exhausted,
     /// The ID finished more than the TTL ago; its outcome is gone and the
     /// ID can never start another switch.
@@ -137,7 +138,7 @@ impl SwitchJournal {
                 tracing::error!(
                     target: "gg_core::switch",
                     "journal_capacity_exhausted: all {MAX_CONSUMED_IDS} switch operation IDs \
-                     are consumed; new switches are refused until an operator recovery"
+                     are consumed; new switches are refused until an offline journal archive"
                 );
             }
             return answer;

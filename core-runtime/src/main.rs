@@ -206,7 +206,7 @@ async fn run_models_cmd(args: &[String]) -> ExitCode {
             )
         }
         "unload" => run_unload_cmd(args, &sp).await,
-        "switch" | "switch-status" => {
+        "switch" | "switch-status" | "switch-journal-archive" => {
             ExitCode::from(models_switch::run(sub, &args[3..], &sp).await as u8)
         }
         _ => {
