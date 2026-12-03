@@ -111,9 +111,26 @@ fn explicit_head_lengths_are_used() {
 fn shape_defaults_to_auto_flash_attention_and_fixed_ubatch() {
     let s = ContextShape::new(2048);
     assert_eq!(
-        (s.n_ctx, s.n_ubatch, s.flash_attn_disabled),
-        (2048, 512, false)
+        (s.n_ctx, s.n_ubatch, s.flash_attn),
+        (2048, 512, FlashAttentionPolicy::Auto)
     );
+}
+
+#[test]
+fn estimate_stays_conservative_for_every_flash_policy() {
+    // The non-flash score bound is always counted: `Auto` may fall back.
+    let dims = anchors()[1].dims;
+    let auto = working_memory_estimate(&dims, &ContextShape::new(4096));
+    for flash_attn in [
+        FlashAttentionPolicy::Enabled,
+        FlashAttentionPolicy::Disabled,
+    ] {
+        let shape = ContextShape {
+            flash_attn,
+            ..ContextShape::new(4096)
+        };
+        assert_eq!(working_memory_estimate(&dims, &shape), auto);
+    }
 }
 
 #[cfg(feature = "gguf")]
@@ -122,11 +139,17 @@ fn context_params_follow_the_shape() {
     let p = ContextShape::new(3072).params(4);
     assert_eq!(p.n_ctx().map(|n| n.get()), Some(3072));
     assert_eq!(p.n_ubatch(), 512);
-    let off = ContextShape {
-        flash_attn_disabled: true,
-        ..ContextShape::new(3072)
-    };
-    assert_eq!(off.params(4).flash_attention_policy(), 0);
+    for (policy, expected) in [
+        (FlashAttentionPolicy::Auto, -1),
+        (FlashAttentionPolicy::Disabled, 0),
+        (FlashAttentionPolicy::Enabled, 1),
+    ] {
+        let shape = ContextShape {
+            flash_attn: policy,
+            ..ContextShape::new(3072)
+        };
+        assert_eq!(shape.params(4).flash_attention_policy(), expected);
+    }
 }
 
 /// `n_gpu_layers = 0` must keep the KV cache and ops on the CPU too: a CUDA

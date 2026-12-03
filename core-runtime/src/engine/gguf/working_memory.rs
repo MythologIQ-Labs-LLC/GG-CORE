@@ -8,9 +8,13 @@
 //! compute-buffer failure path) from being reached at the Job Object cap.
 //!
 //! Fail-closed: the compute term always includes the non-flash-attention
-//! score + softmax bound; zero, missing, malformed or unsupported metadata
+//! score + softmax bound, whatever [`FlashAttentionPolicy`] the context uses
+//! (`Auto` may fall back to the non-flash path, so the estimate never assumes
+//! the smaller flash working set); zero, missing, malformed or unsupported metadata
 //! (see [`ModelDims::bounded`]) and arithmetic overflow yield `usize::MAX`,
 //! which admission refuses before any native allocation.
+
+use super::FlashAttentionPolicy;
 
 /// Fixed micro-batch the context is created with (llama.cpp's default).
 pub const N_UBATCH: u32 = 512;
@@ -26,8 +30,8 @@ const OVERHEAD: u64 = 32 * 1024 * 1024; // output buffer, graph metadata, thread
 pub struct ContextShape {
     pub n_ctx: u32,
     pub n_ubatch: u32,
-    /// Test-only override: force flash attention off (auto otherwise).
-    pub flash_attn_disabled: bool,
+    /// llama.cpp flash-attention policy (`GgufConfig::flash_attn`).
+    pub flash_attn: FlashAttentionPolicy,
     /// Whether this load requested GPU layers. When false, the KV cache and
     /// ops also stay on the CPU, so `n_gpu_layers = 0` means CPU-only even in
     /// a CUDA/Metal build (llama.cpp otherwise offloads both by default).
@@ -39,7 +43,7 @@ impl ContextShape {
         Self {
             n_ctx,
             n_ubatch: N_UBATCH,
-            flash_attn_disabled: false,
+            flash_attn: FlashAttentionPolicy::Auto,
             gpu_offload: false,
         }
     }
@@ -135,14 +139,11 @@ mod native {
 
     use super::{ContextShape, ModelDims};
 
-    /// `LLAMA_FLASH_ATTN_TYPE_DISABLED` (llama.h; bindgen maps the C enum
-    /// `llama_flash_attn_type` to `c_int`). The sys crate is not re-exported.
-    const FLASH_ATTN_DISABLED: std::os::raw::c_int = 0;
-
     impl ContextShape {
-        /// llama.cpp context parameters for this shape.
+        /// llama.cpp context parameters for this shape, with the flash
+        /// policy always explicit (`FlashAttentionPolicy::as_llama`).
         pub fn params(&self, n_threads: i32) -> LlamaContextParams {
-            let p = LlamaContextParams::default()
+            LlamaContextParams::default()
                 .with_n_ctx(NonZeroU32::new(self.n_ctx))
                 .with_n_ubatch(self.n_ubatch)
                 .with_type_k(KvCacheType::F16)
@@ -150,11 +151,8 @@ mod native {
                 .with_n_threads(n_threads)
                 .with_n_threads_batch(n_threads)
                 .with_offload_kqv(self.gpu_offload)
-                .with_op_offload(self.gpu_offload);
-            if self.flash_attn_disabled {
-                return p.with_flash_attention_policy(FLASH_ATTN_DISABLED);
-            }
-            p
+                .with_op_offload(self.gpu_offload)
+                .with_flash_attention_policy(self.flash_attn.as_llama())
         }
     }
 

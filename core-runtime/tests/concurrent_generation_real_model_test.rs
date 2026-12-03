@@ -31,6 +31,7 @@ mod tests {
             n_gpu_layers: 0,
             // One prepared context per concurrent thread (PROMPTS.len()).
             n_contexts: PROMPTS.len() as u32,
+            ..Default::default()
         };
         GgufGenerator::load("qwen".into(), path, &config)
             .ok()

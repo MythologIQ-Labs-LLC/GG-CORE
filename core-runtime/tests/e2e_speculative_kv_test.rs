@@ -29,6 +29,7 @@ fn load() -> Option<GgufGenerator> {
         n_threads: 4,
         n_gpu_layers: 0,
         n_contexts: 1,
+        ..Default::default()
     };
     GgufGenerator::load("qwen".into(), p, &cfg).ok()
 }

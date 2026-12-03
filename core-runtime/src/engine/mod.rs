@@ -16,7 +16,11 @@ pub mod filter;
 pub mod flash_attn;
 pub mod gguf;
 pub mod gpu;
+pub(crate) mod gpu_admission;
 pub mod gpu_allocator;
+#[cfg(feature = "cuda")]
+pub mod gpu_allocator_cuda;
+pub(crate) mod gpu_ledger;
 pub mod gpu_manager;
 pub mod gpu_pool;
 pub mod inference;
@@ -93,11 +97,11 @@ pub use tokenizer::{TokenizerError, TokenizerWrapper};
 pub use gguf::LlamaBackendInner;
 pub use gguf::{GgufConfig, GgufGenerator};
 pub use gpu::{DevicePlacement, GpuBackend, GpuConfig, GpuDevice, GpuError, GpuMemory};
-#[cfg(feature = "cuda")]
-pub use gpu_allocator::CudaGpuAllocator;
-#[cfg(feature = "metal")]
+#[cfg(all(feature = "metal", target_os = "macos"))]
 pub use gpu_allocator::MetalGpuAllocator;
 pub use gpu_allocator::{GpuAllocation, GpuAllocator, MockGpuAllocator};
+#[cfg(feature = "cuda")]
+pub use gpu_allocator_cuda::CudaGpuAllocator;
 pub use gpu_manager::GpuManager;
 pub use gpu_pool::GpuMemoryPool;
 pub use model::Model;
@@ -141,9 +145,7 @@ pub use multi_gpu_tensor::TensorParallelExecutor;
 
 // CUDA backend re-exports
 #[cfg(feature = "cuda")]
-pub use cuda::{
-    CudaBackend, CudaDeviceInfo, CudaError, CudaExecutionStream, CudaMemoryBuffer, FlashAttention,
-};
+pub use cuda::{CudaBackend, CudaDeviceInfo, CudaError, CudaExecutionStream, CudaMemoryBuffer};
 
 // Metal backend re-exports
 #[cfg(all(feature = "metal", target_os = "macos"))]

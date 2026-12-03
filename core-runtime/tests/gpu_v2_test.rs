@@ -53,9 +53,10 @@ fn test_gpu_manager_cpu_fallback() {
     let result = GpuManager::new(config);
     match result {
         Ok(manager) => {
-            assert_eq!(manager.active_device().unwrap().backend, GpuBackend::Cpu);
+            // A CUDA request never silently becomes a CPU device.
+            assert_eq!(manager.active_device().unwrap().backend, GpuBackend::Cuda);
         }
-        Err(GpuError::NoDevicesAvailable) => {
+        Err(GpuError::NoDevicesAvailable | GpuError::CudaNotAvailable(_)) => {
             // Acceptable - no GPU devices found
         }
         Err(e) => panic!("Unexpected error: {}", e),
@@ -101,7 +102,7 @@ mod cuda_tests {
             multiprocessor_count: 108,
             max_threads_per_block: 1024,
             max_shared_memory_per_block: 49152,
-            memory_clock_rate: 5001,
+            memory_clock_rate: 5_001_000,
             memory_bus_width: 384,
             l2_cache_size: 12582912,
             max_clock_rate: 1830,

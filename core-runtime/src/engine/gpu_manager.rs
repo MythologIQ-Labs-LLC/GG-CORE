@@ -18,14 +18,26 @@ pub struct GpuManager {
     allocator: Arc<dyn GpuAllocator>,
 }
 
+/// Accounting capacity of the CPU backend's mock allocator.
+const CPU_MOCK_CAPACITY: usize = 1024 * 1024 * 1024;
+
 impl GpuManager {
-    /// Create a new GPU manager with a default mock allocator.
+    /// Create a GPU manager whose allocator matches the configured backend.
+    ///
+    /// CPU uses the mock accounting allocator. CUDA builds the real
+    /// `CudaGpuAllocator` for the selected device and refuses (never falls
+    /// back to CPU) when it cannot. Metal uses the
+    /// unqualified stub, which refuses every allocation.
     pub fn new(config: GpuConfig) -> Result<Self, GpuError> {
-        let allocator = Arc::new(MockGpuAllocator::new(
-            1024 * 1024 * 1024, // 1 GiB default
+        let placeholder = Arc::new(MockGpuAllocator::new(
+            CPU_MOCK_CAPACITY,
             config.device_index,
         ));
-        Self::with_allocator(config, allocator)
+        let mut manager = Self::with_allocator(config, placeholder)?;
+        if let Some(allocator) = backend_allocator(&manager.config)? {
+            manager.allocator = allocator;
+        }
+        Ok(manager)
     }
 
     /// Create a GPU manager with a custom allocator.
@@ -51,8 +63,11 @@ impl GpuManager {
 
         #[cfg(feature = "cuda")]
         {
-            if let Ok(cuda_devices) = self.detect_cuda_devices() {
-                self.devices.extend(cuda_devices);
+            match self.detect_cuda_devices() {
+                Ok(cuda_devices) => self.devices.extend(cuda_devices),
+                // A refused driver is reported when CUDA was requested.
+                Err(e) if self.config.backend == GpuBackend::Cuda => return Err(e),
+                Err(_) => {}
             }
         }
 
@@ -70,25 +85,19 @@ impl GpuManager {
         Ok(())
     }
 
-    /// Select the active device based on configuration
+    /// Select the active device based on configuration.
+    ///
+    /// Fails closed: a GPU backend whose configured device was not detected
+    /// is an error, never a silent switch to the CPU.
     pub fn select_device(&mut self) -> Result<(), GpuError> {
         let device = self
             .devices
             .iter()
             .find(|d| d.backend == self.config.backend && d.index == self.config.device_index)
-            .cloned();
-
-        match device {
-            Some(d) => {
-                self.active_device = Some(Arc::new(d));
-                Ok(())
-            }
-            None if self.config.backend != GpuBackend::Cpu => {
-                self.active_device = Some(Arc::new(GpuDevice::cpu()));
-                Ok(())
-            }
-            None => Err(GpuError::DeviceNotFound(self.config.device_index)),
-        }
+            .cloned()
+            .ok_or(GpuError::DeviceNotFound(self.config.device_index))?;
+        self.active_device = Some(Arc::new(device));
+        Ok(())
     }
 
     /// Get the active device
@@ -147,19 +156,19 @@ impl GpuManager {
         self.allocator.allocated_bytes()
     }
 
+    /// CUDA devices; an absent driver or device is an empty list, a refused
+    /// driver (or any other failure) is an error.
     #[cfg(feature = "cuda")]
     fn detect_cuda_devices(&self) -> Result<Vec<GpuDevice>, GpuError> {
-        use crate::engine::cuda::CudaBackend;
+        use crate::engine::cuda::{CudaBackend, CudaError};
         match CudaBackend::new() {
-            Ok(cuda_backend) => {
-                let devices: Vec<GpuDevice> = cuda_backend
-                    .devices()
-                    .iter()
-                    .map(|info| info.device.clone())
-                    .collect();
-                Ok(devices)
-            }
-            Err(_) => Ok(Vec::new()),
+            Ok(backend) => Ok(backend
+                .devices()
+                .iter()
+                .map(|info| info.device.clone())
+                .collect()),
+            Err(CudaError::DriverNotFound | CudaError::NoDevicesDetected) => Ok(Vec::new()),
+            Err(e) => Err(GpuError::CudaNotAvailable(e.to_string())),
         }
     }
 
@@ -178,4 +187,37 @@ impl GpuManager {
             Err(_) => Ok(Vec::new()),
         }
     }
+}
+
+/// The real allocator for a GPU backend; `None` keeps the CPU mock.
+fn backend_allocator(config: &GpuConfig) -> Result<Option<Arc<dyn GpuAllocator>>, GpuError> {
+    match config.backend {
+        GpuBackend::Cpu => Ok(None),
+        GpuBackend::Cuda => cuda_allocator(config.device_index).map(Some),
+        GpuBackend::Metal => metal_allocator(config.device_index).map(Some),
+    }
+}
+
+#[cfg(feature = "cuda")]
+fn cuda_allocator(device_index: usize) -> Result<Arc<dyn GpuAllocator>, GpuError> {
+    Ok(Arc::new(super::CudaGpuAllocator::new(device_index)?))
+}
+
+#[cfg(not(feature = "cuda"))]
+fn cuda_allocator(_device_index: usize) -> Result<Arc<dyn GpuAllocator>, GpuError> {
+    Err(GpuError::CudaNotAvailable(
+        "CUDA support not compiled".into(),
+    ))
+}
+
+#[cfg(all(feature = "metal", target_os = "macos"))]
+fn metal_allocator(device_index: usize) -> Result<Arc<dyn GpuAllocator>, GpuError> {
+    Ok(Arc::new(super::MetalGpuAllocator::new(device_index)))
+}
+
+#[cfg(not(all(feature = "metal", target_os = "macos")))]
+fn metal_allocator(_device_index: usize) -> Result<Arc<dyn GpuAllocator>, GpuError> {
+    Err(GpuError::MetalNotAvailable(
+        "Metal support not compiled".into(),
+    ))
 }

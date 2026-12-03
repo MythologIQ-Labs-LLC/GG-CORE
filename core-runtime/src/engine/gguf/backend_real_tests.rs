@@ -15,6 +15,7 @@ fn real_model_long_prompt_beyond_batch() {
         n_threads: 4,
         n_gpu_layers: 0,
         n_contexts: 1,
+        ..Default::default()
     };
     let backend = LlamaBackendInner::load(path, &gguf).expect("real Qwen fixture must load");
     let prompt = "The brown fox walks beside a clear river under a quiet blue sky. ".repeat(100);

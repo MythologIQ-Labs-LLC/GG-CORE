@@ -9,7 +9,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use super::super::super::{GgufConfig, LlamaBackendInner};
+use super::super::super::{FlashAttentionPolicy, GgufConfig, LlamaBackendInner};
 use crate::engine::InferenceConfig;
 
 #[repr(C)]
@@ -78,10 +78,14 @@ fn measure(path: &str, n_ctx: u32, flash_attn_disabled: bool) -> (usize, usize) 
         n_threads: 4,
         n_gpu_layers: 0,
         n_contexts: 1,
+        flash_attn: if flash_attn_disabled {
+            FlashAttentionPolicy::Disabled
+        } else {
+            FlashAttentionPolicy::Auto
+        },
     };
-    let mut backend =
+    let backend =
         LlamaBackendInner::load(std::path::Path::new(path), &config).expect("model loads");
-    backend.shape.flash_attn_disabled = flash_attn_disabled;
     // ~900 tokens: more than one 512-token micro-batch at every tested n_ctx.
     let prompt = "The brown fox walks beside a clear river under a quiet blue sky. ".repeat(60);
     let cfg = InferenceConfig {

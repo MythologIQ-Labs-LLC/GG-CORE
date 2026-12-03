@@ -54,6 +54,28 @@ fn test_gpu_manager_cpu_only() {
 }
 
 #[test]
+fn gpu_backend_request_never_falls_back_to_cpu() {
+    // No host has CUDA device 99: detection or selection must refuse.
+    let config = GpuConfig {
+        backend: GpuBackend::Cuda,
+        device_index: 99,
+        ..Default::default()
+    };
+    match GpuManager::new(config) {
+        Ok(manager) => panic!(
+            "CUDA request accepted as {:?}",
+            manager.active_device().map(|d| d.backend)
+        ),
+        Err(e) => assert!(matches!(
+            e,
+            GpuError::NoDevicesAvailable
+                | GpuError::DeviceNotFound(99)
+                | GpuError::CudaNotAvailable(_)
+        )),
+    }
+}
+
+#[test]
 fn test_gpu_manager_allocate_and_drop() {
     let config = GpuConfig::cpu();
     let allocator = Arc::new(MockGpuAllocator::new(4096, 0));

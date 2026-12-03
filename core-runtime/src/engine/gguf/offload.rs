@@ -8,11 +8,14 @@
 //! keeps the exact CPU-only behavior.
 
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::MutexGuard;
 
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::model::LlamaModel;
 
+use crate::engine::gpu_admission;
+#[cfg(test)]
+use crate::engine::gpu_admission::GPU_ALLOCATION_GATE;
 use crate::engine::InferenceError;
 
 use super::working_memory::{shape_for, ContextShape};
@@ -50,7 +53,11 @@ pub(super) fn validate_load_config(config: &GgufConfig) -> Result<(), InferenceE
             feature = "gguf-cuda",
             all(feature = "gguf-metal", target_os = "macos")
         )),
-    )
+    )?;
+    config
+        .flash_attn
+        .validate(config.n_gpu_layers)
+        .map_err(|reason| InferenceError::InputValidation(reason.into()))
 }
 
 /// Serialize native GPU weight loading with every prepared-context allocation.
@@ -68,6 +75,8 @@ pub(super) fn load_weights(
         .map_err(|e| InferenceError::ModelError(format!("load: {e}")))?;
     let (mut shape, bytes) = shape_for(&model, config.n_ctx);
     shape.gpu_offload = config.n_gpu_layers > 0;
+    // The estimate keeps the non-flash score bound whatever the policy.
+    shape.flash_attn = config.flash_attn;
     if shape.gpu_offload {
         check_context_memory(bytes)?;
     }
@@ -124,25 +133,12 @@ pub(super) fn preflight_pool(
     Ok(())
 }
 
-/// One process-wide critical section for GG-CORE-owned native GPU allocations.
-/// A model load can commit weights just as a concurrent request allocates a
-/// context. Checking available VRAM under separate locks permits both callers
-/// to act on a stale snapshot. Hold this gate across native model loading AND
-/// the post-load context check, or across context preflight AND allocation.
-///
-/// This does not coordinate external GPU processes or prove that weight bytes
-/// fit before llama.cpp begins loading them. That requires separate device
-/// mapping and native qualification evidence.
-static GPU_ALLOCATION_GATE: Mutex<()> = Mutex::new(());
-
+/// The process-wide gate shared with the CUDA allocator (`engine::gpu_admission`).
+/// Hold it across native model loading AND the post-load context check, or
+/// across context preflight AND allocation.
 pub(super) fn lock_gpu_allocation() -> Result<MutexGuard<'static, ()>, InferenceError> {
-    GPU_ALLOCATION_GATE
-        .lock()
-        .map_err(|_| InferenceError::ModelError("GPU allocation admission mutex poisoned".into()))
+    gpu_admission::lock_gpu_allocation().map_err(InferenceError::ModelError)
 }
-
-const GPU_MIN_HEADROOM: usize = 256 * 1024 * 1024;
-const GPU_HEADROOM_FRACTION: usize = 10;
 
 /// Check GPU context demand before llama.cpp creates the KV/compute buffers.
 ///
@@ -157,38 +153,14 @@ pub(super) fn check_context_memory(required_bytes: usize) -> Result<(), Inferenc
     admit_gpu_working_set(required_bytes, &eligible)
 }
 
-/// Pure admission predicate, shared by native preflight and model-free tests.
-///
-/// Reserve the larger of 256 MiB and 10% of reported device capacity for
-/// driver/runtime allocations. Missing, overflowing and oversubscribed
-/// information refuses before any native context allocation. Caller-side
-/// serialisation covers GG-CORE context creation races within this process.
+/// The shared predicate (`engine::gpu_admission`): reserve max(256 MiB,
+/// total / 10) per device and refuse missing or inconsistent readings.
 fn admit_gpu_working_set(
     required_bytes: usize,
     device_memory: &[(usize, usize)],
 ) -> Result<(), InferenceError> {
-    if required_bytes == 0 || required_bytes == usize::MAX || device_memory.is_empty() {
-        return Err(InferenceError::ModelError(
-            "GPU context admission refused: absent GPU capacity or unbounded working set".into(),
-        ));
-    }
-    for &(free_bytes, total_bytes) in device_memory {
-        let reserve = (total_bytes / GPU_HEADROOM_FRACTION).max(GPU_MIN_HEADROOM);
-        let within_capacity = total_bytes > 0
-            && free_bytes > 0
-            && free_bytes <= total_bytes
-            && required_bytes
-                .checked_add(reserve)
-                .is_some_and(|need| need <= free_bytes);
-        if !within_capacity {
-            return Err(InferenceError::ModelError(format!(
-                "GPU context admission refused before allocation: estimated {required_bytes} bytes, \
-                 device free {free_bytes} bytes, total {total_bytes} bytes; \
-                 refusing driver-managed host-memory fallback"
-            )));
-        }
-    }
-    Ok(())
+    gpu_admission::admit_gpu_working_set(required_bytes, device_memory)
+        .map_err(InferenceError::ModelError)
 }
 
 #[cfg(test)]

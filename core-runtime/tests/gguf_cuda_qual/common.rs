@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
-use gg_core::engine::gguf::{GgufConfig, GgufGenerator};
+use gg_core::engine::gguf::{FlashAttentionPolicy, GgufConfig, GgufGenerator};
 use gg_core::engine::{InferenceConfig, StreamItem, TokenStream};
 
 pub const MODEL: &str = "../models/qwen2.5-0.5b-instruct-q4_k_m.gguf";
@@ -81,6 +81,24 @@ pub fn load_with_contexts(
         n_threads: 4,
         n_gpu_layers,
         n_contexts,
+        ..Default::default()
+    };
+    GgufGenerator::load("qwen".into(), path, &config).map_err(|e| e.to_string())
+}
+
+/// One-context load with an explicit llama.cpp flash-attention policy.
+pub fn load_with_flash(
+    n_gpu_layers: u32,
+    n_ctx: u32,
+    flash_attn: FlashAttentionPolicy,
+) -> Result<GgufGenerator, String> {
+    let path = verified_model_path()?;
+    let config = GgufConfig {
+        n_ctx,
+        n_threads: 4,
+        n_gpu_layers,
+        n_contexts: 1,
+        flash_attn,
     };
     GgufGenerator::load("qwen".into(), path, &config).map_err(|e| e.to_string())
 }
