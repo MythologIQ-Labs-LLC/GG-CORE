@@ -23,7 +23,7 @@ five Deployments.
 
 | Installed configuration | Effect of upgrading to 0.9.0 |
 | --- | --- |
-| Default (no rollout mode) | No selector, name or Pod template change. Only the `helm.sh/chart` metadata label moves to `gg-core-0.9.0` (an ordinary in-place label update; no Pod restart). |
+| Default (no rollout mode) | No selector, name or Pod template change. Only the `helm.sh/chart` metadata label moves to `gg-core-0.9.0` (an ordinary in-place label update). The separately merged startup probe (#164, `d234e5a`) does change the Pod template, so Pods roll once on upgrade; set `probes.startup.enabled=false` to avoid that. |
 | `canary.enabled=true` | Helm deletes the extra default Deployment `<fullname>`; `-stable` and `-canary` are unchanged. Serving capacity drops by `replicaCount` Pods. Scale `canary.stable.replicas` first if that capacity was relied on. |
 | `bluegreen.enabled=true` | Helm deletes the extra default Deployment `<fullname>`; `-blue` and `-green` are unchanged. Same capacity note (`bluegreen.*.replicas`). |
 | Both enabled | Upgrade fails at render time with `mutually exclusive`. Choose one mode first. |

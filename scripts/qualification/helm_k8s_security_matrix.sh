@@ -54,6 +54,10 @@ assert_hardened() {
 helm lint "$chart"
 render default
 assert_hardened default 1
+assert_count default '^          startupProbe:$' 1
+render no_startup --set probes.startup.enabled=false
+assert_count no_startup '^          startupProbe:$' 0
+assert_disjoint no_startup
 assert_disjoint default
 # One Deployment selector in default mode (its byte-identity with chart 0.8.1
 # is recorded in docs/operations/K8S_ROLLOUT_SELECTOR_MIGRATION.md).
@@ -87,6 +91,7 @@ fi
 render canary --set canary.enabled=true \
     --set-string canary.canary.version=source-test
 assert_hardened canary 2
+assert_count canary '^          startupProbe:$' 2
 assert_disjoint canary
 assert_count canary '^kind: NetworkPolicy$' 1
 assert_count canary '^      automountServiceAccountToken: false$' 2
@@ -94,6 +99,7 @@ render bluegreen --set bluegreen.enabled=true \
     --set-string bluegreen.blue.version=source-test-blue \
     --set-string bluegreen.green.version=source-test-green
 assert_hardened bluegreen 2
+assert_count bluegreen '^          startupProbe:$' 2
 assert_disjoint bluegreen
 assert_count bluegreen '^kind: NetworkPolicy$' 1
 assert_count bluegreen '^      automountServiceAccountToken: false$' 2
