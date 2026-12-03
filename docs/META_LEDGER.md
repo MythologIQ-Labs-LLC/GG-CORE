@@ -11905,3 +11905,21 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Chain Hash** (SHA256 of content + "|" + previous): `662f6627566189e08964a8d897a30055a06d026421dfc26fc37fecb42a917b83`
 
 **Decision**: History-preserving integration onto develop `bda1804` under the owner's accelerated directive: #305 unused `interprocess` removal with a Cargo-regenerated fuzz lock; WS2 offline `models switch-journal-archive --confirm` (daemon-stopped, byte-preserving, never overwrites, explicit replay boundary); opt-in chat templates (chatml, phi3, llama3, gemma); ChatGPT GPU C2 reconciliation `4035922` (#224) with independent-review fixes; ChatGPT #186 replay harness `f2cbe0a`; default Helm securityContext hardening; #50 advisory read-only selection trace `39439af` (L3 plan audited: revision 1 VETO, revision 2 PASS with conditions; owner-approved merge); streaming ingress refusal unified with unary/typed wording. Targeted Windows gate on exact `499207a`: locks, fmt, deny, clippy, lib 1309/0 and 1195/0, security ITs, fuzz check, release build, #186 replay 10/10, standalone journey 17/17 (incl. GGUF->ONNX->GGUF switch), selection smoke; 0 crashes. Native GPU, Linux (A12), S1-S14, N7/reclamation/shutdown and Helm render remain NOT RUN and deferred to C5. No main merge, tag, release or hosted CI.
+
+---
+
+### Entry #230: DECISION + INTEGRATION — S9 drain before unload is production; #164 chart correction
+
+**Entry ID**: `b664bc8fd881`
+**Timestamp**: 2026-12-03 UTC
+**Phase**: INTEGRATION (accelerated delivery, development-only)
+**Author**: Claude
+**Risk Grade**: L3 (switch policy), L2 (chart)
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `eb8c534c90242772ed597b6f677431087b4b830ab0e7bf3b96b7be4de66b8f17`
+
+**Previous Hash**: `662f6627566189e08964a8d897a30055a06d026421dfc26fc37fecb42a917b83`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `b664bc8fd8811ee9d94940cfb6417db4aa62f6145a2a2932cc13591906b29c6f`
+
+**Decision**: Implement the owner's S9 decision (2026-12-02, #137): the operator switch path uses `ReleasePolicy::DrainBeforeUnload`; a drain that does not finish within the wait refuses the switch and the source keeps serving. The original S9 FAIL under the former baseline is preserved, not reclassified. Independent review PASS WITH NOTES, findings fixed or recorded (A18). Native evidence on exact heads: journey 18/18 with drain refusal (`a3e485d`), real-model A->B->A under drain with reclamation (`09a9730`). #164: integrate ChatGPT hardening net delta (from `8baa4d2`, intermediate excluded) and startup probes (`d234e5a`); make rollout modes mutually exclusive with no selector change (chart 0.9.0, upgrade table and acceptance criteria documented); pinned Helm 3.18.6 matrix and static chart tests PASS on `6b9a598`. Installed Kubernetes, Linux, S1-S14 and GPU remain NOT RUN. No main merge, tag, release or hosted CI.
