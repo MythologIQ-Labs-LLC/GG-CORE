@@ -127,6 +127,35 @@ impl Runtime {
         Ok(stream)
     }
 
+    /// The inference engine with operator speculation applied
+    /// (`GG_CORE_SPECULATIVE`, off by default). The daemon's resolver
+    /// already refused invalid GGUF settings at startup (`config::try_load`);
+    /// a value unreadable here leaves speculation off and is logged.
+    pub(crate) fn init_engine(config: &RuntimeConfig) -> crate::engine::InferenceEngine {
+        #[allow(unused_mut)]
+        let mut engine = crate::engine::InferenceEngine::new(config.max_context_length);
+        #[cfg(feature = "advanced")]
+        match crate::config::load_gguf_config() {
+            Ok(gguf) => {
+                if let Err(error) = engine.configure_operator_speculation(&gguf.speculative) {
+                    tracing::error!(
+                        target: "gg_core::speculative",
+                        %error,
+                        "operator speculation not applied"
+                    );
+                }
+            }
+            Err(error) => {
+                tracing::warn!(
+                    target: "gg_core::speculative",
+                    %error,
+                    "GGUF settings unreadable; speculation off"
+                );
+            }
+        }
+        engine
+    }
+
     pub(crate) fn init_memory(config: &RuntimeConfig) -> (MemoryPool, GpuMemory, ContextCache) {
         (
             MemoryPool::new(config.memory_pool.clone()),

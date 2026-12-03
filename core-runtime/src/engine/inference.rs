@@ -181,6 +181,18 @@ impl InferenceEngine {
         }
         let model = self.admit(model_id, Some(control)).await?;
         self.check_context(prompt)?;
+        // Operator speculation (GG_CORE_SPECULATIVE, off by default); any
+        // miss runs the plain path. A stop always wins over its result.
+        #[cfg(all(feature = "gguf", feature = "advanced"))]
+        if let Some(r) = self
+            .try_speculative_controlled(model_id, &model, prompt, params, control)
+            .await
+        {
+            return match control.stop_error() {
+                Some(stopped) => Err(stopped),
+                None => r,
+            };
+        }
         Self::infer_controlled(&model, prompt, params, max_memory_bytes, control).await
     }
 

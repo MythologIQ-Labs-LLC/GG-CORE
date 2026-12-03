@@ -16,6 +16,9 @@ fn configured_context_and_threads_reach_the_model_loader() {
         n_gpu_layers: 3,
         flash_attn: crate::engine::gguf::FlashAttentionPolicy::Enabled,
         moe_experts: crate::engine::gguf::MoeExpertPlacement::Cpu,
+        kv_type: crate::engine::gguf::KvCacheKind::Q8_0,
+        prefix_cache: true,
+        speculative: crate::engine::gguf::SpeculativeMode::Off,
     };
     let load = gguf_load_config(&runtime, 4);
     assert_eq!(load.n_ctx, 8192);
@@ -29,6 +32,8 @@ fn configured_context_and_threads_reach_the_model_loader() {
         load.moe_experts, runtime.moe_experts,
         "MoE expert placement reaches the loader"
     );
+    assert_eq!(load.kv_type, runtime.kv_type, "KV type reaches the loader");
+    assert!(load.prefix_cache, "prefix-reuse policy reaches the loader");
 }
 
 #[test]

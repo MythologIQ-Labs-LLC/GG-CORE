@@ -146,6 +146,8 @@ fn gguf_load_config(env: &crate::config::GgufEnvConfig, workers: usize) -> GgufC
         n_gpu_layers: env.n_gpu_layers,
         flash_attn: env.flash_attn,
         moe_experts: env.moe_experts,
+        kv_type: env.kv_type,
+        prefix_cache: env.prefix_cache,
         ..GgufConfig::default()
     }
 }

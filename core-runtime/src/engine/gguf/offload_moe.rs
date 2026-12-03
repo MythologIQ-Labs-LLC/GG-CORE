@@ -15,7 +15,7 @@
 use llama_cpp_2::model::LlamaModel;
 
 use super::super::working_memory::{
-    model_dims, shape_for, working_memory_estimate, ContextShape, ModelDims,
+    model_dims, shape_for_config, working_memory_estimate, ContextShape, ModelDims,
 };
 use super::super::{GgufConfig, MoeExpertPlacement};
 
@@ -36,10 +36,10 @@ const MOE_KEYS: [&str; 5] = [
 
 /// The context shape for this load and its per-request estimate.
 pub(super) fn context_for(model: &LlamaModel, config: &GgufConfig) -> (ContextShape, usize) {
-    let (mut shape, bytes) = shape_for(model, config.n_ctx);
-    shape.gpu_offload = config.n_gpu_layers > 0;
-    // The estimate keeps the non-flash score bound whatever the policy.
-    shape.flash_attn = config.flash_attn;
+    // One shape for params and estimate: n_ctx, GPU offload, flash policy
+    // (the estimate keeps the non-flash score bound whatever the policy),
+    // KV cache type and the prefix-reuse policy.
+    let (shape, bytes) = shape_for_config(model, config);
     if bytes != usize::MAX || config.moe_experts != MoeExpertPlacement::Cpu {
         return (shape, bytes);
     }
