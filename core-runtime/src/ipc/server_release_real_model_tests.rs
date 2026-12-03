@@ -42,6 +42,7 @@ fn instance() -> Option<Arc<dyn Model>> {
         n_threads: 2, // light: other real-model tests run in parallel
         n_gpu_layers: 0,
         n_contexts: 1,
+        ..Default::default()
     };
     // Weights only: the admitted path reserves, then prepares its contexts.
     let generator =

@@ -22,6 +22,7 @@ fn cfg() -> GgufConfig {
         n_threads: 2,
         n_gpu_layers: 0,
         n_contexts: 1,
+        ..Default::default()
     }
 }
 

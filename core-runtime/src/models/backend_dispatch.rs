@@ -144,6 +144,7 @@ fn gguf_load_config(env: &crate::config::GgufEnvConfig, workers: usize) -> GgufC
         n_ctx: env.n_ctx,
         n_threads: crate::engine::gguf::threads::per_context_for_host(env.n_threads, workers),
         n_gpu_layers: env.n_gpu_layers,
+        flash_attn: env.flash_attn,
         ..GgufConfig::default()
     }
 }
