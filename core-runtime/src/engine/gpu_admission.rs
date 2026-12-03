@@ -1,0 +1,104 @@
+//! Process-wide GPU allocation admission, shared by every GG-CORE-owned
+//! native GPU allocation path (GGUF offload and the CUDA allocator).
+//!
+//! Feature-independent: the gate and predicate compile and are tested in
+//! every build, so CPU CI exercises the same admission rules the native
+//! paths use.
+
+use std::sync::{Mutex, MutexGuard};
+
+/// One process-wide critical section for GG-CORE-owned native GPU allocations.
+/// A model load can commit weights just as a concurrent request allocates a
+/// context or a raw device buffer. Checking available VRAM under separate
+/// locks permits both callers to act on a stale snapshot. Hold this gate
+/// across native model loading AND the post-load context check, across
+/// context preflight AND allocation, and across allocator admission AND
+/// allocation.
+///
+/// This does not coordinate external GPU processes or prove that weight bytes
+/// fit before llama.cpp begins loading them. That requires separate device
+/// mapping and native qualification evidence.
+pub(crate) static GPU_ALLOCATION_GATE: Mutex<()> = Mutex::new(());
+
+/// Minimum free-memory reserve for driver/runtime allocations.
+pub(crate) const GPU_MIN_HEADROOM: usize = 256 * 1024 * 1024;
+/// Reserve at least `total / GPU_HEADROOM_FRACTION` of each device.
+pub(crate) const GPU_HEADROOM_FRACTION: usize = 10;
+
+/// Take the shared gate; a poisoned gate refuses (fail closed).
+pub(crate) fn lock_gpu_allocation() -> Result<MutexGuard<'static, ()>, String> {
+    GPU_ALLOCATION_GATE
+        .lock()
+        .map_err(|_| "GPU allocation admission mutex poisoned".to_string())
+}
+
+/// Driver/runtime reserve for a device: max(256 MiB, total / 10).
+pub(crate) fn device_reserve(total_bytes: usize) -> usize {
+    (total_bytes / GPU_HEADROOM_FRACTION).max(GPU_MIN_HEADROOM)
+}
+
+/// Pure admission predicate, shared by native preflight and model-free tests.
+///
+/// Reserve the larger of 256 MiB and 10% of reported device capacity for
+/// driver/runtime allocations. Missing, overflowing and oversubscribed
+/// information refuses before any native allocation. Caller-side
+/// serialisation (the gate above) covers GG-CORE allocation races within
+/// this process.
+pub(crate) fn admit_gpu_working_set(
+    required_bytes: usize,
+    device_memory: &[(usize, usize)],
+) -> Result<(), String> {
+    if required_bytes == 0 || required_bytes == usize::MAX || device_memory.is_empty() {
+        return Err(
+            "GPU context admission refused: absent GPU capacity or unbounded working set".into(),
+        );
+    }
+    for &(free_bytes, total_bytes) in device_memory {
+        let within_capacity = total_bytes > 0
+            && free_bytes > 0
+            && free_bytes <= total_bytes
+            && required_bytes
+                .checked_add(device_reserve(total_bytes))
+                .is_some_and(|need| need <= free_bytes);
+        if !within_capacity {
+            return Err(format!(
+                "GPU context admission refused before allocation: estimated {required_bytes} bytes, \
+                 device free {free_bytes} bytes, total {total_bytes} bytes; \
+                 refusing driver-managed host-memory fallback"
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIB: usize = 1024 * 1024;
+    const GIB: usize = 1024 * MIB;
+
+    #[test]
+    fn reserve_is_the_larger_of_256_mib_and_a_tenth() {
+        assert_eq!(device_reserve(0), 256 * MIB);
+        assert_eq!(device_reserve(GIB), 256 * MIB);
+        assert_eq!(device_reserve(16 * GIB), 16 * GIB / 10);
+    }
+
+    #[test]
+    fn predicate_matches_the_documented_reserve_boundary() {
+        let total = 16 * GIB;
+        let free = 12 * GIB;
+        let largest = free - device_reserve(total);
+        assert!(admit_gpu_working_set(largest, &[(free, total)]).is_ok());
+        assert!(admit_gpu_working_set(largest + 1, &[(free, total)]).is_err());
+    }
+
+    #[test]
+    fn gate_is_exclusive_across_threads() {
+        let held = lock_gpu_allocation().expect("gate");
+        let contender = std::thread::spawn(|| GPU_ALLOCATION_GATE.try_lock().is_err());
+        assert!(contender.join().expect("thread"));
+        drop(held);
+    }
+}

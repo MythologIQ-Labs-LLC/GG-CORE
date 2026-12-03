@@ -16,6 +16,7 @@ pub mod filter;
 pub mod flash_attn;
 pub mod gguf;
 pub mod gpu;
+pub(crate) mod gpu_admission;
 pub mod gpu_allocator;
 pub mod gpu_manager;
 pub mod gpu_pool;
