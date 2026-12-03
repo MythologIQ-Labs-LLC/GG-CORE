@@ -23,7 +23,13 @@ def invoke(binary, env, args, timeout=120):
 
 
 def parse_models(payload):
-    """Return {name: (handle, state)} from an authenticated ``models list --json``."""
+    """Return {model_id: (handle, state)} from an authenticated ``models list --json``.
+
+    Keyed by the operator-assigned ``model_id`` (what ``infer``/``embed`` and
+    ``switch`` address); ``name`` is the file stem and is only a fallback for
+    a daemon that omits ``model_id`` (e.g. ``models/minilm/model.onnx``
+    lists as name ``model``).
+    """
     try:
         report = json.loads(payload)
     except (ValueError, UnicodeError) as exc:
@@ -35,7 +41,7 @@ def parse_models(payload):
     for entry in models:
         if not isinstance(entry, dict):
             raise JourneyError("models-list-entry")
-        name, handle = entry.get("name"), entry.get("handle_id")
+        name, handle = entry.get("model_id") or entry.get("name"), entry.get("handle_id")
         if not isinstance(name, str) or type(handle) is not int or handle < 1:
             raise JourneyError("models-list-entry")
         if name in out:

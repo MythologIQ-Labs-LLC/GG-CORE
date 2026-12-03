@@ -15,6 +15,11 @@ class ParseModels(unittest.TestCase):
     def test_accepts_ready_listing(self):
         self.assertEqual(cli.parse_models(listing(("qa", 1, "ready"))), {"qa": (1, "ready")})
 
+    def test_keys_by_model_id_not_file_stem(self):
+        payload = json.dumps({"models": [dict(name="model", model_id="minilm", handle_id=2,
+                                              state="ready")]}).encode()
+        self.assertEqual(cli.parse_models(payload), {"minilm": (2, "ready")})
+
     def test_rejects_malformed(self):
         for bad in (b"not json", b"{}", json.dumps({"models": [1]}).encode(),
                     listing(("qa", 0, "ready")), listing(("qa", 1, "ready"), ("qa", 2, "ready"))):
