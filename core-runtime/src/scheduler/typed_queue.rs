@@ -3,7 +3,7 @@
 //! Child module of `queue` so it shares the queue's private state: one
 //! `max_pending` bound across the generation, streaming and typed lanes,
 //! one `Notify` for the single worker, and one lock order
-//! (main -> streaming -> typed) everywhere.
+//! (main -> streaming -> typed -> structured) everywhere.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

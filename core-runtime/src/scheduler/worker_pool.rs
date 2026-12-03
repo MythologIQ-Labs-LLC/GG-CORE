@@ -2,7 +2,7 @@
 //! worker loops (1 without resource limits) share one `RequestQueue`. Every
 //! request still passes `acquire_guard`, so resident weights plus N working-
 //! memory reservations stay within the one checked total. Each loop
-//! round-robins streaming, typed and main work so no queue starves another.
+//! round-robins streaming, typed, structured and main work so no queue starves another.
 
 use std::sync::Arc;
 
@@ -96,7 +96,7 @@ async fn worker_loop(queue: &RequestQueue, ctx: &WorkerCtx, shutdown: Cancellati
                 drain_cancelled(queue, &mut cursor).await;
                 break;
             }
-            // `None` means streaming or typed work arrived: rotate again.
+            // `None` means another queue has work: rotate again.
             req_opt = queue.wait_and_dequeue() => {
                 if let Some(request) = req_opt {
                     cursor = (MAIN + 1) % QUEUES;

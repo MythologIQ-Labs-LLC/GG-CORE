@@ -64,8 +64,9 @@ async fn run(
     _engine: &InferenceEngine,
     _limits: &ResourceLimits,
     _security: &SecurityPipeline,
-    _work: StructuredQueuedRequest,
+    work: StructuredQueuedRequest,
 ) -> ResultValue {
+    drop(work.contract);
     Err(InferenceError::InvalidParams("native structured GGUF support is not compiled".into()))
 }
 
