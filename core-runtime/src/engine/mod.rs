@@ -97,7 +97,7 @@ pub use tokenizer::{TokenizerError, TokenizerWrapper};
 pub use gguf::LlamaBackendInner;
 pub use gguf::{GgufConfig, GgufGenerator};
 pub use gpu::{DevicePlacement, GpuBackend, GpuConfig, GpuDevice, GpuError, GpuMemory};
-#[cfg(feature = "metal")]
+#[cfg(all(feature = "metal", target_os = "macos"))]
 pub use gpu_allocator::MetalGpuAllocator;
 pub use gpu_allocator::{GpuAllocation, GpuAllocator, MockGpuAllocator};
 #[cfg(feature = "cuda")]

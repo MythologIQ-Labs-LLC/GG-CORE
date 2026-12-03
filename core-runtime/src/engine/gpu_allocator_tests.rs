@@ -115,3 +115,15 @@ fn zero_sized_request_is_refused() {
     ));
     assert_eq!(alloc.leak_count(), 0);
 }
+
+#[cfg(all(feature = "metal", target_os = "macos"))]
+#[test]
+fn metal_stub_refuses_instead_of_simulating() {
+    use crate::engine::gpu_allocator::MetalGpuAllocator;
+    let metal = MetalGpuAllocator::new(0);
+    assert!(matches!(
+        metal.allocate(64),
+        Err(GpuError::MetalNotAvailable(_))
+    ));
+    assert_eq!(metal.allocated_bytes(), 0);
+}

@@ -4,10 +4,6 @@
 //! GPU Allocator trait, the mock allocator and the unqualified Metal stub.
 //! The real CUDA allocator lives in `gpu_allocator_cuda.rs`.
 
-#[cfg(feature = "metal")]
-use std::collections::HashMap;
-#[cfg(feature = "metal")]
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use super::gpu::GpuError;
@@ -71,74 +67,42 @@ impl GpuAllocator for MockGpuAllocator {
     }
 }
 
-// -- Metal allocator stub -----------------------------------------------------
+// -- Metal allocator (explicit, unqualified stub) -----------------------------
 
-#[cfg(feature = "metal")]
-struct MockState {
-    allocations: HashMap<u64, usize>,
-    total: usize,
-}
-
-#[cfg(feature = "metal")]
+/// Unqualified Metal allocator stub. Every allocation is refused with
+/// `GpuError::MetalNotAvailable`: there is no simulated accounting and no
+/// fake success. A native Metal allocator needs Apple hardware to implement
+/// and qualify; GG-CORE does not claim Metal GPU support.
+#[cfg(all(feature = "metal", target_os = "macos"))]
 pub struct MetalGpuAllocator {
     device_index: usize,
-    next_id: AtomicU64,
-    state: Mutex<MockState>,
-    capacity: usize,
 }
 
-#[cfg(feature = "metal")]
+#[cfg(all(feature = "metal", target_os = "macos"))]
 impl MetalGpuAllocator {
-    pub fn new(device_index: usize, capacity: usize) -> Self {
-        Self {
-            device_index,
-            next_id: AtomicU64::new(1),
-            state: Mutex::new(MockState {
-                allocations: HashMap::new(),
-                total: 0,
-            }),
-            capacity,
-        }
+    pub fn new(device_index: usize) -> Self {
+        Self { device_index }
     }
 }
 
-#[cfg(feature = "metal")]
+#[cfg(all(feature = "metal", target_os = "macos"))]
 impl GpuAllocator for MetalGpuAllocator {
     fn allocate(&self, size: usize) -> Result<GpuAllocation, GpuError> {
-        // TODO: Replace with metal::Device::new_buffer
-        let mut s = self.state.lock().unwrap();
-        if s.total + size > self.capacity {
-            return Err(GpuError::OutOfMemory {
-                required: size as u64,
-                available: (self.capacity - s.total) as u64,
-            });
-        }
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        s.allocations.insert(id, size);
-        s.total += size;
-        Ok(GpuAllocation {
-            id,
-            size,
-            device_index: self.device_index,
-        })
+        Err(GpuError::MetalNotAvailable(format!(
+            "native Metal allocator is not implemented or qualified              (device {}, {size} bytes refused); it requires Apple hardware",
+            self.device_index
+        )))
     }
 
     fn deallocate(&self, allocation: &GpuAllocation) -> Result<(), GpuError> {
-        let mut s = self.state.lock().unwrap();
-        match s.allocations.remove(&allocation.id) {
-            Some(size) => {
-                s.total -= size;
-                Ok(())
-            }
-            None => Err(GpuError::AllocationFailed(format!(
-                "double-free id={}",
-                allocation.id
-            ))),
-        }
+        Err(GpuError::AllocationFailed(format!(
+            "unknown Metal allocation id={} (this stub never allocates)",
+            allocation.id
+        )))
     }
 
     fn allocated_bytes(&self) -> usize {
-        self.state.lock().unwrap().total
+        0
     }
 }
 
