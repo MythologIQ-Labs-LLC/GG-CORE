@@ -162,7 +162,7 @@ fn text_size_bound_is_inclusive_and_enforced() {
 fn batch_bounds_are_enforced() {
     let fx = Fixture::new("typed-batch");
     let hello = cs("hello");
-    let items = vec![hello.as_ptr(); MAX_BATCH_SIZE + 1];
+    let items = [hello.as_ptr(); MAX_BATCH_SIZE + 1];
     assert_eq!(fx.batch(&items, 0), CoreErrorCode::InvalidParams);
     let over = MAX_BATCH_SIZE + 1;
     assert_eq!(fx.batch(&items, over), CoreErrorCode::InvalidParams);

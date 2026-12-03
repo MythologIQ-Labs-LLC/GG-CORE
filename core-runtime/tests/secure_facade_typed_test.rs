@@ -73,7 +73,7 @@ async fn unknown_model_is_reported() {
 #[tokio::test]
 async fn invalid_input_and_timeout_are_refused() {
     let runtime = blocking_runtime();
-    let too_many = vec!["hello"; MAX_BATCH_SIZE + 1];
+    let too_many = ["hello"; MAX_BATCH_SIZE + 1];
     let cases = [
         (batch(&[]), None),
         (batch(&too_many), None),
