@@ -4,6 +4,7 @@ Every call goes through the packaged ``gg-core-cli`` binary, never a library,
 so the journey exercises the operator contract. Helpers return stable,
 non-sensitive codes; prompts, generated text and tokens never leave here.
 """
+import contextlib
 import json
 import subprocess
 import threading
@@ -90,8 +91,9 @@ def require_infer(binary, env, model, code, **kw):
         raise JourneyError(code)
 
 
-def abort_stream(binary, env, model, first_output_timeout=120):
-    """Start a long stream, kill the client once output arrives (client abort)."""
+@contextlib.contextmanager
+def held_stream(binary, env, model, first_output_timeout=120):
+    """A long stream that has produced output and is still running (holds a lease)."""
     args = [str(binary), "infer", "--model", model, "--prompt", "Count slowly from one.",
             "--max-tokens", "2000", "--stream"]
     proc = subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -102,14 +104,20 @@ def abort_stream(binary, env, model, first_output_timeout=120):
     try:
         reader.join(first_output_timeout)
         if not first or not first[0]:
-            raise JourneyError("abort-stream-no-output")
+            raise JourneyError("held-stream-no-output")
         if proc.poll() is not None:
-            raise JourneyError("abort-stream-ended-before-abort")
-        return True
+            raise JourneyError("held-stream-ended-early")
+        yield proc
     finally:
         proc.kill()
         proc.wait(timeout=30)
         proc.stdout.close()
+
+
+def abort_stream(binary, env, model, first_output_timeout=120):
+    """Start a long stream, kill the client once output arrives (client abort)."""
+    with held_stream(binary, env, model, first_output_timeout):
+        return True
 
 
 def refused(result, phrases=()):

@@ -3,7 +3,7 @@
 
 serve, infer/stream, concurrency, client-abort reclaim, auth/path refusals, typed ONNX
 embed/classify, A->B->A switch, hard kill + restart, persisted status, reused-operation
-refusal, GGUF->ONNX->GGUF cross-backend switch. Offline,
+refusal, GGUF->ONNX->GGUF cross-backend switch, S9 drain-timeout refusal. Offline,
 hash-pinned inputs; redacted receipt (codes only). Missing optional fixture = NOT_RUN.
 """
 import argparse
@@ -24,7 +24,7 @@ from journey_cli import JourneyError
 SEQUENCE = ("identity", "ready", "probes", "infer", "stream", "concurrency", "abort_reclaim",
             "auth_refusals", "path_refusals", "typed_onnx", "typed_classify", "switch_forward",
             "switch_back", "restart_status", "reused_operation", "switch_to_onnx",
-            "switch_from_onnx")
+            "switch_from_onnx", "drain_refusal")
 
 
 class Journey:
@@ -108,6 +108,9 @@ class Journey:
     def switch_from_onnx(self):
         return typed.switch_from_onnx(self)
 
+    def drain_refusal(self):
+        return typed.drain_refusal(self)
+
     def switch(self, src, dst, key):
         handle = cli.list_models(self.binary, self.env)[src["id"]][0]
         op = self.ops[key] = secrets.token_hex(32)
@@ -150,11 +153,13 @@ class Journey:
             "switch_back": lambda: self.switch(self.b, self.a, "back"),
             "restart_status": self.restart_status, "reused_operation": self.reused_operation,
             "switch_to_onnx": self.switch_to_onnx, "switch_from_onnx": self.switch_from_onnx,
+            "drain_refusal": self.drain_refusal,
         }
         needs = {"switch_back": ("switch_forward",), "restart_status": ("switch_back",),
                  "reused_operation": ("restart_status",),
                  "switch_to_onnx": ("reused_operation", "typed_onnx"),
-                 "switch_from_onnx": ("switch_to_onnx",)}
+                 "switch_from_onnx": ("switch_to_onnx",),
+                 "drain_refusal": ("switch_from_onnx",)}
         for name in SEQUENCE:
             blocked = [d for d in needs.get(name, ()) if self.results.get(d) != "PASS"]
             if name != "identity" and self.results.get("ready", "PASS") != "PASS":

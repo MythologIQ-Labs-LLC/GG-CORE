@@ -1,4 +1,4 @@
-"""Typed ONNX and cross-backend switch steps for the standalone journey (#171, #137).
+"""Typed ONNX, cross-backend switch and S9 drain steps for the standalone journey (#171, #137).
 
 Each step drives the packaged CLI only and raises ``JourneyError`` with a
 stable code. ``journey`` is a ``standalone_journey.Journey``. A missing
@@ -94,3 +94,20 @@ def switch_from_onnx(journey):
                        ["embed", "--model", onnx["id"], "--text", "x"], timeout=60)
     if probe.returncode == 0:
         raise JourneyError("onnx-source-still-served")
+
+
+def drain_refusal(journey):
+    """S9 production policy: a switch that cannot drain in time is refused, A keeps serving."""
+    a, b = journey.a, journey.b
+    handle = cli.list_models(journey.binary, journey.env)[a["id"]][0]
+    with cli.held_stream(journey.binary, journey.env, a["id"]):
+        op = journey.ops["drain"] = secrets.token_hex(32)
+        args = ["models", "switch", a["id"], str(handle), b["path"], b["id"],
+                "--wait-ms", "1500", "--operation-id", op]
+        res = cli.invoke(journey.binary, journey.env, args, timeout=300)
+        if res.returncode != 1 or b"still serving" not in res.stdout:
+            raise JourneyError("drain-timeout-not-refused")
+        listed = cli.list_models(journey.binary, journey.env)
+        if listed.get(a["id"], (None,))[0] != handle or b["id"] in listed:
+            raise JourneyError("drain-refusal-changed-registry")
+    cli.require_infer(journey.binary, journey.env, a["id"], "a-not-serving-after-drain-refusal")

@@ -83,7 +83,8 @@ class Gating(unittest.TestCase):
             return run
         for attr in ("identity", "serve", "probes", "concurrency", "abort_reclaim", "auth_refusals",
                      "path_refusals", "typed_onnx", "typed_classify", "restart_status",
-                     "reused_operation", "switch_to_onnx", "switch_from_onnx"):
+                     "reused_operation", "switch_to_onnx", "switch_from_onnx",
+                     "drain_refusal"):
             setattr(j, attr, step(attr))
         j.switch = lambda s, d, k: step("switch")()
         cli_require = cli.require_infer
@@ -98,6 +99,7 @@ class Gating(unittest.TestCase):
         self.assertEqual(r["reused_operation"], "NOT_RUN:needs-restart_status")
         self.assertEqual(r["switch_to_onnx"], "NOT_RUN:needs-reused_operation")
         self.assertEqual(r["switch_from_onnx"], "NOT_RUN:needs-switch_to_onnx")
+        self.assertEqual(r["drain_refusal"], "NOT_RUN:needs-switch_from_onnx")
         self.assertEqual(sj.verdict(r), "FAIL")
 
     def test_cross_backend_switch_needs_typed_onnx(self):

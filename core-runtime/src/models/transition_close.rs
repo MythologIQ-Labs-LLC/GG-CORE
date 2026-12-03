@@ -1,6 +1,6 @@
 //! Closing A to new admissions: the two #153 release policies (S9).
 //!
-//! The approved baseline unloads A at once and waits for its release; a
+//! The former baseline unloads A at once and waits for its release; a
 //! wait that expires is the documented `ReleasePending` outage. Option 2
 //! (drain before unload) first fences new admissions to A, waits for the
 //! leases already out to end, and only then unloads through the same
