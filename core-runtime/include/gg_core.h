@@ -35,6 +35,12 @@ constexpr static const uintptr_t QUANT_BLOCK_SIZE = 32;
 /// Longest wait accepted over IPC, in milliseconds.
 constexpr static const uint64_t MAX_RELEASE_WAIT_MS = 120000;
 
+/// Upper bound on a host allow-list.
+constexpr static const uintptr_t MAX_TRACE_ALLOWED_IDS = 64;
+
+/// Upper bound on one allow-listed model id, in bytes.
+constexpr static const uintptr_t MAX_TRACE_MODEL_ID_BYTES = 256;
+
 constexpr static const uint64_t MAX_SWITCH_WAIT_MS = 120000;
 
 constexpr static const uintptr_t SWITCH_OPERATION_ID_HEX_LEN = 64;
@@ -49,6 +55,9 @@ constexpr static const uintptr_t PAGE_TOKENS = 16;
 constexpr static const uint16_t CAPABILITY_SCHEMA_VERSION = 1;
 
 constexpr static const uint16_t HARDWARE_PROFILE_SCHEMA_VERSION = 1;
+
+/// Version of the trace JSON shape, not the IPC protocol version.
+constexpr static const uint16_t SELECTION_TRACE_SCHEMA_VERSION = 1;
 
 /// Maximum history entries per model (default).
 constexpr static const uintptr_t DEFAULT_MAX_HISTORY = 10;
