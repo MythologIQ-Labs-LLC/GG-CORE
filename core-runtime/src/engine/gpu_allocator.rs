@@ -1,8 +1,9 @@
 // Copyright 2024-2026 GG-CORE Contributors
 // Licensed under the Apache License, Version 2.0
 
-//! GPU Allocator trait, the mock allocator and the unqualified Metal stub.
-//! The real CUDA allocator lives in `gpu_allocator_cuda.rs`.
+//! GPU Allocator trait and the mock allocator. The real CUDA allocator
+//! lives in `gpu_allocator_cuda.rs`, the (unqualified) native Metal
+//! allocator in `metal_allocator.rs`.
 
 use std::sync::Mutex;
 
@@ -67,44 +68,14 @@ impl GpuAllocator for MockGpuAllocator {
     }
 }
 
-// -- Metal allocator (explicit, unqualified stub) -----------------------------
+// -- Metal allocator (native, unqualified) -----------------------------------
 
-/// Unqualified Metal allocator stub. Every allocation is refused with
-/// `GpuError::MetalNotAvailable`: there is no simulated accounting and no
-/// fake success. A native Metal allocator needs Apple hardware to implement
-/// and qualify; GG-CORE does not claim Metal GPU support.
+/// Native Metal allocator (`metal_allocator.rs`); macOS only, unqualified.
 #[cfg(all(feature = "metal", target_os = "macos"))]
-pub struct MetalGpuAllocator {
-    device_index: usize,
-}
-
+#[path = "metal_allocator.rs"]
+mod metal_native;
 #[cfg(all(feature = "metal", target_os = "macos"))]
-impl MetalGpuAllocator {
-    pub fn new(device_index: usize) -> Self {
-        Self { device_index }
-    }
-}
-
-#[cfg(all(feature = "metal", target_os = "macos"))]
-impl GpuAllocator for MetalGpuAllocator {
-    fn allocate(&self, size: usize) -> Result<GpuAllocation, GpuError> {
-        Err(GpuError::MetalNotAvailable(format!(
-            "native Metal allocator is not implemented or qualified              (device {}, {size} bytes refused); it requires Apple hardware",
-            self.device_index
-        )))
-    }
-
-    fn deallocate(&self, allocation: &GpuAllocation) -> Result<(), GpuError> {
-        Err(GpuError::AllocationFailed(format!(
-            "unknown Metal allocation id={} (this stub never allocates)",
-            allocation.id
-        )))
-    }
-
-    fn allocated_bytes(&self) -> usize {
-        0
-    }
-}
+pub use metal_native::MetalGpuAllocator;
 
 #[cfg(test)]
 #[path = "gpu_allocator_tests.rs"]
