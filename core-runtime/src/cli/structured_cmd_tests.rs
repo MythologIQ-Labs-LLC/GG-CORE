@@ -62,3 +62,35 @@ fn argument_modes_are_exclusive_and_limits_are_strict() {
         assert!(parse(&extra).is_err());
     }
 }
+
+#[test]
+fn schema_and_toolset_sources_are_exclusive() {
+    let to_args =
+        |values: &[&str]| -> Vec<String> { values.iter().map(|v| v.to_string()).collect() };
+    let toolset = to_args(&["--model", "m", "--toolset", "t.json", "--stdin"]);
+    assert!(matches!(
+        args::parse(&toolset).map(|a| a.schema),
+        Ok(args::Schema::Toolset(_))
+    ));
+    for invalid in [
+        to_args(&["--model", "m", "--schema", "s", "--toolset", "t", "--stdin"]),
+        to_args(&["--model", "m", "--stdin"]),
+        to_args(&["--model", "m", "--schema", "s"]),
+        to_args(&["--schema", "s", "--stdin"]),
+        to_args(&["--model", "m", "--model", "n", "--schema", "s", "--stdin"]),
+        to_args(&["--model", "--schema", "s", "--stdin"]),
+    ] {
+        assert!(args::parse(&invalid).is_err(), "{invalid:?}");
+    }
+}
+
+#[test]
+fn handshake_refusals_never_echo_daemon_text() {
+    let daemon = CliError::Protocol("authentication failed: secret-daemon-text".into());
+    let redacted = redact_handshake(daemon).to_string();
+    assert!(!redacted.contains("secret-daemon-text"), "{redacted}");
+    assert!(matches!(
+        redact_handshake(CliError::Timeout),
+        CliError::Timeout
+    ));
+}

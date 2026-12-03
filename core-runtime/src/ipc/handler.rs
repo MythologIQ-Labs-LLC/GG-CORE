@@ -193,24 +193,10 @@ impl IpcHandler {
                 Ok((IpcMessage::InferenceResponse(response), None))
             }
 
-            IpcMessage::TypedInferenceRequest(request) => {
-                // Connection servers route this beside the reader (cancellable);
-                // direct `process` callers get the same authenticated path.
-                self.require_auth(session).await?;
-                let cancel = tokio_util::sync::CancellationToken::new();
-                let response = self.handle_typed_controlled(request, cancel).await;
-                Ok((IpcMessage::TypedInferenceResponse(response), None))
-            }
-
-            IpcMessage::StructuredInferenceRequest(request) => {
-                // Always require a real session for this new capability.
-                self.auth
-                    .validate(session.ok_or(HandlerError::NotAuthenticated)?)
-                    .await?;
-                let response = self
-                    .handle_structured_controlled(request, CancellationToken::new())
-                    .await;
-                Ok((IpcMessage::StructuredInferenceResponse(response), None))
+            // Typed (#171) and structured (#315): the same authenticated path.
+            message @ (IpcMessage::TypedInferenceRequest(_)
+            | IpcMessage::StructuredInferenceRequest(_)) => {
+                Ok((self.handle_queued_direct(message, session).await?, None))
             }
 
             IpcMessage::HealthCheck { check_type } => {

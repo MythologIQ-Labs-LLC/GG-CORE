@@ -156,74 +156,17 @@ async fn handle_connection<S: AsyncReadExt + AsyncWriteExt + Unpin + Send + 'sta
                 }
             }
 
-            // Non-streaming inference runs beside the reader, like a stream,
-            // so cancel_request and disconnect reach it while it executes.
-            IpcMessage::InferenceRequest(req) => {
-                let id = req.request_id.0;
-                match requests::admit(
-                    &handler,
-                    session.as_ref(),
-                    &write_half,
-                    &active_requests,
-                    id,
-                )
-                .await
-                {
-                    requests::Admission::Run(cancel) => spawn_inference(
-                        Arc::clone(&handler),
-                        Arc::clone(&write_half),
-                        Arc::clone(&active_requests),
-                        req,
-                        cancel,
-                    ),
-                    requests::Admission::Continue => continue,
-                    requests::Admission::Close => break,
-                }
-            }
-
-            // Typed embedding/classification (#171): same admission rules.
-            IpcMessage::TypedInferenceRequest(req) => {
-                let id = req.request_id.0;
-                match requests::admit(
-                    &handler,
-                    session.as_ref(),
-                    &write_half,
-                    &active_requests,
-                    id,
-                )
-                .await
-                {
-                    requests::Admission::Run(cancel) => requests::spawn_typed(
-                        Arc::clone(&handler),
-                        Arc::clone(&write_half),
-                        Arc::clone(&active_requests),
-                        req,
-                        cancel,
-                    ),
-                    requests::Admission::Continue => continue,
-                    requests::Admission::Close => break,
-                }
-            }
-
-            IpcMessage::StructuredInferenceRequest(req) => {
-                match requests::admit_structured(
-                    &handler,
-                    session.as_ref(),
-                    &write_half,
-                    &active_requests,
-                    req.request_id.0,
-                )
-                .await
-                {
-                    requests::Admission::Run(cancel) => requests::spawn_structured(
-                        Arc::clone(&handler),
-                        Arc::clone(&write_half),
-                        Arc::clone(&active_requests),
-                        req,
-                        cancel,
-                    ),
-                    requests::Admission::Continue => continue,
-                    requests::Admission::Close => break,
+            // Non-streaming inference, typed (#171) and structured (#315)
+            // requests run beside the reader, like a stream, so cancel_request
+            // and disconnect reach them while they execute.
+            message @ (IpcMessage::InferenceRequest(_)
+            | IpcMessage::TypedInferenceRequest(_)
+            | IpcMessage::StructuredInferenceRequest(_)) => {
+                let (writer, active) = (&write_half, &active_requests);
+                let admitted =
+                    requests::admit_and_spawn(&handler, session.as_ref(), writer, active, message);
+                if !admitted.await {
+                    break; // 401: the connection closes
                 }
             }
 
@@ -371,6 +314,10 @@ mod control_tests;
 #[cfg(test)]
 #[path = "server_inference_tests.rs"]
 mod inference_tests;
+
+#[cfg(test)]
+#[path = "server_structured_tests.rs"]
+mod structured_tests;
 
 #[cfg(test)]
 #[path = "server_poison_tests.rs"]

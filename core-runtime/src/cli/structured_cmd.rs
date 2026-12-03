@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::{get_socket_path, CliError, CliIpcClient};
 use crate::engine::structured::{
-    StructuredContract, ToolIntentContract, MAX_OUTPUT_BYTES, MAX_SCHEMA_BYTES,
+    StructuredContract, ToolIntent, ToolIntentContract, MAX_OUTPUT_BYTES, MAX_SCHEMA_BYTES,
 };
 use crate::engine::MAX_TEXT_BYTES;
 use crate::ipc::protocol::{decode_message, encode_message, IpcMessage, RequestId};
@@ -30,20 +30,22 @@ impl CliIpcClient {
     }
 
     /// Obtain a schema-validated proposal, not permission to invoke a tool.
-    /// Use the exact host contract to compile and independently check the reply.
+    /// The exact host contract compiles the request and independently checks
+    /// the reply. Returns the typed intent (data only), its original JSON
+    /// text and the generated-token count.
     pub async fn send_tool_intent(
         &self,
         mut request: StructuredInferenceRequest,
         toolset: &ToolIntentContract,
-    ) -> Result<(String, usize), CliError> {
+    ) -> Result<(ToolIntent, String, usize), CliError> {
         request.schema_json = toolset.schema_json().to_owned();
         let (json, tokens) = self
             .send_structured_with_feature(request, Some(TOOL_INTENT_FEATURE))
             .await?;
-        toolset
+        let intent = toolset
             .validate_output(json.as_bytes())
             .map_err(|_| protocol_error("invalid tool intent"))?;
-        Ok((json, tokens))
+        Ok((intent, json, tokens))
     }
 
     async fn send_structured_with_feature(
@@ -58,7 +60,8 @@ impl CliIpcClient {
             .map_err(|_| protocol_error("could not encode structured request"))?;
         let exchange = async {
             let mut stream = self.connect_authenticated().await?;
-            let features = self.handshake_features_on(&mut stream).await?;
+            let features = self.handshake_features_on(&mut stream).await;
+            let features = features.map_err(redact_handshake)?;
             if !features
                 .iter()
                 .any(|feature| feature == STRUCTURED_INFERENCE_FEATURE)
@@ -83,6 +86,14 @@ impl CliIpcClient {
 
 fn protocol_error(message: &str) -> CliError {
     CliError::Protocol(message.to_owned())
+}
+
+/// A handshake refusal can carry daemon-provided text; never print it.
+fn redact_handshake(error: CliError) -> CliError {
+    match error {
+        CliError::Protocol(_) => protocol_error("daemon refused authentication or the handshake"),
+        other => other,
+    }
 }
 
 fn decode_reply(
@@ -169,9 +180,9 @@ async fn execute(parsed: args::Args) -> Result<(), CliError> {
         schema_json,
         parameters: parsed.parameters,
     };
-    let (json, _) = match toolset {
-        Some(toolset) => client.send_tool_intent(request, &toolset).await?,
-        None => client.send_structured(request).await?,
+    let json = match toolset {
+        Some(toolset) => client.send_tool_intent(request, &toolset).await?.1,
+        None => client.send_structured(request).await?.0,
     };
     let mut stdout = std::io::stdout().lock();
     writeln!(stdout, "{json}")?;

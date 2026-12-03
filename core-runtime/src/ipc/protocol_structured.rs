@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use super::protocol_types::{InferenceErrorCode, RequestId};
 use crate::engine::{
-    structured::{StructuredContract, MAX_OUTPUT_BYTES, MAX_SCHEMA_BYTES},
+    structured::{
+        StructuredContract, MAX_OUTPUT_BYTES, MAX_SCHEMA_BYTES, MAX_STRUCTURED_OUTPUT_TOKENS,
+    },
     InferenceInput, InferenceParams,
 };
 
@@ -15,7 +17,8 @@ pub const STRUCTURED_INFERENCE_FEATURE: &str = "structured_inference_v1";
 /// The restricted discriminated tool-intent schema is supported by this daemon.
 pub const TOOL_INTENT_FEATURE: &str = "tool_intent_v1";
 pub const MAX_STRUCTURED_TIMEOUT_MS: u64 = 300_000;
-pub const MAX_STRUCTURED_TOKENS: usize = 4096;
+/// Wire name for the engine's single structured output-token ceiling.
+pub const MAX_STRUCTURED_TOKENS: usize = MAX_STRUCTURED_OUTPUT_TOKENS;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -141,3 +144,7 @@ impl StructuredInferenceResponse {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "protocol_structured_tests.rs"]
+mod tests;
