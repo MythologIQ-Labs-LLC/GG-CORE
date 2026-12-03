@@ -12,9 +12,13 @@
 #[path = "build_locked_deps.rs"]
 mod locked_deps;
 
+#[path = "build_cuda_archs.rs"]
+mod cuda_archs;
+
 fn main() {
     emit_provenance();
     locked_deps::emit();
+    cuda_archs::emit();
 
     // Only run cbindgen when ffi feature is enabled
     #[cfg(feature = "ffi")]
