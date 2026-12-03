@@ -18,6 +18,9 @@ pub mod gguf;
 pub mod gpu;
 pub(crate) mod gpu_admission;
 pub mod gpu_allocator;
+#[cfg(feature = "cuda")]
+pub mod gpu_allocator_cuda;
+pub(crate) mod gpu_ledger;
 pub mod gpu_manager;
 pub mod gpu_pool;
 pub mod inference;
@@ -94,11 +97,11 @@ pub use tokenizer::{TokenizerError, TokenizerWrapper};
 pub use gguf::LlamaBackendInner;
 pub use gguf::{GgufConfig, GgufGenerator};
 pub use gpu::{DevicePlacement, GpuBackend, GpuConfig, GpuDevice, GpuError, GpuMemory};
-#[cfg(feature = "cuda")]
-pub use gpu_allocator::CudaGpuAllocator;
 #[cfg(feature = "metal")]
 pub use gpu_allocator::MetalGpuAllocator;
 pub use gpu_allocator::{GpuAllocation, GpuAllocator, MockGpuAllocator};
+#[cfg(feature = "cuda")]
+pub use gpu_allocator_cuda::CudaGpuAllocator;
 pub use gpu_manager::GpuManager;
 pub use gpu_pool::GpuMemoryPool;
 pub use model::Model;

@@ -53,9 +53,10 @@ fn test_gpu_manager_cpu_fallback() {
     let result = GpuManager::new(config);
     match result {
         Ok(manager) => {
-            assert_eq!(manager.active_device().unwrap().backend, GpuBackend::Cpu);
+            // A CUDA request never silently becomes a CPU device.
+            assert_eq!(manager.active_device().unwrap().backend, GpuBackend::Cuda);
         }
-        Err(GpuError::NoDevicesAvailable) => {
+        Err(GpuError::NoDevicesAvailable | GpuError::CudaNotAvailable(_)) => {
             // Acceptable - no GPU devices found
         }
         Err(e) => panic!("Unexpected error: {}", e),

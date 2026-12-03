@@ -92,3 +92,26 @@ fn exact_capacity_allocation_succeeds() {
     alloc.deallocate(&a).unwrap();
     assert_eq!(alloc.allocated_bytes(), 0);
 }
+
+#[test]
+fn overflowing_request_is_refused_not_wrapped() {
+    // `total + size` used to be unchecked (debug panic, release wrap-around).
+    let alloc = MockGpuAllocator::new(usize::MAX, 0);
+    let big = alloc.allocate(usize::MAX - 1).unwrap();
+    assert!(matches!(
+        alloc.allocate(2),
+        Err(GpuError::OutOfMemory { .. })
+    ));
+    assert_eq!(alloc.allocated_bytes(), usize::MAX - 1);
+    alloc.deallocate(&big).unwrap();
+}
+
+#[test]
+fn zero_sized_request_is_refused() {
+    let alloc = MockGpuAllocator::new(4096, 0);
+    assert!(matches!(
+        alloc.allocate(0),
+        Err(GpuError::AllocationFailed(_))
+    ));
+    assert_eq!(alloc.leak_count(), 0);
+}

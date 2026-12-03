@@ -17,6 +17,7 @@ mod types;
 pub use types::{CudaDeviceInfo, CudaError};
 #[path = "cuda_buffers.rs"]
 mod buffers;
+pub(crate) use buffers::{download, upload};
 pub use buffers::{CudaExecutionStream, CudaMemoryBuffer, FlashAttention};
 #[path = "cuda_driver.rs"]
 pub(crate) mod driver;

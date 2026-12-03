@@ -53,18 +53,12 @@ impl CudaMemoryBuffer {
 
     pub fn copy_from_host(&self, data: &[u8]) -> Result<(), CudaError> {
         self.check_size(data.len())?;
-        let mut dst = self.lock()?;
-        self.stream
-            .memcpy_htod(data, &mut *dst)
-            .map_err(copy_error)?;
-        self.stream.synchronize().map_err(copy_error)
+        upload(&self.stream, data, &mut self.lock()?)
     }
 
     pub fn copy_to_host(&self, dest: &mut [u8]) -> Result<(), CudaError> {
         self.check_size(dest.len())?;
-        let src = self.lock()?;
-        self.stream.memcpy_dtoh(&*src, dest).map_err(copy_error)?;
-        self.stream.synchronize().map_err(copy_error)
+        download(&self.stream, &self.lock()?, dest)
     }
 
     pub fn copy_from_device(&self, src: &CudaMemoryBuffer) -> Result<(), CudaError> {
@@ -91,7 +85,7 @@ impl CudaMemoryBuffer {
 
     fn check_size(&self, size: usize) -> Result<(), CudaError> {
         if size != self.size {
-            return Err(CudaError::CopyFailed("CUDA buffer size mismatch".into()));
+            return Err(size_mismatch());
         }
         Ok(())
     }
@@ -99,6 +93,38 @@ impl CudaMemoryBuffer {
 
 fn copy_error(error: cudarc::driver::DriverError) -> CudaError {
     CudaError::CopyFailed(error.to_string())
+}
+
+fn size_mismatch() -> CudaError {
+    CudaError::CopyFailed("CUDA buffer size mismatch".into())
+}
+
+/// Exact-size host-to-device copy, synchronised before returning, so the
+/// host slice is no longer read once this returns.
+pub(crate) fn upload(
+    stream: &Arc<CudaStream>,
+    data: &[u8],
+    dst: &mut CudaSlice<u8>,
+) -> Result<(), CudaError> {
+    if data.len() != dst.len() {
+        return Err(size_mismatch());
+    }
+    stream.memcpy_htod(data, dst).map_err(copy_error)?;
+    stream.synchronize().map_err(copy_error)
+}
+
+/// Exact-size device-to-host copy, synchronised before returning, so the
+/// host slice holds the device bytes once this returns.
+pub(crate) fn download(
+    stream: &Arc<CudaStream>,
+    src: &CudaSlice<u8>,
+    dest: &mut [u8],
+) -> Result<(), CudaError> {
+    if dest.len() != src.len() {
+        return Err(size_mismatch());
+    }
+    stream.memcpy_dtoh(src, dest).map_err(copy_error)?;
+    stream.synchronize().map_err(copy_error)
 }
 
 pub struct CudaExecutionStream {

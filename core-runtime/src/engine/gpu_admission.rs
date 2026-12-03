@@ -5,6 +5,8 @@
 //! every build, so CPU CI exercises the same admission rules the native
 //! paths use.
 
+#![cfg_attr(not(any(feature = "gguf", feature = "cuda")), allow(dead_code))]
+
 use std::sync::{Mutex, MutexGuard};
 
 /// One process-wide critical section for GG-CORE-owned native GPU allocations.
@@ -35,6 +37,15 @@ pub(crate) fn lock_gpu_allocation() -> Result<MutexGuard<'static, ()>, String> {
 /// Driver/runtime reserve for a device: max(256 MiB, total / 10).
 pub(crate) fn device_reserve(total_bytes: usize) -> usize {
     (total_bytes / GPU_HEADROOM_FRACTION).max(GPU_MIN_HEADROOM)
+}
+
+/// Allocator cap for a device: `total - max(256 MiB, total / 10)`, or `None`
+/// when the device is too small to keep that reserve.
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+pub(crate) fn allocator_capacity(total_bytes: usize) -> Option<usize> {
+    total_bytes
+        .checked_sub(device_reserve(total_bytes))
+        .filter(|cap| *cap > 0)
 }
 
 /// Pure admission predicate, shared by native preflight and model-free tests.
@@ -83,6 +94,14 @@ mod tests {
         assert_eq!(device_reserve(0), 256 * MIB);
         assert_eq!(device_reserve(GIB), 256 * MIB);
         assert_eq!(device_reserve(16 * GIB), 16 * GIB / 10);
+    }
+
+    #[test]
+    fn allocator_cap_keeps_the_reserve_and_refuses_tiny_devices() {
+        assert_eq!(allocator_capacity(16 * GIB), Some(16 * GIB - 16 * GIB / 10));
+        assert_eq!(allocator_capacity(GIB), Some(GIB - 256 * MIB));
+        assert_eq!(allocator_capacity(256 * MIB), None);
+        assert_eq!(allocator_capacity(0), None);
     }
 
     #[test]
