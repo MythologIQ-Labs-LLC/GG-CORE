@@ -95,11 +95,17 @@ probes:
     timeoutSeconds: 3
     failureThreshold: 3
 
-# Security context
+# Security context (container). Hardened by default: the daemon needs no
+# privilege escalation and no Linux capabilities (#164).
 securityContext:
   runAsNonRoot: true
   runAsUser: 1000
+  runAsGroup: 1000
+  allowPrivilegeEscalation: false
   readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
 
 # Pod security
 podSecurityContext:
