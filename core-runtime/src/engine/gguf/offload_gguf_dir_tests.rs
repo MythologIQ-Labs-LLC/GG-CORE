@@ -27,12 +27,16 @@ impl Synth {
         }
     }
 
-    pub(crate) fn kv_u32(mut self, key: &str, value: u32) -> Self {
+    pub(crate) fn kv_raw(mut self, key: &str, value_type: u32, value: &[u8]) -> Self {
         put_string(&mut self.kv, key);
-        self.kv.extend_from_slice(&TYPE_U32.to_le_bytes());
-        self.kv.extend_from_slice(&value.to_le_bytes());
+        self.kv.extend_from_slice(&value_type.to_le_bytes());
+        self.kv.extend_from_slice(value);
         self.n_kv += 1;
         self
+    }
+
+    pub(crate) fn kv_u32(self, key: &str, value: u32) -> Self {
+        self.kv_raw(key, TYPE_U32, &value.to_le_bytes())
     }
 
     pub(crate) fn kv_strings(mut self, key: &str, values: &[&str]) -> Self {
@@ -187,4 +191,20 @@ fn reads_a_real_file_from_disk() {
         }]
     );
     assert!(read_tensor_extents(&dir.path().join("absent.gguf")).is_err());
+}
+
+#[test]
+fn split_models_refuse_but_single_shard_markers_pass() {
+    let single = Synth::new()
+        .kv_raw(SPLIT_KEY, TYPE_U16, &1u16.to_le_bytes())
+        .tensor("a", 32)
+        .build();
+    assert!(parse_bytes(&single).is_ok());
+    let split = Synth::new()
+        .kv_raw(SPLIT_KEY, TYPE_U16, &3u16.to_le_bytes())
+        .tensor("a", 32)
+        .build();
+    assert!(parse_bytes(&split).is_err());
+    let wrong_type = Synth::new().kv_u32(SPLIT_KEY, 1).tensor("a", 32).build();
+    assert!(parse_bytes(&wrong_type).is_err());
 }

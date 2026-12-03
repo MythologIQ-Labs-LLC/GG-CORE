@@ -5,6 +5,8 @@
 //! hashed with the bounded exact-length helper. Only file names and digests
 //! are recorded, never directories (which can contain user names).
 
+#![cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 

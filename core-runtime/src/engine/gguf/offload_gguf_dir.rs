@@ -1,20 +1,20 @@
-//! Bounded GGUF tensor-directory reader for the pre-weight GPU projection.
-//!
-//! Reads only the GGUF header, skips every metadata value (keeping just
-//! `general.alignment`), then reads each tensor's name and data offset. A
-//! tensor's byte extent is the distance to the next tensor's offset (the
-//! last runs to the end of the file), which is an upper bound on its real
-//! size (it includes at most `alignment - 1` padding bytes) and needs no
-//! per-quantization size table. Nothing is mapped and no native code runs.
-//!
-//! Fail-closed: version 1, unknown value types, nested arrays, oversized
-//! counts or strings, non-UTF-8 names, duplicate names or offsets, unaligned
-//! offsets and offsets past the end of the file all refuse.
+//! Bounded GGUF tensor-directory reader for the pre-weight GPU projection:
+//! header, skipped metadata (only `general.alignment` is kept), then each
+//! tensor's name and offset. A tensor's extent is the distance to the next
+//! offset (or the end of the file): an upper bound on its size (at most
+//! `alignment - 1` padding) that needs no per-quantization size table.
+//! Nothing is mapped and no native code runs. Version 1, unknown or nested
+//! types, oversized counts/strings, non-UTF-8 names, duplicate names or
+//! offsets, unaligned or out-of-file offsets and split models all refuse.
 
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{self, BufReader, Read};
+use std::io::{BufReader, Read};
 use std::path::Path;
+
+#[path = "offload_gguf_cursor.rs"]
+mod cursor;
+use cursor::Cursor;
 
 const MAGIC: [u8; 4] = *b"GGUF";
 const MAX_TENSORS: u64 = 1 << 20;
@@ -24,6 +24,10 @@ const MAX_STRING: u64 = 1 << 26;
 const MAX_DIMS: u32 = 4;
 const DEFAULT_ALIGNMENT: u64 = 32;
 const ALIGNMENT_KEY: &str = "general.alignment";
+/// llama.cpp loads the other shards of a split model; one file's directory
+/// would under-count, so split models are refused.
+const SPLIT_KEY: &str = "split.count";
+const TYPE_U16: u32 = 2;
 const TYPE_U32: u32 = 4;
 const TYPE_STRING: u32 = 8;
 const TYPE_ARRAY: u32 = 9;
@@ -33,70 +37,6 @@ const TYPE_ARRAY: u32 = 9;
 pub(crate) struct TensorExtent {
     pub name: String,
     pub bytes: u64,
-}
-
-/// Byte-counting reader that never reads past the declared file length.
-struct Cursor<R> {
-    inner: R,
-    pos: u64,
-    len: u64,
-}
-
-impl<R: Read> Cursor<R> {
-    fn remaining(&self) -> u64 {
-        self.len.saturating_sub(self.pos)
-    }
-
-    fn exact(&mut self, buf: &mut [u8]) -> Result<(), String> {
-        if (buf.len() as u64) > self.remaining() {
-            return Err("GGUF header is truncated".into());
-        }
-        self.inner
-            .read_exact(buf)
-            .map_err(|e| format!("GGUF header read failed: {e}"))?;
-        self.pos += buf.len() as u64;
-        Ok(())
-    }
-
-    fn u32(&mut self) -> Result<u32, String> {
-        let mut raw = [0u8; 4];
-        self.exact(&mut raw)?;
-        Ok(u32::from_le_bytes(raw))
-    }
-
-    fn u64(&mut self) -> Result<u64, String> {
-        let mut raw = [0u8; 8];
-        self.exact(&mut raw)?;
-        Ok(u64::from_le_bytes(raw))
-    }
-
-    fn skip(&mut self, n: u64) -> Result<(), String> {
-        if n > self.remaining() {
-            return Err("GGUF metadata runs past the end of the file".into());
-        }
-        let copied = io::copy(&mut (&mut self.inner).take(n), &mut io::sink())
-            .map_err(|e| format!("GGUF header read failed: {e}"))?;
-        if copied != n {
-            return Err("GGUF header is truncated".into());
-        }
-        self.pos += n;
-        Ok(())
-    }
-
-    fn string_len(&mut self, max: u64) -> Result<u64, String> {
-        let len = self.u64()?;
-        if len > max || len > self.remaining() {
-            return Err("GGUF string length is out of bounds".into());
-        }
-        Ok(len)
-    }
-
-    fn string(&mut self, max: u64) -> Result<String, String> {
-        let len = self.string_len(max)?;
-        let mut raw = vec![0u8; len as usize];
-        self.exact(&mut raw)?;
-        String::from_utf8(raw).map_err(|_| "GGUF name is not UTF-8".into())
-    }
 }
 
 /// Upper-bound tensor extents of the GGUF file at `path`.
@@ -151,6 +91,10 @@ fn skip_metadata<R: Read>(cursor: &mut Cursor<R>, n_kv: u64) -> Result<u64, Stri
     for _ in 0..n_kv {
         let key = cursor.string(MAX_NAME)?;
         let value_type = cursor.u32()?;
+        if key == SPLIT_KEY {
+            refuse_split(cursor, value_type)?;
+            continue;
+        }
         if key != ALIGNMENT_KEY {
             skip_value(cursor, value_type)?;
             continue;
@@ -163,6 +107,18 @@ fn skip_metadata<R: Read>(cursor: &mut Cursor<R>, n_kv: u64) -> Result<u64, Stri
         alignment = valid;
     }
     Ok(alignment.unwrap_or(DEFAULT_ALIGNMENT))
+}
+
+/// Accept only `split.count == 1` (a single-shard file).
+fn refuse_split<R: Read>(cursor: &mut Cursor<R>, value_type: u32) -> Result<(), String> {
+    let mut raw = [0u8; 2];
+    if value_type == TYPE_U16 {
+        cursor.exact(&mut raw)?;
+    }
+    if u16::from_le_bytes(raw) != 1 {
+        return Err("split GGUF models are not projected; refusing".into());
+    }
+    Ok(())
 }
 
 /// Fixed byte width of a scalar GGUF value type.
@@ -237,12 +193,8 @@ fn extents(mut infos: Vec<(String, u64)>, data_len: u64) -> Result<Vec<TensorExt
         return Err("GGUF tensor names are not unique".into());
     }
     infos.sort_by_key(|(_, offset)| *offset);
-    let ends: Vec<u64> = infos
-        .iter()
-        .skip(1)
-        .map(|(_, offset)| *offset)
-        .chain(std::iter::once(data_len))
-        .collect();
+    let mut ends: Vec<u64> = infos.iter().skip(1).map(|(_, at)| *at).collect();
+    ends.push(data_len);
     infos
         .into_iter()
         .zip(ends)
