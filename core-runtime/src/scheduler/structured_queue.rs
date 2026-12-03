@@ -27,7 +27,7 @@ impl RequestQueue {
         cancelled: Arc<AtomicBool>,
     ) -> Result<(u64, ResponseRx), String> {
         params.validate().map_err(|e| e.to_string())?;
-        if params.stream || params.timeout_ms.is_none() || params.max_tokens > 4096 {
+        if !crate::engine::structured::unary_params_ok(&params) {
             return Err("structured requests require unary execution, a deadline and at most 4096 output tokens".into());
         }
         InferenceInput::Text(prompt.clone())
@@ -54,12 +54,31 @@ impl RequestQueue {
         Ok((id, rx))
     }
 
+    /// Dequeue the oldest structured request, skipping cancelled/expired
+    /// work like `dequeue`: each skipped caller receives an explicit failure
+    /// and no inference starts for it.
     pub(in crate::scheduler) async fn dequeue_structured(&self) -> Option<StructuredQueuedRequest> {
-        self.structured.lock().await.pop_front()
+        let mut queue = self.structured.lock().await;
+        loop {
+            let work = queue.pop_front()?;
+            if work.request.is_cancelled() || work.request.is_expired() {
+                work.request.reject_unexecuted();
+                continue;
+            }
+            return Some(work);
+        }
     }
 
     pub(in crate::scheduler) async fn structured_len(&self) -> usize {
         self.structured.lock().await.len()
+    }
+
+    /// Test probe for connection-level tests outside the scheduler: queued
+    /// structured work whose caller-owned stop flag is still clear.
+    #[cfg(test)]
+    pub(crate) async fn structured_live_len(&self) -> usize {
+        let queue = self.structured.lock().await;
+        queue.iter().filter(|w| !w.request.is_cancelled()).count()
     }
 
     pub(super) async fn cancel_structured(&self, id: u64) -> bool {
@@ -71,3 +90,7 @@ impl RequestQueue {
         false
     }
 }
+
+#[cfg(test)]
+#[path = "structured_queue_tests.rs"]
+mod tests;

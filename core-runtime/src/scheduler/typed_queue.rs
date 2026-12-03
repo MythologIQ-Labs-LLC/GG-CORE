@@ -1,8 +1,8 @@
 //! Typed (embedding/classification) lane of the shared request queue.
 //!
 //! Child module of `queue` so it shares the queue's private state: one
-//! `max_pending` bound across the generation, streaming and typed lanes,
-//! one `Notify` for the single worker, and one lock order
+//! `max_pending` bound across the generation, streaming, typed and
+//! structured lanes, one `Notify` for the workers, and one lock order
 //! (main -> streaming -> typed -> structured) everywhere.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -87,9 +87,8 @@ impl RequestQueue {
         }
         let streaming = self.streaming.lock().await;
         let mut typed = self.typed.lock().await;
-        if queue.len() + streaming.len() + typed.len() + self.structured_len().await
-            >= self.config.max_pending
-        {
+        let pending = queue.len() + streaming.len() + typed.len() + self.structured_len().await;
+        if pending >= self.config.max_pending {
             return Err(QueueError::QueueFull);
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);

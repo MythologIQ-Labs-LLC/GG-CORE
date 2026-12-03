@@ -74,8 +74,9 @@ impl RequestQueue {
     }
 
     /// Permanently seal this queue for shutdown. Taking the main queue lock
-    /// is the linearization point shared with all three enqueue paths, so
-    /// a producer racing shutdown either joins the pending drain or refuses.
+    /// is the linearization point shared with every enqueue path (main,
+    /// streaming, typed and structured), so a producer racing shutdown either
+    /// joins the pending drain or refuses.
     pub(crate) async fn close(&self) {
         let _queue = self.queue.lock().await;
         self.closed.store(true, Ordering::Release);
@@ -111,11 +112,10 @@ impl RequestQueue {
         }
     }
 
-    /// Wait for a notification then dequeue.
     /// Wait until there is work: a main-queue request, or `None` when a
-    /// *streaming* request is pending (the worker services that queue first
-    /// on its next iteration). Both queues share one `Notify`, so the
-    /// streaming check is what turns a streaming wake-up into a return.
+    /// streaming, typed or structured request is pending (the worker services
+    /// those lanes on its next rotation). All lanes share one `Notify`, so the
+    /// lane checks turn such a wake-up into a return.
     pub async fn wait_and_dequeue(&self) -> Option<QueuedRequest> {
         loop {
             if self.is_closed() {

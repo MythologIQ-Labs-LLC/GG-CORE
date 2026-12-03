@@ -180,9 +180,7 @@ async fn run(ctx: &WorkerCtx, work: Work) {
             super::worker_streaming::execute(&ctx.engine, limits, sec, s).await
         }
         Work::Typed(t) => super::worker_typed::execute(&ctx.engine, limits, security, t).await,
-        Work::Structured(s) => {
-            super::worker_structured::execute(&ctx.engine, limits, ctx.security.as_ref(), s).await
-        }
+        Work::Structured(s) => super::worker_structured::execute(ctx, s).await,
         Work::Main(r) => {
             let (lifecycle, registry) = (ctx.lifecycle.as_deref(), ctx.registry.as_deref());
             super::worker::execute_request(&ctx.engine, lifecycle, registry, limits, security, r)
