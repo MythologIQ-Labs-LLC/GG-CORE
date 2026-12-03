@@ -12,13 +12,19 @@ use serde::{Deserialize, Serialize};
 /// The path is constrained server-side by `ModelLoader::validate_path`
 /// (NUL rejection, lexical normalization, `models/`/`tokenizers/` allowlist);
 /// callers never gain filesystem traversal authority.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ModelLoadRequest {
     /// Path relative to the daemon's configured base path.
     pub path: String,
     /// Optional explicit model id; defaults to the model file stem.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
+    /// Optional pinned inventory (`protocol_artifact_pin`); with
+    /// `artifact_set_sha256`, the load is refused unless it binds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_manifest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_set_sha256: Option<String>,
 }
 
 /// Result of a load request.

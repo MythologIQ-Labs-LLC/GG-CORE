@@ -26,6 +26,8 @@ fn ssn_result() -> InferenceResult {
         output: "SSN 123-45-6789".into(),
         tokens_generated: 4,
         finished: true,
+        prompt_tokens: None,
+        finish_reason: None,
     }
 }
 

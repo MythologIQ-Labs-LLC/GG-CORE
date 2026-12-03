@@ -24,65 +24,73 @@ pub unsafe extern "C" fn core_infer(
     params: *const CoreInferenceParams,
     out_result: *mut CoreInferenceResult,
 ) -> CoreErrorCode {
-    if runtime.is_null() || session.is_null() {
-        set_last_error("null runtime or session pointer");
-        return CoreErrorCode::NullPointer;
-    }
-    if model_id.is_null() || prompt.is_null() || out_result.is_null() {
+    if out_result.is_null() {
         set_last_error("null argument pointer");
         return CoreErrorCode::NullPointer;
     }
-
-    let rt = &*runtime;
-    let sess = &*session;
-
-    // Validate session
-    if let Err(e) = rt
-        .tokio
-        .block_on(async { rt.inner.ipc_handler.auth.validate(&sess.token).await })
-    {
-        return e.into();
-    }
-
-    let model_str = match CStr::from_ptr(model_id).to_str() {
-        Ok(s) => s,
-        Err(_) => {
-            set_last_error("invalid UTF-8 in model_id");
-            return CoreErrorCode::InvalidParams;
-        }
-    };
-
-    let prompt_str = match CStr::from_ptr(prompt).to_str() {
-        Ok(s) => s,
-        Err(_) => {
-            set_last_error("invalid UTF-8 in prompt");
-            return CoreErrorCode::InvalidParams;
-        }
-    };
-
-    let default_params = CoreInferenceParams::default();
-    let c_params = if params.is_null() {
-        &default_params
-    } else {
-        &*params
-    };
-    let rust_params = params_from_c(c_params);
-
-    // Route through the security-enforcing façade (scan -> engine -> sanitize).
-    // No worker is spawned in FFI init, so the old enqueue+await path deadlocked.
-    let result = rt
-        .tokio
-        .block_on(async { rt.inner.infer(model_str, prompt_str, &rust_params).await });
-
-    match result {
+    match infer_checked(runtime, session, model_id, prompt, params) {
         Ok(r) => {
             write_inference_result(&r, &mut *out_result);
             CoreErrorCode::Ok
         }
-        // `From<InferenceError>` sets the last-error string AND maps the variant
-        // (ModelNotLoaded -> ModelNotFound, SecurityRejected -> SecurityRejected).
-        Err(e) => CoreErrorCode::from(e),
+        Err(code) => code,
     }
+}
+
+/// Validate handles, session and strings, then run one request through the
+/// security-enforcing façade (shared by `core_infer` and
+/// `core_infer_with_usage`). `Err` carries the code; the last-error string
+/// is already set.
+///
+/// # Safety
+/// Same pointer contract as `core_infer` (`params` may be null).
+pub(super) unsafe fn infer_checked(
+    runtime: *mut CoreRuntime,
+    session: *mut CoreSession,
+    model_id: *const c_char,
+    prompt: *const c_char,
+    params: *const CoreInferenceParams,
+) -> Result<crate::engine::InferenceResult, CoreErrorCode> {
+    if runtime.is_null() || session.is_null() {
+        set_last_error("null runtime or session pointer");
+        return Err(CoreErrorCode::NullPointer);
+    }
+    if model_id.is_null() || prompt.is_null() {
+        set_last_error("null argument pointer");
+        return Err(CoreErrorCode::NullPointer);
+    }
+
+    let rt = &*runtime;
+    let sess = &*session;
+    rt.tokio
+        .block_on(async { rt.inner.ipc_handler.auth.validate(&sess.token).await })
+        .map_err(CoreErrorCode::from)?;
+    let model_str = utf8_arg(model_id, "invalid UTF-8 in model_id")?;
+    let prompt_str = utf8_arg(prompt, "invalid UTF-8 in prompt")?;
+    let rust_params = if params.is_null() {
+        params_from_c(&CoreInferenceParams::default())
+    } else {
+        params_from_c(&*params)
+    };
+
+    // Route through the security-enforcing façade (scan -> engine -> sanitize).
+    // No worker is spawned in FFI init, so the old enqueue+await path deadlocked.
+    // `From<InferenceError>` sets the last-error string AND maps the variant
+    // (ModelNotLoaded -> ModelNotFound, SecurityRejected -> SecurityRejected).
+    rt.tokio
+        .block_on(async { rt.inner.infer(model_str, prompt_str, &rust_params).await })
+        .map_err(CoreErrorCode::from)
+}
+
+/// A non-null C string argument as UTF-8, or `InvalidParams` with `message`.
+///
+/// # Safety
+/// `ptr` must be a valid NUL-terminated C string for the returned lifetime.
+unsafe fn utf8_arg<'a>(ptr: *const c_char, message: &str) -> Result<&'a str, CoreErrorCode> {
+    CStr::from_ptr(ptr).to_str().map_err(|_| {
+        set_last_error(message);
+        CoreErrorCode::InvalidParams
+    })
 }
 
 /// Submit inference request with timeout (blocking).

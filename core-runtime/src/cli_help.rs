@@ -12,10 +12,18 @@ USAGE:
 
 SUBCOMMANDS:
     list [--json]         List loaded models (ID and HANDLE columns)
-    load <path> [--id ID] Load a model (authenticated; base-path relative)
+    load <path> [--id ID] [--artifact-manifest P --artifact-sha256 H]
+                          Load a model (authenticated; base-path relative).
+                          With a pin, P is a base-path-relative inventory
+                          and H the SHA-256 of its bytes: the load is refused
+                          unless the set verifies and names these weights
+    adaptive-status [--json]
+                          Read-only adaptive tier status (authenticated;
+                          needs adaptive_status_v1)
     unload <id> [--wait-ms N]  Unload; optionally wait for its memory release
     switch <from_id> <expected_handle> <to_path> <to_id>
            [--wait-ms N] [--operation-id HEX64]
+           [--artifact-manifest P --artifact-sha256 H]
                           Cold switch (authenticated): stop new requests to
                           <from_id>, wait up to N ms (1..=120000, default
                           30000) for in-flight ones to finish (else refuse;
@@ -61,7 +69,7 @@ EXIT CODES (select):
     3  Connection failure
 
 OPTIONS:
-    --json         Output in JSON format (list, select)
+    --json         Output in JSON format (list, select, adaptive-status)
 
 ENVIRONMENT:
     CORE_AUTH_TOKEN  Shared token for authenticated load/unload/switch/select

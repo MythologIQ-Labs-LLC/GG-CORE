@@ -68,6 +68,7 @@ impl Model for BlockedModel {
                 text: "ok".into(),
                 tokens_generated: 1,
                 finish_reason: FinishReason::Stop,
+                prompt_tokens: None,
             }),
             Mode::Embedding => InferenceOutput::Embedding(EmbeddingResult {
                 vector: vec![0.5],

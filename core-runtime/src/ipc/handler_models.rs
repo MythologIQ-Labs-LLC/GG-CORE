@@ -20,19 +20,25 @@ impl IpcHandler {
     /// Operator path: takes the model-mutation authority (bounded wait, then
     /// a clear busy error), runs path validation and backend dispatch on a
     /// blocking thread, registers atomically, and records the verified
-    /// source (sha256 hashed before the load) for a later cold switch.
+    /// source (sha256 hashed before the load) for a later cold switch. An
+    /// optional artifact-set pin must verify and bind, or nothing loads.
     pub(super) async fn handle_model_load(&self, request: ModelLoadRequest) -> ModelLoadResponse {
-        let ModelLoadRequest { path, model_id } = request;
+        let pin = match request.artifact_pin() {
+            Ok(pin) => pin,
+            Err(reason) => return ModelLoadResponse::error(reason),
+        };
+        let ModelLoadRequest { path, model_id, .. } = request;
         let limits = self.model_lifecycle.resource_limits();
         // The daemon's worker loops run on these same limits (Addendum A).
         let workers = crate::memory::ResourceLimits::worker_loops(limits);
-        let loaded = model_ops::load_model_operated(
+        let loaded = model_ops::load_model_operated_pinned(
             &self.model_lifecycle,
             &self.model_loader,
             &path,
             model_id,
             workers,
             OPERATION_WAIT,
+            pin,
         )
         .await;
         match loaded {

@@ -49,6 +49,7 @@ impl Model for MockModel {
             text: "mock output".into(),
             tokens_generated: 2,
             finish_reason: crate::engine::FinishReason::MaxTokens,
+            prompt_tokens: None,
         }))
     }
 

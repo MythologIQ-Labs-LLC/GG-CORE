@@ -192,21 +192,14 @@ async fn run_models_cmd(args: &[String]) -> ExitCode {
             ExitCode::from(gg_core::cli::models_cmd::run_list(&sp, json).await as u8)
         }
         "load" => {
-            let Some(path) = args.get(3).filter(|a| !a.starts_with("--")) else {
-                eprintln!("Usage: GG-CORE models load <path> [--id ID]");
-                return ExitCode::FAILURE;
-            };
-            let model_id = args
-                .windows(2)
-                .skip(4)
-                .find(|w| w[0] == "--id")
-                .map(|w| w[1].clone());
-            ExitCode::from(
-                gg_core::cli::models_lifecycle_cmd::run_load(&sp, path, model_id).await as u8,
-            )
+            let code = gg_core::cli::models_lifecycle_cmd::run_load_args(&sp, &args[3..]).await;
+            ExitCode::from(code as u8)
         }
         "unload" => run_unload_cmd(args, &sp).await,
         "select" => ExitCode::from(models_select::run(&args[3..], &sp).await as u8),
+        "adaptive-status" => {
+            ExitCode::from(gg_core::cli::models_adaptive_cmd::run(&args[3..], &sp).await as u8)
+        }
         "switch" | "switch-status" | "switch-journal-archive" => {
             ExitCode::from(models_switch::run(sub, &args[3..], &sp).await as u8)
         }

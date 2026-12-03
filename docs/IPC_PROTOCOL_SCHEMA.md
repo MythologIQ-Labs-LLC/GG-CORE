@@ -13,6 +13,28 @@
 - Transport: the Unix socket is created `0600`; the Windows named pipe is created with `FILE_FLAG_FIRST_PIPE_INSTANCE` and rejects remote clients.
 - Build provenance: `gg-core-cli version --json` and `status --json` carry `version`, `commit`, `build_date`, `rust_version`; `version --json` adds compiled `features`, `protocol_version` and `target`.
 
+## Development interop additions (additive V1; not yet qualified)
+
+All four are optional fields or feature-gated frames. An old client parses a
+new daemon's replies (unknown keys are ignored) and a new client parses an old
+daemon's replies (every new field is optional). Unpinned requests and plain
+replies keep their exact earlier wire shape.
+
+- **Usage accounting.** `inference_response` may carry `prompt_tokens`,
+  `completion_tokens` and `finish_reason`; terminal `stream_chunk` frames may
+  carry `finish_reason`. See [Inference Response](#inference-response).
+- **Artifact-set pin.** `model_load_request` and `model_switch_request` accept
+  `artifact_manifest` + `artifact_set_sha256`. See
+  [Model Lifecycle](#model-lifecycle-v090-authentication-required).
+- **Adaptive status.** Authenticated, read-only `adaptive_status_request`,
+  advertised as `adaptive_status_v1`. See
+  [Adaptive tier status](#adaptive-tier-status-additive-v1-authenticated-read-only).
+- **C header.** `include/gg_core.h` is generated as C (cbindgen
+  `language = "C"`); enumerators are prefixed (`CoreErrorCode_Ok`). C++ callers
+  that wrote `CoreErrorCode::Ok` must update. FFI usage:
+  `core_infer_with_usage` + `CoreInferenceUsage` (`CoreInferenceResult` is
+  unchanged).
+
 ---
 
 ## Overview
@@ -104,6 +126,13 @@ All sessions begin with a handshake exchange:
 | tokens_generated | u32 | Number of tokens produced |
 | finished | bool | True when generation complete |
 | error | string? | Error message if failed |
+| prompt_tokens | u64? | Additive. Tokenized prompt length, when the backend measured it (GGUF generation). Omitted when unknown. |
+| completion_tokens | u64? | Additive. Generated tokens (equals `tokens_generated`) on success. Omitted on failures and from older daemons. |
+| finish_reason | string? | Additive. `stop` (end-of-generation token), `length` (`max_tokens` or the context window), `cancelled`, `deadline` (`timeout_ms`), `error`. Failures carry `cancelled` / `deadline` / `error` from `error_code`. Omitted when unknown. |
+
+Usage values are backend-reported facts, never estimates; a client must treat
+an absent field as unknown, not as zero. Typed embedding/classification
+replies carry no token counts (the engine does not report them).
 
 ### Health Check
 
@@ -254,6 +283,7 @@ To enable streaming, set `stream: true` in the inference request parameters:
 | text | string? | Sanitized text segment (absent on the final frame) |
 | is_final | bool | True on last chunk |
 | error | string? | Error message if failed |
+| finish_reason | string? | Additive, terminal frames only: `cancelled` and `deadline` on the relay's stop terminals, `error` on every other error terminal. The clean completion frame carries no usage yet: the engine's stream terminal does not report the stop reason or token counts. `prompt_tokens` / `completion_tokens` are reserved on this frame and currently omitted. |
 
 **Cancellation**: send `cancel_request` on the **same authenticated connection** while the stream is active. The daemon answers `cancel_response{cancelled:true}` and the stream ends with exactly one `stream_chunk{is_final:true, error:"…cancelled…"}`; no data frame follows the acknowledgment. `cancelled:false` means the ID was unknown or already finished. A streaming `request_id` that is still active on the connection cannot be reused (`error{code:409}`). A stream whose `timeout_ms` elapses — while queued, during prompt prefill, or during generation — ends the same way with `error:"stream deadline exceeded…"`; `timeout_ms:0` is rejected. Non-streaming requests are cancellable the same way (`cancel_response{cancelled:true}` followed by `inference_response{error_code:"cancelled"}`), are cancelled by disconnect, and on `timeout_ms` expiry answer `inference_response{error_code:"deadline_exceeded"}` at the deadline. Native work stops at the next checkpoint: before context creation, between prompt-prefill decode chunks (at most 512 tokens each), and before every generated token; the context, KV cache, queue slot and memory reservation are released then.
 
@@ -280,6 +310,37 @@ open; only authentication failures terminate it.
 { "type": "model_unload_response", "success": true, "model_id": "local-model" }
 { "type": "model_unload_response", "success": false, "model_id": "ghost", "error": "lifecycle: model not loaded: ghost" }
 ```
+
+**Artifact-set pin (additive, #50).** `model_load_request` and
+`model_switch_request` accept two optional fields, given together or not at
+all:
+
+```json
+{ "type": "model_load_request", "path": "models/qwen.gguf", "model_id": "local-model",
+  "artifact_manifest": "models/qwen.inventory.json",
+  "artifact_set_sha256": "<64 lowercase hex: SHA-256 of the manifest bytes>" }
+```
+
+- `artifact_manifest` is base-path relative and confined like a model path
+  (`models/` or `tokenizers/`, no link components); it is opened without
+  following links and read up to 1 MiB (`MAX_ARTIFACT_MANIFEST_BYTES`).
+- Its SHA-256 must equal `artifact_set_sha256` before the backend loads
+  anything. After the canonical load, every listed asset is verified and the
+  inventory's single `weights` entry must name exactly the request's `path`
+  (same base-path-relative spelling) and the digest recorded for the loaded
+  bytes.
+- Any refusal refuses the load: `model_load_response{success:false}` and
+  nothing is registered. A half pin, empty path or non-lowercase digest is
+  refused without touching the filesystem.
+- For a switch the pin applies to `to_path` only: the manifest digest is
+  checked before the source is unloaded (a mismatch is `refused`, source
+  still serving), and the full binding after the target loads (a failure
+  rolls back like any target failure). Rollback reloads are not pinned.
+- A bound set is recorded with the loaded source and re-verified on recovery
+  reloads; a set that no longer verifies is dropped, not trusted.
+
+CLI: `models load <path> [--id ID] [--artifact-manifest P --artifact-sha256 H]`
+and the same two flags on `models switch`.
 
 **Capability snapshot (additive in V1, authenticated; #49/#50).** `capabilities_request` (no fields) answers `capabilities_response { snapshot }` on an authenticated session. Unauthenticated callers get `error{code:401}`, after which the connection closes.
 
@@ -456,6 +517,39 @@ Schema-constrained unary generation. GGUF builds advertise `structured_inference
 **Error codes** (`outcome.error_code`): `input_invalid` (limits, schema or enqueue validation), `unsupported_task` (no GGUF support compiled, or the model is not a native GGUF model), `admission_rejected` (queue full or working-memory admission refused), `cancelled`, `deadline_exceeded`, `shutting_down`, `model_not_loaded`, `execution_failed` (generation did not complete, output failed the schema or the egress policy, or the worker result was out of contract). `error` strings never contain the prompt, schema diagnostics or generated text.
 
 **Tool intent (`tool_intent_v1`).** The same frames carry a data-only tool proposal when `schema_json` is the root-only `oneOf` union that a host compiles from its tool manifest (`ToolIntentContract`). The completed document is either `{"tool":"none"}` or `{"tool":"<name>","arguments":{...}}` matching exactly that tool's argument schema. It is a suggestion, never an invocation, authorization or trusted result: the daemon holds no tool handlers, credentials or execution authority, and the host must authorize and validate before acting on it.
+
+### Adaptive tier status (additive V1, authenticated, read-only)
+
+Daemons with the adaptive tier selection loop advertise `adaptive_status_v1`
+in `handshake_ack.features`; a client must check it first (an older daemon
+answers the unknown frame with `error{code:400}`). Unauthenticated callers get
+`error{code:401}` and the connection closes, as for every authenticated frame.
+
+```json
+// Client → Server
+{ "type": "adaptive_status_request" }
+
+// Server → Client
+{ "type": "adaptive_status_response",
+  "enabled": true, "tiers": ["small", "large"], "current_tier": "small",
+  "last_decision": "cooldown",
+  "last_switch": { "to_tier": "small", "outcome": "loaded_unverified", "at_unix_ms": 1764720000000 },
+  "cooldown_remaining_ms": 4200 }
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| enabled | bool | The evaluation loop runs (`GG_CORE_ADAPTIVE_POLICY` loaded with `"enabled": true`). `false` with no policy or a disabled one. |
+| tiers | string[] | Policy tier IDs, lowest first; empty without a policy. IDs only: no paths or digests. |
+| current_tier | string? | The single resident policy tier at the last evaluation; omitted when none or ambiguous. |
+| last_decision | string? | `switch_attempted` or a hold reason: `disabled`, `no_resident_tier`, `ambiguous_resident`, `unverified_custody`, `dwell`, `cooldown`, `window_budget`, `steady`, `at_top_tier`, `at_bottom_tier`, `missing_evidence`, `no_quality_gain`, `below_improvement`, `planner`. |
+| last_switch | object? | Last attempt: `to_tier`, `outcome` (switch phase vocabulary: `loaded_unverified`, `refused`, `release_pending`, `rolled_back_unverified`, `rollback_failed`, `unknown`), `at_unix_ms` (wall clock). |
+| cooldown_remaining_ms | u64 | Time before the controller's cooldown permits another attempt (0 when none applies). |
+
+The frame reads state only. It cannot enable, disable, steer or trigger a
+switch; adaptive switches remain operator-authority cold switches on the
+daemon's own policy. CLI: `models adaptive-status [--json]` (exit 0 read, 1
+error/auth/missing feature, 2 usage, 3 connection).
 
 ### Observability (unauthenticated, orchestrator pattern)
 

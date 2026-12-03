@@ -30,6 +30,7 @@ impl Model for Weights {
             text: String::new(),
             tokens_generated: 0,
             finish_reason: crate::engine::FinishReason::MaxTokens,
+            prompt_tokens: None,
         }))
     }
     async fn unload(&mut self) -> Result<(), EngineError> {
@@ -69,6 +70,7 @@ impl Model for Tasked {
                 text: String::new(),
                 tokens_generated: 0,
                 finish_reason: crate::engine::FinishReason::MaxTokens,
+                prompt_tokens: None,
             }));
         }
         Err(EngineError::ModelError(

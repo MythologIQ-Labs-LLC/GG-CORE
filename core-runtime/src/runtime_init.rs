@@ -112,7 +112,7 @@ pub async fn run_inference(args: &[String]) -> i32 {
     let mut model_id = String::new();
     let mut prompt = String::new();
     let mut max_tokens = 256usize;
-    let mut stream = false;
+    let (mut stream, mut json) = (false, false);
     let mut chat_template: Option<ChatTemplate> = None;
     let mut system_message: Option<String> = None;
     // The daemon enforces this deadline; the client waits a little longer so
@@ -150,8 +150,9 @@ pub async fn run_inference(args: &[String]) -> i32 {
                     return 1;
                 }
             }
-            "--stream" => {
-                stream = true;
+            "--stream" | "--json" => {
+                stream |= args[i] == "--stream";
+                json |= args[i] == "--json";
                 i += 1;
             }
             "--chat-template" => {
@@ -203,7 +204,7 @@ pub async fn run_inference(args: &[String]) -> i32 {
 
     if model_id.is_empty() || prompt.is_empty() {
         eprintln!(
-            "Usage: GG-CORE infer --model <MODEL> --prompt <PROMPT> [--max-tokens N] [--stream] [--timeout-ms MS] [--chat-template ID] [--system TEXT]"
+            "Usage: GG-CORE infer --model <MODEL> --prompt <PROMPT> [--max-tokens N] [--stream | --json] [--timeout-ms MS] [--chat-template ID] [--system TEXT]"
         );
         return 1;
     }
@@ -233,26 +234,7 @@ pub async fn run_inference(args: &[String]) -> i32 {
         ..Default::default()
     };
 
-    let result = if stream {
-        client
-            .send_streaming_inference(&model_id, &prompt, &params)
-            .await
-    } else {
-        client.send_inference(&model_id, &prompt, &params).await
-    };
-
-    match result {
-        Ok(output) => {
-            if !stream {
-                println!("{}", output);
-            }
-            0
-        }
-        Err(e) => {
-            eprintln!("Error: {}", e);
-            1
-        }
-    }
+    gg_core::cli::infer_output::run_infer(&client, &model_id, &prompt, &params, stream, json).await
 }
 
 // The listener must be observed alongside Ctrl+C. Otherwise an occupied

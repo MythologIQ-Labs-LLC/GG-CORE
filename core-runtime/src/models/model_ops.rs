@@ -224,7 +224,12 @@ pub async fn unload_model(
 
 #[path = "model_ops_operator.rs"]
 mod operator;
-pub use operator::{load_model_operated, unload_model_operated};
+pub use operator::{load_model_operated, load_model_operated_pinned, unload_model_operated};
+
+#[path = "model_ops_pin.rs"]
+mod pin;
+pub(crate) use pin::pinned_preparer;
+pub use pin::ArtifactPin;
 
 #[cfg(test)]
 #[path = "model_ops_tests.rs"]

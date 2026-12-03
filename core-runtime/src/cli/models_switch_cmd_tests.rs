@@ -22,6 +22,7 @@ fn switch_parses_positionals_defaults_and_flags_in_any_order() {
             to_id: "e".into(),
             wait_ms: DEFAULT_SWITCH_WAIT_MS,
             operation_id: None,
+            artifact_pin: None,
         }
     );
     let flagged = argv(&[
@@ -161,4 +162,38 @@ fn flag_u64_moved_from_main_keeps_its_contract() {
     assert_eq!(flag_u64(&argv(&["m"]), "--wait-ms"), Ok(None));
     assert!(flag_u64(&argv(&["--wait-ms"]), "--wait-ms").is_err());
     assert!(flag_u64(&argv(&["--wait-ms", "x"]), "--wait-ms").is_err());
+}
+
+#[test]
+fn switch_pin_flags_parse_together_or_are_refused() {
+    let sha = "cd".repeat(32);
+    let pinned = argv(&[
+        "a",
+        "7",
+        "models/b.gguf",
+        "b",
+        "--artifact-manifest",
+        "models/set.json",
+        "--artifact-sha256",
+        sha.as_str(),
+    ]);
+    let parsed = parse_switch_args(&pinned).unwrap();
+    let pin = parsed.artifact_pin.expect("pin parsed");
+    assert_eq!(
+        (pin.manifest_path.as_str(), pin.sha256.as_str()),
+        ("models/set.json", sha.as_str())
+    );
+    let half = argv(&["a", "7", "p", "b", "--artifact-manifest", "models/set.json"]);
+    assert!(parse_switch_args(&half).is_err());
+    let bad = argv(&[
+        "a",
+        "7",
+        "p",
+        "b",
+        "--artifact-manifest",
+        "m",
+        "--artifact-sha256",
+        "Z",
+    ]);
+    assert!(parse_switch_args(&bad).is_err());
 }

@@ -31,6 +31,7 @@ impl LlamaBackendInner {
                 text: String::new(),
                 tokens_generated: 0,
                 finish_reason: FinishReason::Cancelled,
+                prompt_tokens: None,
             });
         }
         let mut ctx = self.create_context()?;

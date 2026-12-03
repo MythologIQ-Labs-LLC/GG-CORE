@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 use super::{HandlerError, IpcHandler, StreamSender};
 use crate::engine::{StreamBound, StreamItem, StreamTerminal, TokenStream};
 use crate::ipc::protocol::{InferenceRequest, IpcMessage, RequestId, StreamChunk};
+use crate::ipc::protocol_usage_types::WireFinishReason;
 
 /// Token channel capacity between the worker and the relay.
 const STREAM_CAPACITY: usize = 32;
@@ -79,7 +80,8 @@ async fn relay_stream(
             biased;
             () = cancel.cancelled() => {
                 crate::telemetry::stop_trace::answered(request_id.0, None, true, true);
-                Frame::Abort(StreamChunk::error(request_id, "cancelled".into()))
+                Frame::Abort(StreamChunk::error(request_id, "cancelled".into())
+                    .with_finish_reason(WireFinishReason::Cancelled))
             }
             () = &mut deadline => {
                 cancel.cancel();
@@ -88,7 +90,8 @@ async fn relay_stream(
                 let lag = tokio::time::Instant::now().saturating_duration_since(due);
                 let lag_ms = lag.as_secs_f64() * 1000.0;
                 crate::telemetry::stop_trace::deadline_answered(request_id.0, None, true, lag_ms);
-                Frame::Abort(StreamChunk::error(request_id, "stream deadline exceeded".into()))
+                Frame::Abort(StreamChunk::error(request_id, "stream deadline exceeded".into())
+                    .with_finish_reason(WireFinishReason::Deadline))
             }
             item = stream.next() => frame_for(request_id, item),
         };

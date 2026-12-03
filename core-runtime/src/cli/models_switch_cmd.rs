@@ -90,14 +90,18 @@ async fn run_switch(socket_path: &str, args: SwitchArgs) -> i32 {
     // Printed before sending, so a disconnected operator can still poll.
     println!("operation_id: {operation_id}");
     let _ = std::io::Write::flush(&mut std::io::stdout());
-    let request = IpcMessage::ModelSwitchRequest(ModelSwitchRequest::new(
+    let mut switch = ModelSwitchRequest::new(
         operation_id.clone(),
         args.from_id,
         args.expected_handle,
         args.to_path,
         args.to_id,
         args.wait_ms,
-    ));
+    );
+    if let Some(pin) = args.artifact_pin {
+        switch = switch.with_artifact_pin(pin.manifest_path, pin.sha256);
+    }
+    let request = IpcMessage::ModelSwitchRequest(switch);
     let first = match poll::exchange(socket_path, &request).await {
         Ok(message) => message,
         Err(code) => return code,

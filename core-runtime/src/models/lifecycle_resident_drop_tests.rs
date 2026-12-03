@@ -61,6 +61,7 @@ impl Model for TearDownModel {
             text: String::new(),
             tokens_generated: 0,
             finish_reason: crate::engine::FinishReason::Stop,
+            prompt_tokens: None,
         }))
     }
 

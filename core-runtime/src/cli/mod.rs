@@ -17,8 +17,10 @@
 
 pub mod config_cmd;
 pub mod health;
+pub mod infer_output;
 pub mod ipc_client;
 pub mod ipc_client_auth;
+pub mod models_adaptive_cmd;
 pub mod models_cmd;
 pub mod models_journal_cmd;
 pub mod models_lifecycle_cmd;

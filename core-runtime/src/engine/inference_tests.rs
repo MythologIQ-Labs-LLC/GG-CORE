@@ -90,6 +90,7 @@ impl Model for BudgetModel {
             text: "ok".into(),
             tokens_generated: 1,
             finish_reason: FinishReason::Stop,
+            prompt_tokens: None,
         }))
     }
     async fn unload(&mut self) -> Result<(), EngineError> {
@@ -187,6 +188,7 @@ impl Model for CancellableModel {
             text: "full output no cancel".into(),
             tokens_generated: 10,
             finish_reason: FinishReason::Stop,
+            prompt_tokens: None,
         }))
     }
     async fn infer_cancellable(
@@ -211,6 +213,7 @@ impl Model for CancellableModel {
             text: format!("generated {generated} tokens"),
             tokens_generated: generated as u32,
             finish_reason: FinishReason::Stop,
+            prompt_tokens: None,
         }))
     }
     async fn unload(&mut self) -> Result<(), EngineError> {

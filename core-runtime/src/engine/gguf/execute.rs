@@ -35,6 +35,7 @@ impl LlamaBackendInner {
             text,
             tokens_generated: count,
             finish_reason: reason,
+            prompt_tokens: u32::try_from(tokens.len()).ok(),
         })
     }
 
