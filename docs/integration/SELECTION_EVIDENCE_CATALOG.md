@@ -23,3 +23,11 @@ cargo run --example verify_artifact_set -- STAGING_ROOT assets.json EXPECTED_SHA
 ```
 
 Use the verified exact manifest SHA-256 as `artifact_set_sha256` in evidence keys. Preserve the exact approved manifest bytes; whitespace or ordering changes require a new pin. The operator is responsible for inventory completeness, including external tensor files, tokenizer, labels and templates where applicable, and must protect the staging tree against concurrent writers and directory replacement. This is offline verification of listed bytes, not native-consumption attestation, runtime readiness, or permission to execute. An omitted dependency, a later file substitution, a parent-directory race or in-place rewrite during native loading is outside this receipt. No automatic catalog admission or loading was added.
+
+## Collecting partial runtime and hardware observations
+
+```sh
+cargo run --example inspect_selection_environment -- PATH_TO_PACKAGED_GG_CORE
+```
+
+The utility emits process-visible CPU architecture, target OS, parallelism, selected usable SIMD features, and the x86-64 CPUID vendor/signature where available, plus SHA-256 of the nominated runtime executable. Its hardware observation digest covers the exact versioned compact JSON observation. It is not a machine serial, and no identifying host name or user information is collected. Virtualized and heterogeneous hardware can expose incomplete or differing CPU facts. Use the output as one input to the reviewed evidence manifests, never directly as environment_sha256 or runtime_sha256: the nominated executable is not proven to be running, native libraries, OS build, driver versions, accelerators and daemon configuration are not included. Both completeness flags are intentionally false. The utility has no daemon connection or selection authority.
