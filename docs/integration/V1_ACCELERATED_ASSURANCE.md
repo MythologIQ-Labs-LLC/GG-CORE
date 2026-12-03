@@ -151,3 +151,21 @@ Evidence: offline VM, `Run-Consolidated-Host.ps1`. Host copies with SHA256SUMS a
 | A05 L3 | GPU | Source integrated through the C3 remainder plus the Metal-name fix. Native CUDA not run yet: the CUDA 12.9.1 toolkit is staged (MD5 and NVIDIA signature verified) for a VM build and RTX 5070 Ti development runs. | C3/C5 |
 | A15 L3 | #50 | Evidence catalog, artifact set and workload parsers compiled and unit-tested (inside lib 1354/1239). Still missing: daemon ingestion, per-instance source binding, runtime and environment digests, a non-refusing policy. | C5 |
 | A18 L2 | Speculative draft fence bypass | Fixed (`54aeab8`). Only `ReleasePending` after a separate same-id unload remains, documented. | Closed |
+
+## Native CUDA development run on RTX 5070 Ti (2026-12-03, Claude) — DEV RUN, not gate evidence
+
+**Setup.** The owner approved this route. NVIDIA's CUDA 12.9.1 local installer (MD5 `9475f337...` matches NVIDIA's published value; Authenticode-signed by NVIDIA Corporation) was installed toolkit-only in the offline VM: nvcc 12.9.86, cudart, cuBLAS, Thrust, NVRTC and VS integration, no driver. The VM compiled develop `3f1b85a` with `--features gguf-cuda`, Ninja and MSVC, and `CMAKE_CUDA_ARCHITECTURES=120a-real` (a development choice, not the release architecture list). Test build and release build both exited 0, in 1278 s together.
+
+The test executables and NVIDIA's `cudart64_12`/`cublas64_12`/`cublasLt64_12` DLLs were hash-verified on the host. They ran there from Git Bash on an RTX 5070 Ti (UUID `GPU-fc02420a...`, 16303 MiB, driver 621.47) with the network on, by owner choice. The official `gguf_cuda_native_gate.py`, which requires an offline host, is **NOT RUN**. Evidence: `D:\ggcore-qual-evidence\gpu-dev-3f1b85a\` with SHA256SUMS.
+
+| Test binary | Result |
+| --- | --- |
+| `gguf_cuda_qualification_test` (q1-q5 plus fixture) | 6/6 ok. 25/25 layers offloaded and KV on CUDA0. **Decode about 450 tok/s on GPU vs about 88 tok/s on CPU (about 5.1x); TTFT 7-10 ms vs 44-63 ms.** Stream cancel stopped exactly at 8 tokens and the model stayed usable. Three concurrent prepared slots matched serial output. VRAM: baseline 1390 MiB, about 2082 MiB loaded, back to 1390 MiB after drop in each of 3 cycles (aggregate device telemetry, no per-process attribution). **Greedy output diverges from CPU after a shared prefix of 32-279 characters (`parity_claim=NOT_QUALIFIED_DIFFERENT`); a tolerance needs owner approval.** |
+| `gguf_cuda_oom_test` | 2/2: an oversized GPU context was refused at preflight before allocation, then a normal load worked. |
+| `gguf_cuda_projection_probe_test` (`--ignored`) | 1/1: no-alloc model and context byte projections recorded; `NOT_QUALIFIED`. |
+| `gguf_cuda_hidden_device_test` (`CUDA_VISIBLE_DEVICES=-1`) | 2/2: offload refused ("native GPU offload unsupported; refusing CPU fallback"); explicit CPU serving still works. |
+| lib `engine::gguf::offload` units (CUDA build) | 13/13, including the device-boundary tests and the "MTL" fix. |
+
+| ID / risk | Item | Status | Due |
+| --- | --- | --- | --- |
+| A05 L3 | #224/#154 GPU | First real CUDA execution: offload, fail-closed refusals, cancellation, concurrency and VRAM return proven on hardware (dev run). Open: CPU/GPU output-parity tolerance (owner), pre-weight admission (N2 in the reconciliation review), per-process VRAM attribution, official offline gate, release CUDA architecture list, Metal. | C3/C5 |

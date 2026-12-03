@@ -11972,3 +11972,21 @@ Hold #315 `18c70f4` pending the successor handoff. Consolidated native checkpoin
 - graceful shutdown clean, with no crash, AV or dump.
 
 No hosted CI, main merge, tag or release.
+
+---
+
+### Entry #233: VERIFY (development) — first native CUDA execution of gguf-cuda on RTX 5070 Ti
+
+**Entry ID**: `82e2314b3045`
+**Timestamp**: 2026-12-03 UTC
+**Phase**: VERIFY (development measurement, not gate evidence)
+**Author**: Claude
+**Risk Grade**: L3 verification
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `69b1fd41126b829289d5d8b425be9eb5f3b8a19429521f206409daf5981e98f0`
+
+**Previous Hash**: `a98103beff23cf806b8302bfac3f7835ce7fb4e1df4318a507ebaf51922925c7`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `82e2314b30451318fc2603a74305295da37fde143c7471dc10e6534040b794a9`
+
+**Decision**: The owner approved a CUDA 12.9.1 toolkit install, verified by MD5 and NVIDIA signature, in the offline VM; the VM compiled develop `3f1b85a` with `gguf-cuda` for sm_120a, and the hash-verified test binaries ran on the host RTX 5070 Ti with the network on. All CUDA test binaries passed: full offload; about 5.1x decode throughput over CPU; preflight OOM refusal; hidden-device refusal with no CPU fallback; stream cancellation; concurrent slots matching serial output; and VRAM returning to baseline over 3 cycles. Greedy CPU/GPU output parity is not qualified (divergence after a shared prefix) and needs an owner tolerance decision. The official offline gate was not run. No release claim.
