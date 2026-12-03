@@ -29,7 +29,7 @@ impl LlamaBackendInner {
         let tokens = self.tokenize(prompt)?;
         let max_tok = config.max_tokens.unwrap_or(256);
         let (out_tokens, reason) = self.sample_loop(ctx, &tokens, max_tok, config, is_cancelled)?;
-        self.generation_result(&out_tokens, reason)
+        self.generation_result(&out_tokens, reason, tokens.len())
     }
 
     /// Detokenize generated tokens into the unary result.
@@ -37,6 +37,7 @@ impl LlamaBackendInner {
         &self,
         out_tokens: &[LlamaToken],
         reason: FinishReason,
+        prompt_tokens: usize,
     ) -> Result<GenerationResult, InferenceError> {
         let text = self.detokenize(out_tokens)?;
         let count = u32::try_from(out_tokens.len()).unwrap_or(u32::MAX);
@@ -44,7 +45,7 @@ impl LlamaBackendInner {
             text,
             tokens_generated: count,
             finish_reason: reason,
-            prompt_tokens: u32::try_from(tokens.len()).ok(),
+            prompt_tokens: u32::try_from(prompt_tokens).ok(),
         })
     }
 

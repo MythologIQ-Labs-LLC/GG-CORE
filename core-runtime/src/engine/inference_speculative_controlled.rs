@@ -80,8 +80,7 @@ impl InferenceEngine {
     /// Speculative unary generation for the worker path, or `None` to run
     /// the plain path (miss, ineligible request, or no free draft slot).
     #[cfg(feature = "gguf")]
-    // Entered from `run_controlled` once the integrator hook is applied.
-    #[cfg_attr(not(test), allow(dead_code))]
+    // Entered from `InferenceEngine::run_controlled` (advanced builds).
     pub(crate) async fn try_speculative_controlled(
         &self,
         target_id: &str,
@@ -123,11 +122,7 @@ fn outcome(
     match gen.finish_reason {
         FinishReason::Cancelled => Err(InferenceError::Cancelled),
         FinishReason::Timeout => Err(InferenceError::DeadlineExceeded { timeout_ms }),
-        _ => Ok(InferenceResult {
-            output: gen.text,
-            tokens_generated: gen.tokens_generated as usize,
-            finished: true,
-        }),
+        _ => Ok(InferenceResult::from(gen)),
     }
 }
 

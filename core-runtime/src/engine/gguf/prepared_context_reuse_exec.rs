@@ -29,14 +29,14 @@ impl LlamaBackendInner {
         let tokens = self.tokenize(prompt)?;
         ensure_prompt_room(ctx, tokens.len())?;
         let Some(plan) = self.prefill_reusing(ctx, &tokens, stop, &mut slot)? else {
-            return self.generation_result(&[], FinishReason::Cancelled);
+            return self.generation_result(&[], FinishReason::Cancelled, tokens.len());
         };
         let max_tok = config.max_tokens.unwrap_or(256);
         let mut decoded = Vec::new();
         let (out, reason) =
             self.decode_loop(ctx, &tokens, max_tok, config, stop, Some(&mut decoded))?;
         *slot.kept = Some(record(&slot, &tokens, plan, &decoded));
-        self.generation_result(&out, reason)
+        self.generation_result(&out, reason, tokens.len())
     }
 
     #[allow(clippy::too_many_arguments)]

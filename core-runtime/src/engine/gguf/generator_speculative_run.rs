@@ -69,6 +69,7 @@ fn cancelled() -> GenerationResult {
         text: String::new(),
         tokens_generated: 0,
         finish_reason: FinishReason::Cancelled,
+        prompt_tokens: None,
     }
 }
 
@@ -104,7 +105,7 @@ impl GgufGenerator {
         let verifier = LeasedTarget::new(target_kv, target);
         let drafter = LeasedDraft::new(prime_draft(draft_lease, &ids, stop));
         let (out, reason) = execute(&drafter, &verifier, config, run, &ids, stop).await?;
-        target.generation_result(&out, reason).map(Some)
+        target.generation_result(&out, reason, ids.len()).map(Some)
     }
 
     /// The target backend and prompt ids when this request may speculate.

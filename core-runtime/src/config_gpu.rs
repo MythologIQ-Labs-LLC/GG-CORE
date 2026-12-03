@@ -7,8 +7,8 @@
 
 use std::ffi::OsStr;
 
-use super::memory::ConfigError;
 use super::resource::ResourceConfigError;
+use super::ConfigError;
 use crate::engine::gguf::MoeExpertPlacement;
 
 pub(crate) const MOE_VAR: &str = "GG_CORE_MOE_EXPERTS";
