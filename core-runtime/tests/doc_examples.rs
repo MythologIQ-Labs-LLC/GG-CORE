@@ -82,3 +82,22 @@ fn security_api_example() {
     let redacted = detector.redact("mail me at a@b.com");
     assert!(!redacted.contains("a@b.com"));
 }
+
+/// Guide §4: typed (embedding) inference through the secure façade.
+#[tokio::test]
+async fn typed_inference_example_compiles_and_fails_loud_without_model() {
+    use gg_core::engine::{InferenceCapability, InferenceInput, InferenceOutput};
+
+    let runtime = Runtime::new(RuntimeConfig::default());
+    let output = runtime
+        .infer_typed(
+            "local-model",
+            InferenceInput::TextBatch(vec!["a cat sits".into(), "stock prices fell".into()]),
+            InferenceCapability::Embedding,
+            Some(30_000),
+        )
+        .await;
+    // No model is loaded: an explicit error, never a success-shaped value.
+    assert!(!matches!(output, Ok(InferenceOutput::EmbeddingBatch(_))));
+    assert!(output.is_err());
+}
