@@ -90,6 +90,7 @@ async fn load_without_session_is_rejected() {
     let request = IpcMessage::ModelLoadRequest(ModelLoadRequest {
         path: "models/anything.gguf".into(),
         model_id: None,
+        ..Default::default()
     });
     let bytes = encode_message(&request).unwrap();
     let result = runtime.ipc_handler.process(&bytes, None).await;
@@ -113,6 +114,7 @@ async fn traversal_path_is_rejected_and_connection_survives() {
     let request = IpcMessage::ModelLoadRequest(ModelLoadRequest {
         path: "../../etc/passwd".into(),
         model_id: None,
+        ..Default::default()
     });
     let (reply, _) = send(&runtime, &request, Some(&session)).await;
     match reply {
@@ -143,6 +145,7 @@ async fn load_failure_leaves_no_registry_state() {
     let request = IpcMessage::ModelLoadRequest(ModelLoadRequest {
         path: "models/fake.gguf".into(),
         model_id: Some("fake".into()),
+        ..Default::default()
     });
     // Default build: no gguf backend compiled -> fail-loud Backend error.
     // With gguf: the invalid file fails backend parsing. Either way: loud,
@@ -197,6 +200,7 @@ async fn load_with_mismatched_manifest_hash_is_refused() {
     let request = IpcMessage::ModelLoadRequest(ModelLoadRequest {
         path: "models/m.gguf".into(),
         model_id: None,
+        ..Default::default()
     });
     let (reply, _) = send(&runtime, &request, Some(&session)).await;
     match reply {
@@ -257,6 +261,7 @@ fn protocol_round_trips_for_model_lifecycle_messages() {
         IpcMessage::ModelLoadRequest(ModelLoadRequest {
             path: "models/a.gguf".into(),
             model_id: Some("a".into()),
+            ..Default::default()
         }),
         IpcMessage::ModelLoadResponse(ModelLoadResponse::success("a".into(), 7)),
         IpcMessage::ModelLoadResponse(ModelLoadResponse::error("nope")),

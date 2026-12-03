@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{unload_model, LoadedModel, ModelOpError};
+use super::{pinned_preparer, unload_model, ArtifactPin, LoadedModel, ModelOpError};
 use crate::models::{ModelLifecycle, ModelLoader};
 
 /// Operator load: serialized authority and source identity checked by the
@@ -17,11 +17,28 @@ pub async fn load_model_operated(
     workers: usize,
     wait: Duration,
 ) -> Result<LoadedModel, ModelOpError> {
+    let path = relative_path;
+    load_model_operated_pinned(lifecycle, loader, path, model_id, workers, wait, None).await
+}
+
+/// [`load_model_operated`] with an optional operator artifact-set pin: with
+/// `Some(pin)` the load is refused unless the pinned inventory verifies and
+/// binds to exactly the loaded bytes (the binding is kept for recovery).
+pub async fn load_model_operated_pinned(
+    lifecycle: &Arc<ModelLifecycle>,
+    loader: &Arc<ModelLoader>,
+    relative_path: &str,
+    model_id: Option<String>,
+    workers: usize,
+    wait: Duration,
+    pin: Option<ArtifactPin>,
+) -> Result<LoadedModel, ModelOpError> {
     use crate::models::transition::{load_operated, CanonicalPreparer, Preparer};
-    let prep: Arc<dyn Preparer> = Arc::new(CanonicalPreparer {
+    let canonical: Arc<dyn Preparer> = Arc::new(CanonicalPreparer {
         loader: Arc::clone(loader),
         workers,
     });
+    let prep = pinned_preparer(canonical, Arc::clone(loader), relative_path, pin);
     load_operated(lifecycle, &prep, relative_path, model_id, wait).await
 }
 

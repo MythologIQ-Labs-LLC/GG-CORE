@@ -1,0 +1,48 @@
+//! `models adaptive-status` decoding, feature check and formatting.
+
+use super::*;
+
+#[test]
+fn request_frame_is_the_fixed_authenticated_tag() {
+    let value: Value = serde_json::from_slice(REQUEST).unwrap();
+    assert_eq!(
+        value,
+        serde_json::json!({ "type": "adaptive_status_request" })
+    );
+}
+
+#[test]
+fn missing_feature_is_refused_before_sending() {
+    let err = ensure_adaptive_feature(&["typed_inference_v1".into()]).unwrap_err();
+    assert!(matches!(err, CliError::Protocol(m) if m.contains("adaptive_status_v1")));
+    assert!(ensure_adaptive_feature(&[ADAPTIVE_STATUS_FEATURE.into()]).is_ok());
+}
+
+#[test]
+fn response_and_error_replies_decode() {
+    let reply = br#"{"type":"adaptive_status_response","enabled":true,"tiers":["a","b"],
+        "current_tier":"a","last_decision":"steady","cooldown_remaining_ms":0}"#;
+    let status = decode_adaptive_reply(reply).unwrap();
+    assert!(status.enabled);
+    assert_eq!(status.current_tier.as_deref(), Some("a"));
+    let error = br#"{"type":"error","code":401,"message":"Not authenticated"}"#;
+    let err = decode_adaptive_reply(error).unwrap_err();
+    assert!(matches!(err, CliError::Protocol(m) if m.contains("401")));
+    let other = br#"{"type":"models_response","models":[],"total_memory_bytes":0}"#;
+    assert!(decode_adaptive_reply(other).is_err());
+}
+
+#[test]
+fn format_shows_none_for_unknown_fields() {
+    let status: AdaptiveStatusResponse =
+        serde_json::from_value(serde_json::json!({ "enabled": false })).unwrap();
+    let text = format_status(&status);
+    assert!(text.contains("disabled"));
+    assert!(text.contains("current tier:       (none)"));
+    assert!(text.contains("cooldown remaining: 0 ms"));
+}
+
+#[tokio::test]
+async fn extra_arguments_are_a_usage_error() {
+    assert_eq!(run(&["--bogus".to_string()], "unused").await, 2);
+}

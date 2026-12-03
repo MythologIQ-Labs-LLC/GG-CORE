@@ -74,7 +74,13 @@ impl IpcHandler {
         if let Some(answer) = not_admitted(self.switch_journal.reserve(request.clone())) {
             return answer;
         }
-        let (prep, switch) = (self.canonical_preparer(), cold_switch_request(&request));
+        // `validate` accepted the pin; a target pin binds only `to_path`.
+        let pin = request.artifact_pin().ok().flatten();
+        let canonical = self.canonical_preparer();
+        let loader = Arc::clone(&self.model_loader);
+        let prep =
+            crate::models::model_ops::pinned_preparer(canonical, loader, &request.to_path, pin);
+        let switch = cold_switch_request(&request);
         match spawn_cold_switch(Arc::clone(&self.model_lifecycle), prep, switch) {
             Ok(task) => {
                 let journal = Arc::clone(&self.switch_journal);

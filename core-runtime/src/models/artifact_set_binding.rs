@@ -8,9 +8,9 @@
 //! source identity; like the source record it is not proof of the bytes a
 //! backend later reopens, and a recovery reload does not inherit it.
 //!
-//! Not yet called by the operator load: carrying a pinned inventory on the
-//! load request is an IPC protocol change deferred to a later increment.
-//! Recovery re-verifies a binding the original source carried
+//! Called for an operator load or switch target that carries a pin
+//! (`model_ops_pin.rs`, `artifact_manifest` + `artifact_set_sha256` on the
+//! IPC request). Recovery re-verifies a binding the original source carried
 //! (`CanonicalPreparer::rebind_artifact_set`).
 
 #![cfg_attr(not(test), allow(dead_code))]

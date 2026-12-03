@@ -1,8 +1,9 @@
 //! Daemon entry for adaptive tier selection (#50 gap 6). Off by default:
 //! nothing starts unless `GG_CORE_ADAPTIVE_POLICY` names a valid policy file
 //! that sets `"enabled": true`. Called once at serve startup; the evaluation
-//! loop stops when the given token is cancelled. There is no IPC surface
-//! (status is logged on target `gg_core::adaptive`).
+//! loop stops when the given token is cancelled. Every evaluation is logged
+//! on target `gg_core::adaptive` and published to the read-only
+//! [`status`] cell (`adaptive_status_request`); IPC cannot steer it.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -31,8 +32,12 @@ pub fn start_from_env(
     shutdown: CancellationToken,
 ) -> Result<Option<JoinHandle<()>>, AdaptivePolicyError> {
     let Some(loaded) = load_adaptive_policy_from_env(loader)? else {
+        status::daemon_status().clear();
         return Ok(None);
     };
+    let tier_ids = loaded.policy.tiers.iter().map(|t| t.id.clone()).collect();
+    let cooldown = loaded.policy.cooldown();
+    status::daemon_status().configure(loaded.policy.enabled, tier_ids, cooldown);
     if !loaded.policy.enabled {
         tracing::info!(target: "gg_core::adaptive", "adaptive policy loaded but disabled");
         return Ok(None);
@@ -85,7 +90,13 @@ async fn run_loop(ctx: AdaptiveContext, queue: Arc<RequestQueue>, shutdown: Canc
             _ = tick.tick() => {}
         }
         let depth = queue.len().await;
-        let outcome = adaptive_step(&ctx, &mut state, depth, Instant::now()).await;
+        let now = Instant::now();
+        let outcome = adaptive_step(&ctx, &mut state, depth, now).await;
+        let resident = status::resident_tier(&ctx).await;
+        status::daemon_status().record_step(&outcome, resident, now);
         tracing::debug!(target: "gg_core::adaptive", ?outcome, queue_depth = depth, "adaptive evaluation");
     }
 }
+
+#[path = "adaptive_status.rs"]
+pub mod status;

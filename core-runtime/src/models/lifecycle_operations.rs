@@ -26,9 +26,9 @@ pub(crate) struct ModelSource {
     pub(crate) backend: ModelBackend,
     /// A pinned artifact-set inventory whose only weights entry is exactly
     /// `relative_path` + `sha256`, verified with the daemon's own loader
-    /// (`ModelSource::bind_artifact_set`); `None` otherwise. Always `None`
-    /// until the operator load carries a pinned inventory; carried through
-    /// recovery only when it re-verifies.
+    /// (`ModelSource::bind_artifact_set`); `None` otherwise. Set only when
+    /// the operator load or switch target carried a pin (`model_ops_pin`);
+    /// carried through recovery only when it re-verifies.
     pub(crate) artifact_set: Option<ArtifactSetBinding>,
 }
 
