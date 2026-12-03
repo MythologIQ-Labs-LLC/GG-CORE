@@ -352,6 +352,10 @@ pub enum IpcMessage {
     SelectionTraceRequest(super::protocol_selection_types::SelectionTraceRequest),
     #[serde(rename = "selection_trace_response")]
     SelectionTraceResponse(super::protocol_selection_types::SelectionTraceResponse),
+    #[serde(rename = "adaptive_status_request")]
+    AdaptiveStatusRequest,
+    #[serde(rename = "adaptive_status_response")]
+    AdaptiveStatusResponse(super::protocol_adaptive_types::AdaptiveStatusResponse),
     #[serde(rename = "error")]
     Error { code: u32, message: String },
 }

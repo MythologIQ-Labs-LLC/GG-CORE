@@ -62,6 +62,8 @@
 //!         M::SelectionTraceResponse(..) => 35,
 //!         M::StructuredInferenceRequest(..) => 36,
 //!         M::StructuredInferenceResponse(..) => 37,
+//!         M::AdaptiveStatusRequest { .. } => 38,
+//!         M::AdaptiveStatusResponse(..) => 39,
 //!     }
 //! }
 //! # let _ = kind;
@@ -116,6 +118,8 @@ mod tests {
             M::SelectionTraceResponse(..) => 35,
             M::StructuredInferenceRequest(..) => 36,
             M::StructuredInferenceResponse(..) => 37,
+            M::AdaptiveStatusRequest { .. } => 38,
+            M::AdaptiveStatusResponse(..) => 39,
         }
     }
 

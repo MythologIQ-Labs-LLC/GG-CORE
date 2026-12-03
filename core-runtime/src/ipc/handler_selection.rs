@@ -8,6 +8,7 @@
 
 use super::handler::IpcHandler;
 use super::protocol::IpcMessage;
+use super::protocol_adaptive_types::ADAPTIVE_STATUS_FEATURE;
 use super::protocol_selection_types::{
     SelectionTraceRequest, SelectionTraceResponse, SELECTION_TRACE_FEATURE,
 };
@@ -23,6 +24,7 @@ pub(super) fn handshake_features() -> Vec<String> {
     let mut features = vec![
         TYPED_INFERENCE_FEATURE.to_string(),
         SELECTION_TRACE_FEATURE.to_string(),
+        ADAPTIVE_STATUS_FEATURE.to_string(),
     ];
     if cfg!(feature = "gguf") {
         features.push(super::protocol_structured::STRUCTURED_INFERENCE_FEATURE.to_string());

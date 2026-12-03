@@ -317,3 +317,18 @@ fn artifact_pin_fields_are_additive_on_load_and_switch() {
     let value = serde_json::to_value(&pinned).unwrap();
     assert_eq!(value["artifact_set_sha256"], json!("0".repeat(64)));
 }
+
+/// `adaptive_status_request` / `_response` wire tags (feature-gated by
+/// `adaptive_status_v1`; read-only).
+#[test]
+fn adaptive_status_frames_have_stable_wire_tags() {
+    let request = encode_message(&IpcMessage::AdaptiveStatusRequest).expect("encode request");
+    assert_eq!(request.as_slice(), br#"{"type":"adaptive_status_request"}"#);
+    let reply = br#"{"type":"adaptive_status_response","enabled":false,"tiers":[],"cooldown_remaining_ms":0}"#;
+    match decode_message(reply).expect("decode adaptive status") {
+        IpcMessage::AdaptiveStatusResponse(status) => {
+            assert!(!status.enabled && status.tiers.is_empty());
+        }
+        other => panic!("unexpected frame: {other:?}"),
+    }
+}

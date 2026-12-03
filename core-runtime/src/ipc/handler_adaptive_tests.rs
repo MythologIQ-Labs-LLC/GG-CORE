@@ -93,3 +93,23 @@ fn response_parses_with_missing_optional_or_unknown_keys() {
     assert_eq!(parsed.last_switch.unwrap().outcome, "refused");
     assert_eq!(ADAPTIVE_STATUS_FEATURE, "adaptive_status_v1");
 }
+
+/// Through `process` (the `handler.rs` dispatch arm): an unauthenticated
+/// frame is refused, an authenticated one answers the status, and the
+/// feature is advertised in `handshake_ack`.
+#[tokio::test]
+async fn dispatched_frame_requires_auth_and_feature_is_advertised() {
+    use crate::ipc::protocol::{decode_message, IpcMessage};
+    let rt = runtime();
+    let request = br#"{"type":"adaptive_status_request"}"#;
+    let refused = rt.ipc_handler.process(request, None).await;
+    assert!(matches!(refused, Err(HandlerError::NotAuthenticated)));
+    let session = rt.ipc_handler.auth.authenticate(TOKEN).await.unwrap();
+    let process = rt.ipc_handler.process(request, Some(&session)).await;
+    let (bytes, _) = process.expect("authenticated status");
+    let reply = decode_message(&bytes).unwrap();
+    let is_status = matches!(reply, IpcMessage::AdaptiveStatusResponse(_));
+    assert!(is_status, "{reply:?}");
+    let features = super::super::handler_selection::handshake_features();
+    assert!(features.iter().any(|f| f == ADAPTIVE_STATUS_FEATURE));
+}

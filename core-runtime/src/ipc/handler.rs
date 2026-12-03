@@ -251,6 +251,12 @@ impl IpcHandler {
                 Ok((self.handle_selection_trace(request).await, None))
             }
 
+            IpcMessage::AdaptiveStatusRequest => {
+                // AUTH REQUIRED (inside `adaptive_status`); read-only (#50)
+                let response = self.adaptive_status(session).await?;
+                Ok((IpcMessage::AdaptiveStatusResponse(response), None))
+            }
+
             IpcMessage::ModelLoadRequest(request) => {
                 // AUTH REQUIRED: load mutates runtime state (B-41, #106)
                 self.require_auth(session).await?;

@@ -1,8 +1,7 @@
 //! `adaptive_status_request` handler (sidecar `impl IpcHandler`; Section 4
 //! Razor: `handler.rs` is over cap). Authenticated and read-only: it copies
 //! the adaptive status cell and never loads, unloads, switches, reserves
-//! memory or enqueues work. The dispatch arm lives in `handler.rs`
-//! (see `integrator.patch`).
+//! memory or enqueues work. Dispatched from `handler.rs`.
 
 use std::time::Instant;
 
@@ -22,8 +21,6 @@ pub(super) fn adaptive_status_response(
 impl IpcHandler {
     /// The daemon's adaptive status, after authentication (refused with
     /// `NotAuthenticated`/`Auth` exactly like every authenticated frame).
-    // Called only by the `handler.rs` dispatch arm (`integrator.patch`).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) async fn adaptive_status(
         &self,
         session: Option<&SessionToken>,
