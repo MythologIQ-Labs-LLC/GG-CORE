@@ -202,6 +202,13 @@ impl IpcHandler {
                 Ok((IpcMessage::TypedInferenceResponse(response), None))
             }
 
+            IpcMessage::StructuredInferenceRequest(request) => {
+                // Always require a real session for this new capability.
+                self.auth.validate(session.ok_or(HandlerError::NotAuthenticated)?).await?;
+                let response = self.handle_structured_controlled(request, CancellationToken::new()).await;
+                Ok((IpcMessage::StructuredInferenceResponse(response), None))
+            }
+
             IpcMessage::HealthCheck { check_type } => {
                 // NO AUTH REQUIRED for health checks (orchestrator pattern)
                 let response = self.health_handler.handle(check_type).await;
@@ -416,6 +423,9 @@ mod inference_control;
 
 #[path = "handler_typed.rs"]
 mod typed_control;
+
+#[path = "handler_structured.rs"]
+mod structured_control;
 
 /// Map a worker error string to a structured `InferenceErrorCode`.
 ///

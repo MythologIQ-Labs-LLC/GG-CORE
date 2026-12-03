@@ -227,6 +227,10 @@ mod tests;
 #[path = "inference_typed.rs"]
 mod typed;
 
+#[cfg(feature = "gguf")]
+#[path = "inference_structured.rs"]
+mod structured;
+
 #[cfg(test)]
 #[path = "inference_chaos_tests.rs"]
 mod chaos_tests;

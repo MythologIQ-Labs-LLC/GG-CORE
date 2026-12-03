@@ -2,14 +2,14 @@
 //! worker loops (1 without resource limits) share one `RequestQueue`. Every
 //! request still passes `acquire_guard`, so resident weights plus N working-
 //! memory reservations stay within the one checked total. Each loop
-//! round-robins streaming, typed and main work so no queue starves another.
+//! round-robins streaming, typed, structured and main work so no queue starves another.
 
 use std::sync::Arc;
 
 use tokio::task::{JoinHandle, JoinSet};
 use tokio_util::sync::CancellationToken;
 
-use super::queue::{QueuedRequest, RequestQueue, TypedQueuedRequest};
+use super::queue::{QueuedRequest, RequestQueue, StructuredQueuedRequest, TypedQueuedRequest};
 use super::streaming_queue::StreamingQueuedRequest;
 use crate::engine::InferenceEngine;
 use crate::memory::ResourceLimits;
@@ -29,12 +29,13 @@ pub(super) struct WorkerCtx {
 enum Work {
     Stream(StreamingQueuedRequest),
     Typed(TypedQueuedRequest),
+    Structured(StructuredQueuedRequest),
     Main(QueuedRequest),
 }
 
-/// Queue order inside one rotation: streaming, typed, main.
-const QUEUES: usize = 3;
-const MAIN: usize = 2;
+/// Queue order: streaming, typed, structured, main.
+const QUEUES: usize = 4;
+const MAIN: usize = 3;
 
 /// Spawn the loops. The returned handle completes once every loop has
 /// observed `shutdown` and finished its current request.
@@ -95,7 +96,7 @@ async fn worker_loop(queue: &RequestQueue, ctx: &WorkerCtx, shutdown: Cancellati
                 drain_cancelled(queue, &mut cursor).await;
                 break;
             }
-            // `None` means streaming or typed work arrived: rotate again.
+            // `None` means another queue has work: rotate again.
             req_opt = queue.wait_and_dequeue() => {
                 if let Some(request) = req_opt {
                     cursor = (MAIN + 1) % QUEUES;
@@ -137,6 +138,10 @@ async fn reject_shutdown(work: Work) {
                 .store(true, std::sync::atomic::Ordering::Release);
             request.reject_unexecuted();
         }
+        Work::Structured(work) => {
+            work.request.cancel();
+            work.request.reject_unexecuted();
+        }
         Work::Main(request) => {
             request.cancel();
             request.reject_unexecuted();
@@ -161,6 +166,7 @@ async fn take(queue: &RequestQueue, kind: usize) -> Option<Work> {
     match kind {
         0 => queue.dequeue_streaming().await.map(Work::Stream),
         1 => queue.dequeue_typed().await.map(Work::Typed),
+        2 => queue.dequeue_structured().await.map(Work::Structured),
         _ => queue.dequeue().await.map(Work::Main),
     }
 }
@@ -174,6 +180,7 @@ async fn run(ctx: &WorkerCtx, work: Work) {
             super::worker_streaming::execute(&ctx.engine, limits, sec, s).await
         }
         Work::Typed(t) => super::worker_typed::execute(&ctx.engine, limits, security, t).await,
+        Work::Structured(s) => super::worker_structured::execute(&ctx.engine, limits, ctx.security.as_ref(), s).await,
         Work::Main(r) => {
             let (lifecycle, registry) = (ctx.lifecycle.as_deref(), ctx.registry.as_deref());
             super::worker::execute_request(&ctx.engine, lifecycle, registry, limits, security, r)
