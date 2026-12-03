@@ -58,6 +58,8 @@
 //!         M::ModelSwitchStatusRequest(..) => 31,
 //!         M::ModelSwitchStatusResponse(..) => 32,
 //!         M::Error { .. } => 33,
+//!         M::SelectionTraceRequest(..) => 34,
+//!         M::SelectionTraceResponse(..) => 35,
 //!     }
 //! }
 //! # let _ = kind;
@@ -108,6 +110,8 @@ mod tests {
             M::ModelSwitchStatusRequest(..) => 31,
             M::ModelSwitchStatusResponse(..) => 32,
             M::Error { .. } => 33,
+            M::SelectionTraceRequest(..) => 34,
+            M::SelectionTraceResponse(..) => 35,
         }
     }
 

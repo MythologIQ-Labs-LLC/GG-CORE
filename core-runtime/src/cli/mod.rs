@@ -23,6 +23,7 @@ pub mod models_cmd;
 pub mod models_journal_cmd;
 pub mod models_lifecycle_cmd;
 pub mod models_release_cmd;
+pub mod models_select_cmd;
 pub mod models_switch_cmd;
 pub mod probe_args;
 pub mod status;

@@ -15,8 +15,8 @@ mod version_info;
 
 use std::process::ExitCode;
 
-use gg_core::cli::models_switch_cmd as models_switch;
 use gg_core::cli::{get_socket_path, run_health, run_liveness, run_readiness, run_status};
+use gg_core::cli::{models_select_cmd as models_select, models_switch_cmd as models_switch};
 use gg_core::security::fips_tests;
 use gg_core::Runtime;
 
@@ -196,16 +196,16 @@ async fn run_models_cmd(args: &[String]) -> ExitCode {
                 return ExitCode::FAILURE;
             };
             let model_id = args
-                .iter()
+                .windows(2)
                 .skip(4)
-                .position(|a| a == "--id")
-                .and_then(|i| args.get(4 + i + 1))
-                .cloned();
+                .find(|w| w[0] == "--id")
+                .map(|w| w[1].clone());
             ExitCode::from(
                 gg_core::cli::models_lifecycle_cmd::run_load(&sp, path, model_id).await as u8,
             )
         }
         "unload" => run_unload_cmd(args, &sp).await,
+        "select" => ExitCode::from(models_select::run(&args[3..], &sp).await as u8),
         "switch" | "switch-status" | "switch-journal-archive" => {
             ExitCode::from(models_switch::run(sub, &args[3..], &sp).await as u8)
         }

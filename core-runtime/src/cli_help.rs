@@ -27,6 +27,11 @@ SUBCOMMANDS:
                           Offline (daemon stopped): archive a saturated switch
                           journal beside it; never deletes history. Replay
                           boundary: archived operation IDs are released.
+    select --task T [--prefer-degraded P] [--require-streaming] [--allow ID]...
+           [--json]       Explain the daemon's advisory model choice for task T
+                          (text_generation|embedding|classification); P is
+                          fastest_eligible|prefer_ready_resident|
+                          require_ready_resident. Read-only: loads nothing.
 
 EXIT CODES (unload --wait-ms):
     0  Memory released
@@ -43,11 +48,17 @@ EXIT CODES (switch, switch-status):
     6  rollback_failed: target failed and the source was not restored
     7  unknown: verify loaded models (e.g. interrupted by a daemon restart)
 
+EXIT CODES (select):
+    0  Trace received (also when its action is a refusal)
+    1  Error reply, protocol/auth failure, or daemon lacks selection_trace_v1
+    2  Usage error
+    3  Connection failure
+
 OPTIONS:
-    --json         Output in JSON format (list)
+    --json         Output in JSON format (list, select)
 
 ENVIRONMENT:
-    CORE_AUTH_TOKEN  Shared token for authenticated load/unload/switch
+    CORE_AUTH_TOKEN  Shared token for authenticated load/unload/switch/select
 ";
 
 pub(super) fn print_config_help() {
