@@ -7,8 +7,12 @@ GG-CORE serves inference through local IPC. This chart does not expose an
 HTTP completions or metrics server.
 
 For local inference without Kubernetes, use the
-[standalone guide](../USAGE_GUIDE.md). Installed Kubernetes acceptance is
-tracked in [issue #164](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/164).
+[standalone guide](../USAGE_GUIDE.md). For a standalone host without network
+access, see [offline install, upgrade, rollback and recovery](OFFLINE_INSTALL_AND_ROLLBACK.md).
+For how a client reaches the daemon inside a Pod (same-Pod sidecar over the
+socket volume, no HTTP), see the [IPC-only operation model](K8S_IPC_ONLY_OPERATION.md).
+Installed Kubernetes acceptance is tracked in
+[issue #164](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/164).
 
 ## What the source chart actually does
 
@@ -93,3 +97,12 @@ The release gate remains **HOLD** until an exact image, model and source
 tuple passes independent Kubernetes startup, Secret-negative, network-deny,
 socket security, Pod admission, restart, real-model IPC and containment
 qualification. Rendering and hosted Rust CI cannot substitute for this.
+
+## Related operations guides
+
+- [IPC-only operation model](K8S_IPC_ONLY_OPERATION.md): socket volume,
+  same-UID sidecar clients, and what a Service can and cannot carry.
+- [Offline install, upgrade, rollback and recovery](OFFLINE_INSTALL_AND_ROLLBACK.md)
+  for standalone Linux and Windows hosts.
+- [Monitoring and RBAC boundary](K8S_MONITORING_RBAC.md) and
+  [rollout selector migration](K8S_ROLLOUT_SELECTOR_MIGRATION.md).
