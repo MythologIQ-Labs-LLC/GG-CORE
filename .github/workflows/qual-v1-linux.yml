@@ -2,6 +2,8 @@
 # integrated develop/v1.0.0 tree, 2026-12-03). Lives only on branch
 # qual/v1-linux-fc3487d; never merged into main, develop or production.
 # Checks out the integrated candidate by exact SHA, separately from this commit.
+# Second run: run 47144331473 failed at feature clippy (no protoc on the runner,
+# a harness defect); its passing steps and logs are preserved.
 name: Qualification - v1 integrated Linux (A12)
 
 on:
@@ -39,6 +41,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
+      - name: Install protoc (candle-onnx builds protobuf via prost-build; same as rust.yml)
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+
       - name: Pin toolchain and record environment
         working-directory: src/core-runtime
         run: |
@@ -56,6 +61,7 @@ jobs:
             python3 -V
             cmake --version | head -1
             clang --version | head -1
+            protoc --version
             nproc
             grep -E '^(Seccomp|NoNewPrivs)' /proc/self/status
           } | tee "$GITHUB_WORKSPACE/logs/00-environment.log"
