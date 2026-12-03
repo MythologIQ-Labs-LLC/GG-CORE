@@ -12,6 +12,14 @@ use std::time::{Duration, Instant};
 
 use super::inference_types::InferenceError;
 
+/// Opaque prefix-reuse key for one request (`GG_CORE_PREFIX_CACHE`).
+///
+/// The daemon derives it per authenticated IPC session as a keyed hash
+/// (`ipc::reuse_scope`); requests with different scopes never share KV.
+/// `None` on a request is today's path: no reuse, nothing kept. The GGUF
+/// engine's `gguf::ReuseScope` is the same type.
+pub type ReuseScope = [u8; 32];
+
 /// Cancellation flag and deadline for one inference request.
 #[derive(Debug, Clone, Default)]
 pub struct StopControl {

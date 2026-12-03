@@ -130,7 +130,7 @@ impl InferenceEngine {
                 None => r,
             };
         }
-        Self::infer_controlled(&model, &prompt, params, None, &control).await
+        Self::infer_controlled(&model, &prompt, params, None, &control, None).await
     }
 
     /// Test convenience over `run_controlled`: a caller-owned cancel flag and
@@ -164,37 +164,8 @@ impl InferenceEngine {
             .await
     }
 
-    /// Run inference under an explicit stop control (queue-owned cancel flag
-    /// and deadline). A stopped request always returns `Cancelled` or
-    /// `DeadlineExceeded`, never a partial success.
-    pub(crate) async fn run_controlled(
-        &self,
-        model_id: &str,
-        prompt: &str,
-        params: &InferenceParams,
-        control: &StopControl,
-        max_memory_bytes: Option<usize>,
-    ) -> Result<InferenceResult, InferenceError> {
-        params.validate()?;
-        if let Some(stopped) = control.stop_error() {
-            return Err(stopped);
-        }
-        let model = self.admit(model_id, Some(control)).await?;
-        self.check_context(prompt)?;
-        // Operator speculation (GG_CORE_SPECULATIVE, off by default); any
-        // miss runs the plain path. A stop always wins over its result.
-        #[cfg(all(feature = "gguf", feature = "advanced"))]
-        if let Some(r) = self
-            .try_speculative_controlled(model_id, &model, prompt, params, control)
-            .await
-        {
-            return match control.stop_error() {
-                Some(stopped) => Err(stopped),
-                None => r,
-            };
-        }
-        Self::infer_controlled(&model, prompt, params, max_memory_bytes, control).await
-    }
+    // `run_controlled` / `run_scoped` (the worker's unary path) live in
+    // `inference_run.rs`.
 
     /// Look up a model by ID, cloning the Arc (drops the read lock), without
     /// honouring an admission fence: for inspection only. Requests take

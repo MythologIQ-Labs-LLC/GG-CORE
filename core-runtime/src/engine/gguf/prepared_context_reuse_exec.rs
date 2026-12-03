@@ -12,7 +12,7 @@ use super::super::prefill::StopCheck;
 use super::super::prepared_context_prefix::{cold_plan, reusable_prefix, PlanInputs, RetainedKv};
 use super::super::stop_observe::{stopped, Phase};
 use super::ReuseSlot;
-use crate::engine::{FinishReason, GenerationResult, InferenceConfig, InferenceError};
+use crate::engine::{FinishReason, GenerationResult, InferenceConfig, InferenceError, StreamUsage};
 use crate::security::stream_sanitizer::StreamSanitizer;
 
 type Plan = Vec<(usize, usize)>;
@@ -49,11 +49,11 @@ impl LlamaBackendInner {
         stop: StopCheck<'_>,
         sanitizer: Option<&mut StreamSanitizer>,
         mut slot: ReuseSlot<'_>,
-    ) -> Result<(), InferenceError> {
+    ) -> Result<StreamUsage, InferenceError> {
         let tokens = self.tokenize(prompt)?;
         ensure_prompt_room(ctx, tokens.len())?;
         let Some(plan) = self.prefill_reusing(ctx, &tokens, stop, &mut slot)? else {
-            return Ok(());
+            return Ok(StreamUsage::default());
         };
         let mut decoded = Vec::new();
         let result = self.stream_loop(

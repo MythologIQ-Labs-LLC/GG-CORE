@@ -34,11 +34,28 @@ rest.
 **Isolation.** Reuse is keyed by an opaque 32-byte `ReuseScope` and by the
 model instance. Any mismatch fully resets the KV. A request without a
 scope never reuses or keeps KV, and if it lands on a slot holding kept KV
-it clears that KV first (`PreparedContext::ensure_clean`). No caller
-identity reaches the backend today, so the scheduler must derive and pass
-the scope. That wiring is item 6 of `integrator.patch` and still needs a
-design decision. Until it exists, `GG_CORE_PREFIX_CACHE=on` changes nothing
-on the daemon.
+it clears that KV first (`PreparedContext::ensure_clean`).
+
+**Daemon scope wiring (build-first, not yet run).** The daemon derives one
+scope per authenticated IPC session (`ipc/reuse_scope.rs`): SHA-256 over a
+domain tag, a 32-byte per-process key from the OS CSPRNG (memory only,
+never logged or persisted) and the length-prefixed session id. The
+handshake token never enters the hash, and the scope never leaves the
+process. The scope rides `QueuedRequest` / `StreamingQueuedRequest`
+(`reuse_scope`) to `InferenceEngine::run_scoped` / `run_stream_scoped`,
+which call `GgufGenerator::infer_scoped` / `generate_stream_scoped` only
+when the target is a GGUF model with reuse enabled. A `None` scope, the
+policy off, or any other model runs exactly the unscoped path.
+
+- Different sessions never share KV.
+- A session is bound to the connection that made the handshake, so a
+  reconnect is a new session with a new scope. There is no
+  cross-connection reuse, and a restart draws a new key. An
+  operator-defined tenant scope would be a separate, explicit addition.
+- Typed and structured requests, warmup, and embedded Rust/FFI/Python
+  callers carry no scope and never reuse.
+- When operator speculation is configured and eligible it runs first, and
+  that request does not reuse.
 
 **Determinism.** llama.cpp CPU logits depend on how a prompt is split into
 decode batches (N7). A prefix of length `L` is reused only when all of

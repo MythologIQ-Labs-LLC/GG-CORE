@@ -10,6 +10,8 @@ mod pool;
 mod priority;
 mod queue;
 #[cfg(test)]
+mod queue_scope_tests;
+#[cfg(test)]
 mod queue_tests;
 mod queued_request;
 pub mod streaming_queue;

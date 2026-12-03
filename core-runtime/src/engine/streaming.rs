@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use tokio::sync::mpsc;
 
+use super::stream_usage::StreamUsage;
 use super::streaming_bound::{bounded_send, StreamBound};
 
 /// Reason a token stream ended.
@@ -13,8 +14,9 @@ use super::streaming_bound::{bounded_send, StreamBound};
 /// or aborted stream for a finished one (B-24 F2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamTerminal {
-    /// Generation finished normally (end-of-generation token or token budget).
-    Complete,
+    /// Generation finished normally (end-of-generation token or token
+    /// budget), with the usage the producer measured (default: unknown).
+    Complete(StreamUsage),
     /// Aborted by a security control. Reserved for egress sanitization (B-24b);
     /// the ingress-reject path also uses it.
     Rejected(String),
@@ -194,10 +196,13 @@ mod tests {
         let (tx, rx) = TokenStream::new(4, StreamBound::default());
         tx.token(7).await.unwrap();
         tx.token(8).await.unwrap();
-        tx.end(StreamTerminal::Complete).await.unwrap();
+        let usage = StreamUsage::measured(4, 2, true);
+        tx.end(StreamTerminal::Complete(usage.clone()))
+            .await
+            .unwrap();
         let (tokens, terminal) = rx.collect().await;
         assert_eq!(tokens, vec![7, 8]);
-        assert_eq!(terminal, StreamTerminal::Complete);
+        assert_eq!(terminal, StreamTerminal::Complete(usage));
     }
 
     #[tokio::test]
@@ -208,7 +213,7 @@ mod tests {
         let (tokens, terminal) = rx.collect().await;
         assert_eq!(tokens, vec![1]);
         assert!(matches!(terminal, StreamTerminal::Error(_)));
-        assert_ne!(terminal, StreamTerminal::Complete);
+        assert!(!matches!(terminal, StreamTerminal::Complete(_)));
     }
 
     #[tokio::test]

@@ -392,7 +392,7 @@ impl IpcHandler {
 
         #[cfg(feature = "gguf")]
         {
-            self.run_streaming_inference(request, sender, cancel).await
+            self.relay_streaming(request, session, sender, cancel).await
         }
     }
 }

@@ -13,7 +13,7 @@ use llama_cpp_2::token::LlamaToken;
 use super::backend::{add_one, build_sampler, decode, ensure_prompt_room, LlamaBackendInner};
 use super::prefill::StopCheck;
 use super::stop_observe::{may_flush_stream, stopped, Phase};
-use crate::engine::{FinishReason, GenerationResult, InferenceConfig, InferenceError};
+use crate::engine::{FinishReason, GenerationResult, InferenceConfig, InferenceError, StreamUsage};
 use crate::security::stream_sanitizer::StreamSanitizer;
 
 impl LlamaBackendInner {
@@ -50,7 +50,7 @@ impl LlamaBackendInner {
     }
 
     /// Stream tokens on `ctx`. A stop between prefill chunks or tokens ends
-    /// the stream; the caller reports the reason.
+    /// the stream; the caller reports the reason (and ignores the usage).
     pub(super) fn stream_in(
         &self,
         ctx: &mut LlamaContext<'_>,
@@ -59,17 +59,16 @@ impl LlamaBackendInner {
         sender: &crate::engine::TokenStreamSender,
         is_cancelled: StopCheck<'_>,
         sanitizer: Option<&mut StreamSanitizer>,
-    ) -> Result<(), InferenceError> {
+    ) -> Result<StreamUsage, InferenceError> {
         let tokens = self.tokenize(prompt)?;
         ensure_prompt_room(ctx, tokens.len())?;
         if !self.prefill(ctx, &tokens, is_cancelled)? {
-            return Ok(());
+            return Ok(StreamUsage::default());
         }
         self.stream_loop(ctx, &tokens, config, sender, is_cancelled, sanitizer, None)
     }
 
-    /// Streaming decode after `tokens` were fully prefilled. `track`
-    /// receives every generated token that was decoded into the KV.
+    /// Streaming decode after a full prefill; `track` receives decoded tokens.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn stream_loop(
         &self,
@@ -80,7 +79,7 @@ impl LlamaBackendInner {
         is_cancelled: StopCheck<'_>,
         mut sanitizer: Option<&mut StreamSanitizer>,
         mut track: Option<&mut Vec<LlamaToken>>,
-    ) -> Result<(), InferenceError> {
+    ) -> Result<StreamUsage, InferenceError> {
         let limit =
             (config.max_tokens.unwrap_or(256) as usize).min(ctx.n_ctx() as usize - tokens.len());
         let mut batch = LlamaBatch::new(1, 1);
@@ -88,7 +87,7 @@ impl LlamaBackendInner {
         sampler.accept_many(tokens.iter().copied());
         let start_pos = tokens.len() as i32;
         let mut acc: Vec<LlamaToken> = Vec::new();
-        let (mut emitted, mut output_open) = (0usize, true);
+        let (mut emitted, mut output_open, mut eog) = (0usize, true, false);
         for offset in 0..limit {
             if stopped(is_cancelled, Phase::Decode, offset, 0) {
                 output_open = false;
@@ -100,13 +99,14 @@ impl LlamaBackendInner {
                 output_open = false;
                 break;
             }
-            emitted = offset + 1;
-            if self.model.vocab().is_eog(tok) || offset + 1 == limit {
+            (emitted, eog) = (offset + 1, self.model.vocab().is_eog(tok));
+            if eog || offset + 1 == limit {
                 break;
             }
             commit(ctx, &mut batch, tok, start_pos + offset as i32, &mut track)?;
         }
-        self.finish_stream(sender, sanitizer, &acc, is_cancelled, emitted, output_open)
+        self.finish_stream(sender, sanitizer, &acc, is_cancelled, emitted, output_open)?;
+        Ok(StreamUsage::measured(tokens.len(), emitted, eog))
     }
 
     /// A stopped producer, disconnected reader or stalled channel must never

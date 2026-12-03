@@ -256,26 +256,6 @@ async fn register_request(active: &ActiveRequests, id: u64) -> Option<Cancellati
     Some(cancel)
 }
 
-/// Run one non-streaming request and write its single response frame. The
-/// ID is released before the write: a cancel arriving after completion
-/// correctly reports `cancelled: false`.
-fn spawn_inference<W: AsyncWriteExt + Unpin + Send + 'static>(
-    handler: Arc<IpcHandler>,
-    writer: Arc<ConnWriter<W>>,
-    active: ActiveRequests,
-    request: super::protocol::InferenceRequest,
-    cancel: CancellationToken,
-) {
-    tokio::spawn(async move {
-        let id = request.request_id.0;
-        let response = handler.handle_inference_controlled(request, cancel).await;
-        active.lock().await.remove(&id);
-        if let Ok(bytes) = encode_message(&IpcMessage::InferenceResponse(response)) {
-            let _ = writer.write_frame(&bytes).await;
-        }
-    });
-}
-
 /// Accept one connection, acquire a guard, and spawn a handler task.
 pub(super) fn spawn_connection<S: AsyncReadExt + AsyncWriteExt + Unpin + Send + 'static>(
     stream: S,

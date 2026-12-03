@@ -24,6 +24,9 @@ struct StreamControl {
     /// Streaming queue id, for the #184 stop-trace span (gguf only).
     #[cfg_attr(not(feature = "gguf"), allow(dead_code))]
     queue_id: u64,
+    /// The session's prefix-reuse scope (gguf only; `None`: no reuse).
+    #[cfg_attr(not(feature = "gguf"), allow(dead_code))]
+    reuse_scope: Option<crate::engine::ReuseScope>,
 }
 
 impl StreamControl {
@@ -32,6 +35,7 @@ impl StreamControl {
             cancel: request.cancelled.clone(),
             deadline: request.deadline,
             queue_id: request.id,
+            reuse_scope: request.reuse_scope,
         }
     }
 
@@ -181,9 +185,10 @@ async fn run_stream(
         let StreamOwners { security, guard } = owners;
         let mid = model_id.to_string();
         super::worker::run_blocking_admitted(guard, move || {
+            let scope = control.reuse_scope;
             traced(&control, |stop| {
                 let sec = security.as_deref();
-                engine.run_stream_sync(&mid, &prompt, &config, sender, sec, Some(stop))
+                engine.run_stream_scoped(&mid, &prompt, &config, sender, sec, Some(stop), scope)
             })
         })
         .await

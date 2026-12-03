@@ -97,7 +97,8 @@ impl GgufGenerator {
         }
     }
 
-    /// Stream tokens for a prompt, sending each to the channel.
+    /// Stream tokens for a prompt, sending each to the channel. The usage
+    /// describes the stream only when it was not stopped or truncated.
     #[cfg(feature = "gguf")]
     pub fn generate_stream(
         &self,
@@ -106,7 +107,7 @@ impl GgufGenerator {
         sender: &crate::engine::TokenStreamSender,
         is_cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
         sanitizer: Option<&mut crate::security::stream_sanitizer::StreamSanitizer>,
-    ) -> Result<(), InferenceError> {
+    ) -> Result<crate::engine::StreamUsage, InferenceError> {
         self.run_stream(prompt, config, sender, is_cancelled, sanitizer)
     }
 
@@ -128,7 +129,7 @@ impl GgufGenerator {
         prompt
     }
 
-    fn prompt_of(&self, input: &InferenceInput) -> Result<String, InferenceError> {
+    pub(super) fn prompt_of(&self, input: &InferenceInput) -> Result<String, InferenceError> {
         match input {
             InferenceInput::Text(p) => Ok(p.clone()),
             InferenceInput::ChatMessages(msgs) => Ok(self.format_chat_prompt(msgs)),

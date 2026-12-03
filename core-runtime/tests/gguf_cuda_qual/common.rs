@@ -209,7 +209,8 @@ async fn stream_in_runtime(
             StreamItem::End(_) => break,
         }
     }
-    let result = task.await.expect("joined").map_err(|e| e.to_string());
+    let result = task.await.expect("joined");
+    let result = result.map(|_usage| ()).map_err(|e| e.to_string());
     let total = start.elapsed();
     let tokens = ids.len();
     let ttft = ttft.unwrap_or(total);

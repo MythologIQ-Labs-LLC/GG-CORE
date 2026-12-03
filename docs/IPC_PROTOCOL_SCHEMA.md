@@ -22,7 +22,8 @@ replies keep their exact earlier wire shape.
 
 - **Usage accounting.** `inference_response` may carry `prompt_tokens`,
   `completion_tokens` and `finish_reason`; terminal `stream_chunk` frames may
-  carry `finish_reason`. See [Inference Response](#inference-response).
+  carry `finish_reason`, and the clean completion frame also `prompt_tokens`
+  and `completion_tokens`. See [Inference Response](#inference-response).
 - **Artifact-set pin.** `model_load_request` and `model_switch_request` accept
   `artifact_manifest` + `artifact_set_sha256`. See
   [Model Lifecycle](#model-lifecycle-v090-authentication-required).
@@ -283,7 +284,9 @@ To enable streaming, set `stream: true` in the inference request parameters:
 | text | string? | Sanitized text segment (absent on the final frame) |
 | is_final | bool | True on last chunk |
 | error | string? | Error message if failed |
-| finish_reason | string? | Additive, terminal frames only: `cancelled` and `deadline` on the relay's stop terminals, `error` on every other error terminal. The clean completion frame carries no usage yet: the engine's stream terminal does not report the stop reason or token counts. `prompt_tokens` / `completion_tokens` are reserved on this frame and currently omitted. |
+| finish_reason | string? | Additive, terminal frames only: `stop` or `length` on the clean completion frame (`is_final:true`, no `error`), `cancelled` and `deadline` on the relay's stop terminals, `error` on every other error terminal. Omitted when unknown. |
+| prompt_tokens | u64? | Additive, clean completion frame only: tokenized prompt length measured by the GGUF streaming generator. Omitted when unknown and on error terminals. |
+| completion_tokens | u64? | Additive, clean completion frame only: generated tokens, the end-of-generation token excluded (the unary `completion_tokens` rule). Omitted when unknown and on error terminals. |
 
 **Cancellation**: send `cancel_request` on the **same authenticated connection** while the stream is active. The daemon answers `cancel_response{cancelled:true}` and the stream ends with exactly one `stream_chunk{is_final:true, error:"…cancelled…"}`; no data frame follows the acknowledgment. `cancelled:false` means the ID was unknown or already finished. A streaming `request_id` that is still active on the connection cannot be reused (`error{code:409}`). A stream whose `timeout_ms` elapses — while queued, during prompt prefill, or during generation — ends the same way with `error:"stream deadline exceeded…"`; `timeout_ms:0` is rejected. Non-streaming requests are cancellable the same way (`cancel_response{cancelled:true}` followed by `inference_response{error_code:"cancelled"}`), are cancelled by disconnect, and on `timeout_ms` expiry answer `inference_response{error_code:"deadline_exceeded"}` at the deadline. Native work stops at the next checkpoint: before context creation, between prompt-prefill decode chunks (at most 512 tokens each), and before every generated token; the context, KV cache, queue slot and memory reservation are released then.
 

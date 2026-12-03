@@ -9,9 +9,11 @@
 //! that do not match afterwards.
 //!
 //! Isolation: the scope is an opaque key the caller derives from the
-//! authenticated session; this layer never sees identities. No caller
-//! identity reaches the backend today, so the scheduler wiring that
-//! supplies the scope belongs to the integrator (`integrator.patch`).
+//! authenticated session; this layer never sees identities. The daemon
+//! derives one scope per authenticated IPC session (`ipc::reuse_scope`)
+//! and carries it through the queue to `InferenceEngine::run_scoped` /
+//! `run_stream_scoped`, which call [`GgufGenerator::infer_scoped`] and
+//! [`GgufGenerator::generate_stream_scoped`].
 
 use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::model::LlamaModel;
@@ -22,7 +24,10 @@ use super::generator_pool::{is_native_error, MAX_LEASE_WAIT};
 use super::prefill::StopCheck;
 use super::prepared_context_prefix::RetainedKv;
 pub use super::prepared_context_prefix::ReuseScope;
-use crate::engine::{FinishReason, GenerationResult, InferenceConfig, InferenceError};
+use crate::engine::{
+    FinishReason, GenerationResult, InferenceConfig, InferenceError, InferenceInput,
+    InferenceOutput, StreamUsage,
+};
 use crate::security::stream_sanitizer::StreamSanitizer;
 
 #[path = "prepared_context_reuse_exec.rs"]
@@ -61,6 +66,21 @@ impl GgufGenerator {
         }))
     }
 
+    /// `Model::infer_cancellable` for a request carrying `scope`: the same
+    /// input and config validation, then [`Self::generate_scoped`].
+    pub fn infer_scoped(
+        &self,
+        input: &InferenceInput,
+        config: &InferenceConfig,
+        stop: Option<&(dyn Fn() -> bool + Send + Sync)>,
+        scope: ReuseScope,
+    ) -> Result<InferenceOutput, InferenceError> {
+        input.validate()?;
+        let prompt = self.prompt_of(input)?;
+        self.generate_scoped(&prompt, config, stop, Some(scope))
+            .map(InferenceOutput::Generation)
+    }
+
     /// Streaming counterpart of [`Self::generate_scoped`].
     pub fn generate_stream_scoped(
         &self,
@@ -70,15 +90,15 @@ impl GgufGenerator {
         stop: Option<&(dyn Fn() -> bool + Send + Sync)>,
         sanitizer: Option<&mut StreamSanitizer>,
         scope: Option<ReuseScope>,
-    ) -> Result<(), InferenceError> {
+    ) -> Result<StreamUsage, InferenceError> {
         validate(prompt, config)?;
         let Some(scope) = scope.filter(|_| self.prefix_cache_enabled()) else {
             return self.run_stream(prompt, config, sender, stop, sanitizer);
         };
-        self.with_scoped_lease(stop, scope, |inner, ctx, slot| {
+        let usage = self.with_scoped_lease(stop, scope, |inner, ctx, slot| {
             inner.stream_reusing(ctx, prompt, config, sender, stop, sanitizer, slot)
         })?;
-        Ok(())
+        Ok(usage.unwrap_or_default())
     }
 
     /// Whether this instance was loaded with `prefix_cache` on and its
@@ -165,3 +185,7 @@ pub(crate) mod test_probe {
 #[cfg(test)]
 #[path = "prepared_context_reuse_real_tests.rs"]
 mod real_tests;
+
+#[cfg(test)]
+#[path = "prepared_context_scope_real_tests.rs"]
+mod scope_real_tests;

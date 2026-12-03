@@ -175,11 +175,11 @@ async fn run_blocking(
     let engine = Arc::clone(engine);
     let model_id = request.model_id.clone();
     let prompt = request.prompt.clone();
-    let params = request.params.clone();
+    let (params, scope) = (request.params.clone(), request.reuse_scope);
     let span = stop_scope(request.id, false);
     run_blocking_admitted(guard, move || {
         let _entered = span.enter();
-        let run = engine.run_controlled(&model_id, &prompt, &params, &control, max_memory);
+        let run = engine.run_scoped(&model_id, &prompt, &params, &control, max_memory, scope);
         block_on_native(tracing::Instrument::instrument(run, span.clone()))
     })
     .await

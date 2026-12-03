@@ -7,7 +7,7 @@
 use std::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::engine::{InferenceConfig, TokenStreamSender};
+use crate::engine::{InferenceConfig, ReuseScope, TokenStreamSender};
 
 /// Channel type for streaming token delivery.
 pub type TokenStreamTx = TokenStreamSender;
@@ -22,6 +22,9 @@ pub struct StreamingQueuedRequest {
     pub deadline: Option<Instant>,
     pub cancelled: CancellationToken,
     pub token_sender: TokenStreamTx,
+    /// Prefix-reuse scope of the authenticated IPC session; `None` never
+    /// reuses or keeps KV.
+    pub reuse_scope: Option<ReuseScope>,
 }
 
 impl StreamingQueuedRequest {

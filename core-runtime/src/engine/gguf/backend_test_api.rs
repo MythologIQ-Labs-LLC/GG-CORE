@@ -8,7 +8,7 @@
 use super::super::prefill::StopCheck;
 use super::super::stop_observe::setup_stop;
 use super::LlamaBackendInner;
-use crate::engine::{FinishReason, GenerationResult, InferenceConfig, InferenceError};
+use crate::engine::{FinishReason, GenerationResult, InferenceConfig, InferenceError, StreamUsage};
 use crate::security::stream_sanitizer::StreamSanitizer;
 
 impl LlamaBackendInner {
@@ -45,9 +45,9 @@ impl LlamaBackendInner {
         sender: &crate::engine::TokenStreamSender,
         is_cancelled: StopCheck<'_>,
         sanitizer: Option<&mut StreamSanitizer>,
-    ) -> Result<(), InferenceError> {
+    ) -> Result<StreamUsage, InferenceError> {
         if setup_stop(is_cancelled) {
-            return Ok(());
+            return Ok(StreamUsage::default());
         }
         let mut ctx = self.create_context()?;
         self.stream_in(&mut ctx, prompt, config, sender, is_cancelled, sanitizer)

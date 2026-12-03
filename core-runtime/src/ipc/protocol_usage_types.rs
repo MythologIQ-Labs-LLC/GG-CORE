@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::protocol_types::{InferenceErrorCode, InferenceResponse, RequestId, StreamChunk};
-use crate::engine::{FinishReason, InferenceResult};
+use crate::engine::{FinishReason, InferenceResult, StreamUsage};
 
 /// Why generation stopped, as reported on the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,11 +70,22 @@ impl InferenceResponse {
 }
 
 impl StreamChunk {
-    /// This terminal frame with `finish_reason`. A clean `complete` frame
-    /// carries no usage yet: the engine's stream terminal does not report
-    /// the stop reason or token counts.
+    /// This terminal frame with `finish_reason` (cancel, deadline, error).
     pub fn with_finish_reason(mut self, finish_reason: WireFinishReason) -> Self {
         self.finish_reason = Some(finish_reason);
+        self
+    }
+
+    /// This clean `complete` frame with the usage the engine's stream
+    /// terminal reported. Unknown facts stay `None` and are omitted.
+    pub fn with_usage(mut self, usage: &StreamUsage) -> Self {
+        let count = |n: u32| usize::try_from(n).ok();
+        self.prompt_tokens = usage.prompt_tokens.and_then(count);
+        self.completion_tokens = usage.completion_tokens.and_then(count);
+        self.finish_reason = usage
+            .finish_reason
+            .as_ref()
+            .map(WireFinishReason::from_engine);
         self
     }
 }

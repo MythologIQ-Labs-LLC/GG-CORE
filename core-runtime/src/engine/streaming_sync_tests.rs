@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::engine::{StreamBound, TokenStream};
+use crate::engine::{StreamBound, StreamUsage, TokenStream};
 
 #[test]
 fn native_sender_stalls_in_bounded_time_without_a_runtime() {
@@ -22,7 +22,7 @@ fn native_sender_stalls_in_bounded_time_without_a_runtime() {
     );
     assert_eq!(sender.failure(), Some(StreamSendError::Stalled));
     assert_eq!(
-        sender.end_blocking(StreamTerminal::Complete),
+        sender.end_blocking(StreamTerminal::Complete(StreamUsage::default())),
         Err(StreamSendError::Stalled),
         "a truncated stream must not be reported complete"
     );
@@ -44,11 +44,11 @@ fn native_terminal_is_sent_if_capacity_exists_even_after_deadline() {
     };
     let (sender, receiver) = TokenStream::new(1, bound);
     sender
-        .end_blocking(StreamTerminal::Complete)
+        .end_blocking(StreamTerminal::Complete(StreamUsage::default()))
         .expect("free slot permits terminal after deadline");
     let (tokens, terminal) = futures::executor::block_on(receiver.collect());
     assert!(tokens.is_empty());
-    assert_eq!(terminal, StreamTerminal::Complete);
+    assert_eq!(terminal, StreamTerminal::Complete(StreamUsage::default()));
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn native_sanitized_text_uses_the_same_runtime_free_send_path() {
         .text_blocking("sanitized".into())
         .expect("native text should fit without a Tokio runtime");
     sender
-        .end_blocking(StreamTerminal::Complete)
+        .end_blocking(StreamTerminal::Complete(StreamUsage::default()))
         .expect("native terminal should fit");
 
     let text = futures::executor::block_on(receiver.next());
@@ -66,7 +66,7 @@ fn native_sanitized_text_uses_the_same_runtime_free_send_path() {
     let terminal = futures::executor::block_on(receiver.next());
     assert!(matches!(
         terminal,
-        Some(StreamItem::End(StreamTerminal::Complete))
+        Some(StreamItem::End(StreamTerminal::Complete(_)))
     ));
 }
 

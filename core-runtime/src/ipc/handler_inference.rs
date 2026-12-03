@@ -7,6 +7,9 @@
 //! token, so the request stops and releases its context, queue slot, and
 //! memory reservation. The caller always receives an explicit
 //! `cancelled` / `deadline_exceeded` failure, never a partial success.
+//!
+//! A connection's request carries its session's prefix-reuse scope
+//! (`ipc::reuse_scope`) to the worker; in-process callers carry none.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -18,16 +21,28 @@ use tokio_util::sync::CancellationToken;
 
 use super::{classify_worker_error, IpcHandler};
 use crate::engine::inference::InferenceError;
+use crate::engine::ReuseScope;
 use crate::ipc::protocol::{InferenceErrorCode, InferenceRequest, InferenceResponse, RequestId};
 use crate::scheduler::{Priority, ResponseRx};
 
 impl IpcHandler {
     /// Process one non-streaming inference request under `cancel` and the
-    /// request's own `timeout_ms`.
+    /// request's own `timeout_ms`, without a reuse scope.
     pub(crate) async fn handle_inference_controlled(
         &self,
         request: InferenceRequest,
         cancel: CancellationToken,
+    ) -> InferenceResponse {
+        self.handle_inference_scoped(request, cancel, None).await
+    }
+
+    /// [`Self::handle_inference_controlled`] carrying the connection
+    /// session's prefix-reuse `scope` (`None`: no reuse).
+    pub(crate) async fn handle_inference_scoped(
+        &self,
+        request: InferenceRequest,
+        cancel: CancellationToken,
+        scope: Option<ReuseScope>,
     ) -> InferenceResponse {
         let id = request.request_id;
         let Some(_guard) = self.shutdown.track() else {
@@ -67,12 +82,13 @@ impl IpcHandler {
 
         let enqueued = self
             .queue
-            .enqueue_controlled(
+            .enqueue_controlled_scoped(
                 request.model_id,
                 request.prompt,
                 request.parameters,
                 Priority::Normal,
                 Arc::clone(&flag),
+                scope,
             )
             .await;
         let (queue_id, rx) = match enqueued {

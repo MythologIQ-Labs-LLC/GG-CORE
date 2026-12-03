@@ -76,7 +76,7 @@ mod tests {
         let frames = rest + 1;
         eprintln!("frames delivered before the stall: {frames}; terminal: {terminal:?}");
         assert!(
-            !matches!(terminal, Some(StreamTerminal::Complete)),
+            !matches!(terminal, Some(StreamTerminal::Complete(_))),
             "a stalled stream resumed and reported Complete"
         );
         assert!(frames <= 40, "only the buffered frames may be delivered");

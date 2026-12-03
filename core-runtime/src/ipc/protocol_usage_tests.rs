@@ -181,3 +181,17 @@ fn stream_terminals_carry_finish_reason_and_old_chunks_parse() {
         other => panic!("unexpected frame: {other:?}"),
     }
 }
+
+#[test]
+fn clean_stream_completion_carries_engine_usage() {
+    let usage = crate::engine::StreamUsage::measured(21, 5, false);
+    let chunk = StreamChunk::complete(RequestId(2)).with_usage(&usage);
+    assert!(chunk.is_final && chunk.error.is_none());
+    assert_eq!(chunk.prompt_tokens, Some(21));
+    assert_eq!(chunk.completion_tokens, Some(5));
+    assert_eq!(chunk.finish_reason, Some(WireFinishReason::Length));
+    let unknown = StreamChunk::complete(RequestId(2)).with_usage(&Default::default());
+    let wire = serde_json::to_value(&unknown).unwrap();
+    assert!(wire.get("finish_reason").is_none());
+    assert!(wire.get("completion_tokens").is_none());
+}

@@ -6,6 +6,7 @@ use super::{
     check_context, InferenceParams, Priority, QueueError, QueuedRequest, RequestQueue, ResponseRx,
     ResponseTx, StreamingQueuedRequest,
 };
+use crate::engine::ReuseScope;
 
 impl RequestQueue {
     /// Enqueue a new request. Returns request ID and queue position.
@@ -16,7 +17,7 @@ impl RequestQueue {
         params: InferenceParams,
         priority: Priority,
     ) -> Result<(u64, usize), QueueError> {
-        self.enqueue_inner(model_id, prompt, params, priority, None, None)
+        self.enqueue_inner(model_id, prompt, params, priority, None, None, None)
             .await
     }
 
@@ -30,7 +31,7 @@ impl RequestQueue {
     ) -> Result<(u64, ResponseRx), QueueError> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let (id, _pos) = self
-            .enqueue_inner(model_id, prompt, params, priority, Some(tx), None)
+            .enqueue_inner(model_id, prompt, params, priority, Some(tx), None, None)
             .await?;
         Ok((id, rx))
     }
@@ -47,6 +48,21 @@ impl RequestQueue {
         priority: Priority,
         cancelled: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<(u64, ResponseRx), QueueError> {
+        self.enqueue_controlled_scoped(model_id, prompt, params, priority, cancelled, None)
+            .await
+    }
+
+    /// [`Self::enqueue_controlled`] carrying the caller's prefix-reuse
+    /// scope to the worker (`None`: no reuse).
+    pub async fn enqueue_controlled_scoped(
+        &self,
+        model_id: String,
+        prompt: String,
+        params: InferenceParams,
+        priority: Priority,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+        scope: Option<ReuseScope>,
+    ) -> Result<(u64, ResponseRx), QueueError> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let (id, _pos) = self
             .enqueue_inner(
@@ -56,11 +72,13 @@ impl RequestQueue {
                 priority,
                 Some(tx),
                 Some(cancelled),
+                scope,
             )
             .await?;
         Ok((id, rx))
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn enqueue_inner(
         &self,
         model_id: String,
@@ -69,17 +87,10 @@ impl RequestQueue {
         priority: Priority,
         response_tx: Option<ResponseTx>,
         cancelled: Option<Arc<std::sync::atomic::AtomicBool>>,
+        scope: Option<ReuseScope>,
     ) -> Result<(u64, usize), QueueError> {
         check_context(&prompt, self.config.max_context_tokens)?;
-        // The queue also has direct non-IPC callers; never let an
-        // unrepresentable deadline panic the worker or become unbounded.
-        if params.timeout_ms.is_some_and(|ms| {
-            ms == 0
-                || ms > InferenceParams::MAX_TIMEOUT_MS
-                || Instant::now()
-                    .checked_add(std::time::Duration::from_millis(ms))
-                    .is_none()
-        }) {
+        if params.timeout_ms.is_some_and(timeout_invalid) {
             return Err(QueueError::InvalidTimeout);
         }
 
@@ -100,6 +111,7 @@ impl RequestQueue {
         if let Some(flag) = cancelled {
             request.cancelled = flag;
         }
+        request.reuse_scope = scope;
         let position = queue.len();
         queue.push(request, priority);
         drop(queue);
@@ -136,14 +148,24 @@ impl RequestQueue {
         token_sender: crate::scheduler::streaming_queue::TokenStreamTx,
         cancelled: tokio_util::sync::CancellationToken,
     ) -> Result<u64, QueueError> {
-        check_context(&prompt, self.config.max_context_tokens)?;
-        if config.timeout_ms == 0 || config.timeout_ms > InferenceParams::MAX_TIMEOUT_MS {
-            return Err(QueueError::InvalidTimeout);
-        }
-        let deadline = Instant::now()
-            .checked_add(std::time::Duration::from_millis(config.timeout_ms))
-            .ok_or(QueueError::InvalidTimeout)?;
+        let (sender, cancel) = (token_sender, cancelled);
+        self.enqueue_streaming_scoped(model_id, prompt, config, sender, cancel, None)
+            .await
+    }
 
+    /// [`Self::enqueue_streaming_controlled`] carrying the session's
+    /// prefix-reuse scope to the worker (`None`: no reuse).
+    pub async fn enqueue_streaming_scoped(
+        &self,
+        model_id: String,
+        prompt: String,
+        config: crate::engine::InferenceConfig,
+        token_sender: crate::scheduler::streaming_queue::TokenStreamTx,
+        cancelled: tokio_util::sync::CancellationToken,
+        scope: Option<ReuseScope>,
+    ) -> Result<u64, QueueError> {
+        check_context(&prompt, self.config.max_context_tokens)?;
+        let deadline = stream_deadline(config.timeout_ms)?;
         let queue = self.queue.lock().await;
         if self.is_closed() {
             return Err(QueueError::ShuttingDown);
@@ -155,7 +177,6 @@ impl RequestQueue {
         if pending >= self.config.max_pending {
             return Err(QueueError::QueueFull);
         }
-
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         streaming.push_back(StreamingQueuedRequest {
             id,
@@ -166,11 +187,31 @@ impl RequestQueue {
             deadline: Some(deadline),
             cancelled,
             token_sender,
+            reuse_scope: scope,
         });
         drop(streaming);
         drop(queue);
-
         self.notify.notify_one();
         Ok(id)
     }
+}
+
+/// The queue also has direct non-IPC callers; never let an unrepresentable
+/// deadline panic the worker or become unbounded.
+fn timeout_invalid(ms: u64) -> bool {
+    ms == 0
+        || ms > InferenceParams::MAX_TIMEOUT_MS
+        || Instant::now()
+            .checked_add(std::time::Duration::from_millis(ms))
+            .is_none()
+}
+
+/// Absolute deadline of a stream; a stream always has one.
+fn stream_deadline(timeout_ms: u64) -> Result<Instant, QueueError> {
+    if timeout_ms == 0 || timeout_ms > InferenceParams::MAX_TIMEOUT_MS {
+        return Err(QueueError::InvalidTimeout);
+    }
+    Instant::now()
+        .checked_add(std::time::Duration::from_millis(timeout_ms))
+        .ok_or(QueueError::InvalidTimeout)
 }

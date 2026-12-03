@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::engine::inference::InferenceResult;
-use crate::engine::{InferenceParams, StopControl};
+use crate::engine::{InferenceParams, ReuseScope, StopControl};
 
 /// Response channel type (re-exported for queue).
 pub type ResponseTx = tokio::sync::oneshot::Sender<Result<InferenceResult, String>>;
@@ -22,6 +22,9 @@ pub struct QueuedRequest {
     pub cancelled: Arc<AtomicBool>,
     /// Channel for sending the result back to the caller.
     pub response_tx: Option<ResponseTx>,
+    /// Prefix-reuse scope of the authenticated IPC session that sent this
+    /// request; `None` (every non-IPC caller) never reuses or keeps KV.
+    pub reuse_scope: Option<ReuseScope>,
 }
 
 impl std::fmt::Debug for QueuedRequest {
@@ -69,6 +72,7 @@ impl QueuedRequest {
             deadline,
             cancelled: Arc::new(AtomicBool::new(false)),
             response_tx,
+            reuse_scope: None,
         }
     }
 

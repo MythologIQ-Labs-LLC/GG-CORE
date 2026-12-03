@@ -55,6 +55,7 @@ fn long_request(token_sender: crate::engine::TokenStreamSender) -> StreamingQueu
         deadline: None,
         cancelled: tokio_util::sync::CancellationToken::new(),
         token_sender,
+        reuse_scope: None,
     }
 }
 

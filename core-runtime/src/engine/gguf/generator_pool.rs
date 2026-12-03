@@ -24,7 +24,7 @@ use super::prefill::StopCheck;
 use super::prepared_context::PreparedContext;
 use super::prepared_context_prefix::ReuseScope;
 use super::stop_observe::{setup_stop, stopped, Phase};
-use crate::engine::{FinishReason, GenerationResult, InferenceConfig, InferenceError};
+use crate::engine::{FinishReason, GenerationResult, InferenceConfig, InferenceError, StreamUsage};
 use crate::security::stream_sanitizer::StreamSanitizer;
 
 pub(crate) type Pool = PreparedPool<PreparedContext>;
@@ -124,13 +124,13 @@ impl GgufGenerator {
         sender: &crate::engine::TokenStreamSender,
         stop: StopCheck<'_>,
         sanitizer: Option<&mut StreamSanitizer>,
-    ) -> Result<(), InferenceError> {
+    ) -> Result<StreamUsage, InferenceError> {
         // `None` (stopped before execution) ends the stream with no frames;
         // the caller reports the stop.
-        self.with_lease(stop, |inner, ctx| {
+        let usage = self.with_lease(stop, |inner, ctx| {
             inner.stream_in(ctx, prompt, config, sender, stop, sanitizer)
         })?;
-        Ok(())
+        Ok(usage.unwrap_or_default())
     }
 
     /// Lease, run `f` on the leased (clean) context, then return or

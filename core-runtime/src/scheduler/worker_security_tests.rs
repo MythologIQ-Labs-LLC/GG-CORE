@@ -74,6 +74,7 @@ async fn test_streaming_execute_rejects_injection() {
         deadline: None,
         cancelled: tokio_util::sync::CancellationToken::new(),
         token_sender: tx,
+        reuse_scope: None,
     };
 
     worker_streaming::execute(&engine, None, Some(&pipeline), request).await;
@@ -139,6 +140,7 @@ async fn streaming_history_quote_emits_explicit_rejected_terminal() {
         deadline: None,
         cancelled: tokio_util::sync::CancellationToken::new(),
         token_sender: tx,
+        reuse_scope: None,
     };
     worker_streaming::execute(&engine, None, Some(&pipeline), request).await;
     let frame = tokio::time::timeout(std::time::Duration::from_secs(2), rx.next())

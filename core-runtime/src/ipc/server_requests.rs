@@ -9,10 +9,11 @@ use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
 use super::{encode_message, register_request, ActiveRequests};
+use crate::engine::ReuseScope;
 use crate::ipc::auth::SessionToken;
 use crate::ipc::conn_writer::ConnWriter;
 use crate::ipc::handler::IpcHandler;
-use crate::ipc::protocol::{InferenceErrorCode, IpcMessage};
+use crate::ipc::protocol::{InferenceErrorCode, InferenceRequest, IpcMessage};
 use crate::ipc::protocol_structured::{StructuredInferenceRequest, StructuredInferenceResponse};
 use crate::ipc::protocol_typed::{TypedInferenceRequest, TypedInferenceResponse};
 
@@ -52,7 +53,11 @@ pub(super) async fn admit_and_spawn<W: AsyncWriteExt + Unpin + Send + 'static>(
     };
     let (h, w, a) = (Arc::clone(handler), Arc::clone(writer), Arc::clone(active));
     match message {
-        IpcMessage::InferenceRequest(r) => super::spawn_inference(h, w, a, r, cancel),
+        IpcMessage::InferenceRequest(r) => {
+            // Typed and structured requests carry no scope (no reuse).
+            let scope = crate::ipc::reuse_scope::optional_scope(session);
+            spawn_inference(h, w, a, r, cancel, scope);
+        }
         IpcMessage::TypedInferenceRequest(r) => spawn_typed(h, w, a, r, cancel),
         IpcMessage::StructuredInferenceRequest(r) => spawn_structured(h, w, a, r, cancel),
         _ => {}
@@ -99,6 +104,30 @@ pub(super) async fn admit_structured<W: AsyncWriteExt + Unpin>(
         return Admission::Close;
     }
     admit(handler, session, writer, active, id).await
+}
+
+/// Run one non-streaming request under its cancel token and the session's
+/// reuse scope, and write its single response frame. The ID is released
+/// before the write: a cancel arriving after completion correctly reports
+/// `cancelled: false`.
+fn spawn_inference<W: AsyncWriteExt + Unpin + Send + 'static>(
+    handler: Arc<IpcHandler>,
+    writer: Arc<ConnWriter<W>>,
+    active: ActiveRequests,
+    request: InferenceRequest,
+    cancel: CancellationToken,
+    scope: Option<ReuseScope>,
+) {
+    tokio::spawn(async move {
+        let id = request.request_id.0;
+        let response = handler
+            .handle_inference_scoped(request, cancel, scope)
+            .await;
+        active.lock().await.remove(&id);
+        if let Ok(bytes) = encode_message(&IpcMessage::InferenceResponse(response)) {
+            let _ = writer.write_frame(&bytes).await;
+        }
+    });
 }
 
 /// Encode a response, or the fallback refusal if it cannot be encoded.

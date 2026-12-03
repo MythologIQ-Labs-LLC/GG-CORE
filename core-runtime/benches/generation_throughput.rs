@@ -5,7 +5,7 @@
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use std::hint::black_box;
 
-use gg_core::engine::{FinishReason, GenerationResult, StreamItem, StreamTerminal};
+use gg_core::engine::{FinishReason, GenerationResult, StreamItem, StreamTerminal, StreamUsage};
 
 fn create_generation_result(token_count: usize) -> GenerationResult {
     let text = "generated ".repeat(token_count);
@@ -40,7 +40,7 @@ fn bench_streaming_output_creation(c: &mut Criterion) {
             b.iter(|| {
                 for i in 0..count {
                     let frame = if i == count - 1 {
-                        StreamItem::End(StreamTerminal::Complete)
+                        StreamItem::End(StreamTerminal::Complete(StreamUsage::default()))
                     } else {
                         StreamItem::Token((i % 50000) as u32)
                     };
