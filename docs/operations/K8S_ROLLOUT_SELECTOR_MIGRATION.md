@@ -23,7 +23,7 @@ five Deployments.
 
 | Installed configuration | Effect of upgrading to 0.9.0 |
 | --- | --- |
-| Default (no rollout mode) | None. The rendered Deployment is unchanged (same name, selector and template). |
+| Default (no rollout mode) | No selector, name or Pod template change. Only the `helm.sh/chart` metadata label moves to `gg-core-0.9.0` (an ordinary in-place label update; no Pod restart). |
 | `canary.enabled=true` | Helm deletes the extra default Deployment `<fullname>`; `-stable` and `-canary` are unchanged. Serving capacity drops by `replicaCount` Pods. Scale `canary.stable.replicas` first if that capacity was relied on. |
 | `bluegreen.enabled=true` | Helm deletes the extra default Deployment `<fullname>`; `-blue` and `-green` are unchanged. Same capacity note (`bluegreen.*.replicas`). |
 | Both enabled | Upgrade fails at render time with `mutually exclusive`. Choose one mode first. |
@@ -40,8 +40,9 @@ edit. Nothing in the chart patches an existing selector.
 3. `scripts/qualification/helm_selector_overlap.py` reports zero overlaps for default,
    canary, bluegreen and their GPU variants (no Deployment's `matchLabels` is a subset of
    another Deployment's Pod template labels).
-4. The default-mode render of the Deployment is byte-identical to chart 0.8.1 (selector,
-   name and template), so default installs upgrade with no Kubernetes object change.
+4. The default-mode render differs from chart 0.8.1 only in the `helm.sh/chart` metadata
+   label (verified by render diff with Helm 3.18.6: 4 changed lines, all that label); the
+   Deployment's name, selector and Pod template are identical.
 5. Installed acceptance (actual upgrade from 0.8.1 in each mode on a real cluster, CNI,
    Secret, socket init and image) is **separate and not claimed** by the render checks.
    Rollout modes remain unqualified until it is done.
