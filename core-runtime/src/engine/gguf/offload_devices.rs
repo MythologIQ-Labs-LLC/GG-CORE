@@ -5,6 +5,8 @@ use llama_cpp_2::{
     list_llama_ggml_backend_devices, max_devices, LlamaBackendDevice, LlamaBackendDeviceType,
 };
 
+use super::super::offload_moe_policy::MOE_EXPERT_TENSOR_PATTERN;
+use super::super::MoeExpertPlacement;
 use crate::engine::InferenceError;
 
 fn eligible(device: &LlamaBackendDevice, cuda: bool, metal: bool) -> bool {
@@ -49,11 +51,28 @@ fn discover() -> Result<Vec<LlamaBackendDevice>, InferenceError> {
     )
 }
 
+/// Keep routed MoE expert tensors in host memory (`MoeExpertPlacement::Cpu`)
+/// with one llama.cpp CPU buffer-type override; `Gpu` adds nothing.
+///
+/// `LlamaModelParams` is `Unpin`, so `Pin::new` is sound. The override list
+/// is a heap `Vec` and the pattern is `'static`, so moving the params later
+/// (for example through `with_no_alloc`) keeps both pointers valid.
+pub(super) fn apply_moe_placement(
+    mut params: LlamaModelParams,
+    placement: MoeExpertPlacement,
+) -> LlamaModelParams {
+    if placement == MoeExpertPlacement::Cpu {
+        std::pin::Pin::new(&mut params).add_cpu_buft_override(MOE_EXPERT_TENSOR_PATTERN);
+    }
+    params
+}
+
 /// CPU preserves its existing parameters; GPU requests explicitly bind local
 /// indices instead of accepting the native library's implicit placement.
 pub(super) fn model_params(
     backend: &LlamaBackend,
     layers: u32,
+    moe_experts: MoeExpertPlacement,
 ) -> Result<LlamaModelParams, InferenceError> {
     let params = LlamaModelParams::default().with_n_gpu_layers(layers);
     if layers == 0 {
@@ -70,9 +89,10 @@ pub(super) fn model_params(
             "native GPU device list exceeds backend capacity".into(),
         ));
     }
-    params
+    let params = params
         .with_devices(&ids)
-        .map_err(|e| InferenceError::ModelError(format!("GPU device binding refused: {e}")))
+        .map_err(|e| InferenceError::ModelError(format!("GPU device binding refused: {e}")))?;
+    Ok(apply_moe_placement(params, moe_experts))
 }
 
 /// Fresh samples from the same registry allowlist as model placement.
@@ -128,6 +148,18 @@ mod tests {
             assert_eq!(actual, expected);
         }
         assert!(local_devices(devices, false, false).is_err());
+    }
+
+    #[test]
+    fn cpu_expert_placement_carries_exactly_the_upstream_override() {
+        let pattern = MOE_EXPERT_TENSOR_PATTERN.to_string_lossy().into_owned();
+        let cpu = apply_moe_placement(LlamaModelParams::default(), MoeExpertPlacement::Cpu);
+        assert_eq!(cpu.tensor_buft_override_patterns(), vec![pattern.clone()]);
+        // Moving the params (as the no_alloc probe does) keeps the override.
+        let moved = cpu.with_no_alloc(true);
+        assert_eq!(moved.tensor_buft_override_patterns(), vec![pattern]);
+        let gpu = apply_moe_placement(LlamaModelParams::default(), MoeExpertPlacement::Gpu);
+        assert!(gpu.tensor_buft_override_patterns().is_empty());
     }
 
     #[test]

@@ -22,6 +22,8 @@ mod generator_pool;
 mod generator_speculative;
 #[cfg(feature = "gguf")]
 mod offload;
+mod offload_moe_policy;
+pub(crate) mod offload_projection;
 #[cfg(feature = "gguf")]
 mod prefill;
 #[cfg(feature = "gguf")]
@@ -45,6 +47,7 @@ pub use backend::LlamaBackendInner;
 pub use context_pool::PoolStatus;
 pub use flash_attn_policy::FlashAttentionPolicy;
 pub use generator::GgufGenerator;
+pub use offload_moe_policy::MoeExpertPlacement;
 #[cfg(all(feature = "gguf", feature = "advanced"))]
 pub use speculative_session::GgufSpeculativeSession;
 
@@ -68,6 +71,9 @@ pub struct GgufConfig {
     /// llama.cpp flash-attention policy (default `Auto`); `Enabled` requires
     /// `n_gpu_layers > 0`.
     pub flash_attn: FlashAttentionPolicy,
+    /// Routed MoE expert placement under GPU offload (default `Gpu`, the
+    /// unchanged llama.cpp placement); `Cpu` requires gguf-cuda + offload.
+    pub moe_experts: MoeExpertPlacement,
 }
 
 impl Default for GgufConfig {
@@ -78,6 +84,7 @@ impl Default for GgufConfig {
             n_gpu_layers: 0, // CPU only for sandbox
             n_contexts: 1,
             flash_attn: FlashAttentionPolicy::Auto,
+            moe_experts: MoeExpertPlacement::Gpu,
         }
     }
 }
