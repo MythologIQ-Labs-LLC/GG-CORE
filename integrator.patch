@@ -1,0 +1,109 @@
+From: build/gpu-complete (GPU lane)
+Subject: [PATCH] integrator: thread GG_CORE_MOE_EXPERTS to the loader, fix
+ full struct literals, report CUDA architectures in version --json
+
+Integrator-owned edits needed by build/gpu-complete:
+- backend_dispatch.rs: carry GgufEnvConfig::moe_experts into GgufConfig.
+- backend_dispatch_config_tests.rs: the full GgufEnvConfig literal gains
+  moe_experts, and the test proves the placement reaches the loader.
+- working_memory_real_tests.rs, tests/gguf_cuda_qual/common.rs: the two
+  remaining full GgufConfig literals use ..Default::default().
+- version_info.rs: additive "cuda_architectures" key from build.rs.
+
+Apply from the repository root against LF content, for example
+`git apply --cached integrator.patch && git checkout -- core-runtime`, or
+`git apply --ignore-whitespace integrator.patch` on a CRLF checkout.
+---
+diff --git a/core-runtime/src/models/backend_dispatch.rs b/core-runtime/src/models/backend_dispatch.rs
+--- a/core-runtime/src/models/backend_dispatch.rs
++++ b/core-runtime/src/models/backend_dispatch.rs
+@@ -145,6 +145,7 @@ fn gguf_load_config(env: &crate::config::GgufEnvConfig, workers: usize) -> GgufC
+         n_threads: crate::engine::gguf::threads::per_context_for_host(env.n_threads, workers),
+         n_gpu_layers: env.n_gpu_layers,
+         flash_attn: env.flash_attn,
++        moe_experts: env.moe_experts,
+         ..GgufConfig::default()
+     }
+ }
+diff --git a/core-runtime/src/models/backend_dispatch_config_tests.rs b/core-runtime/src/models/backend_dispatch_config_tests.rs
+--- a/core-runtime/src/models/backend_dispatch_config_tests.rs
++++ b/core-runtime/src/models/backend_dispatch_config_tests.rs
+@@ -15,6 +15,7 @@ fn configured_context_and_threads_reach_the_model_loader() {
+         n_threads: 6,
+         n_gpu_layers: 3,
+         flash_attn: crate::engine::gguf::FlashAttentionPolicy::Enabled,
++        moe_experts: crate::engine::gguf::MoeExpertPlacement::Cpu,
+     };
+     let load = gguf_load_config(&runtime, 4);
+     assert_eq!(load.n_ctx, 8192);
+@@ -24,6 +25,10 @@ fn configured_context_and_threads_reach_the_model_loader() {
+         load.flash_attn, runtime.flash_attn,
+         "flash policy reaches the loader"
+     );
++    assert_eq!(
++        load.moe_experts, runtime.moe_experts,
++        "MoE expert placement reaches the loader"
++    );
+ }
+
+ #[test]
+diff --git a/core-runtime/src/engine/gguf/working_memory_real_tests.rs b/core-runtime/src/engine/gguf/working_memory_real_tests.rs
+--- a/core-runtime/src/engine/gguf/working_memory_real_tests.rs
++++ b/core-runtime/src/engine/gguf/working_memory_real_tests.rs
+@@ -83,6 +83,7 @@ fn measure(path: &str, n_ctx: u32, flash_attn_disabled: bool) -> (usize, usize) {
+         } else {
+             FlashAttentionPolicy::Auto
+         },
++        ..Default::default()
+     };
+     let backend =
+         LlamaBackendInner::load(std::path::Path::new(path), &config).expect("model loads");
+diff --git a/core-runtime/tests/gguf_cuda_qual/common.rs b/core-runtime/tests/gguf_cuda_qual/common.rs
+--- a/core-runtime/tests/gguf_cuda_qual/common.rs
++++ b/core-runtime/tests/gguf_cuda_qual/common.rs
+@@ -99,6 +99,7 @@ pub fn load_with_flash(
+         n_gpu_layers,
+         n_contexts: 1,
+         flash_attn,
++        ..Default::default()
+     };
+     GgufGenerator::load("qwen".into(), path, &config).map_err(|e| e.to_string())
+ }
+diff --git a/core-runtime/src/version_info.rs b/core-runtime/src/version_info.rs
+--- a/core-runtime/src/version_info.rs
++++ b/core-runtime/src/version_info.rs
+@@ -9,6 +9,8 @@ pub const VERSION: &str = gg_core::build_identity::VERSION;
+ pub const COMMIT: &str = gg_core::build_identity::COMMIT;
+ pub const BUILD_DATE: &str = env!("VERGEN_BUILD_DATE");
+ pub const RUSTC: &str = env!("VERGEN_RUSTC_SEMVER");
++/// `CMAKE_CUDA_ARCHITECTURES` of a gguf-cuda build (`build_cuda_archs.rs`).
++pub const CUDA_ARCHITECTURES: &str = env!("GG_CORE_CUDA_ARCHITECTURES");
+
+ /// Cargo features compiled into this binary that change its capability set.
+ pub fn compiled_features() -> Vec<&'static str> {
+@@ -59,7 +61,8 @@ pub fn version_json() -> String {
+         concat!(
+             "{{\"name\":\"GG-CORE\",\"version\":\"{}\",\"commit\":\"{}\",",
+             "\"build_date\":\"{}\",\"rust_version\":\"{}\",\"features\":[{}],",
+-            "\"protocol_version\":\"{}\",\"target\":\"{}-{}\"}}"
++            "\"protocol_version\":\"{}\",\"target\":\"{}-{}\",",
++            "\"cuda_architectures\":\"{}\"}}"
+         ),
+         VERSION,
+         COMMIT,
+@@ -69,6 +72,7 @@ pub fn version_json() -> String {
+         protocol,
+         std::env::consts::OS,
+         std::env::consts::ARCH,
++        CUDA_ARCHITECTURES,
+     )
+ }
+
+@@ -94,6 +98,7 @@ mod tests {
+         assert!(doc["features"].is_array());
+         assert_eq!(doc["protocol_version"], "V1");
+         assert!(doc["target"].as_str().unwrap().contains('-'));
++        assert_eq!(doc["cuda_architectures"], CUDA_ARCHITECTURES);
+     }
+
+     #[test]

@@ -212,7 +212,7 @@ fn cuda_allocator(_device_index: usize) -> Result<Arc<dyn GpuAllocator>, GpuErro
 
 #[cfg(all(feature = "metal", target_os = "macos"))]
 fn metal_allocator(device_index: usize) -> Result<Arc<dyn GpuAllocator>, GpuError> {
-    Ok(Arc::new(super::MetalGpuAllocator::new(device_index)))
+    Ok(Arc::new(super::MetalGpuAllocator::new(device_index)?))
 }
 
 #[cfg(not(all(feature = "metal", target_os = "macos")))]

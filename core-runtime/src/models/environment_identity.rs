@@ -3,14 +3,19 @@
 //! `environment_sha256` for exact `EvidenceKey` matching.
 //!
 //! Covered: exact target triple, compiled features, locked native/inference
-//! dependency versions, rustc, OS kernel release, CPU vendor/signature and
-//! usable SIMD features (`HardwareObservation`), compiled accelerator paths,
-//! the daemon sandbox mode, and a digest of the effective resource config.
-//! Not covered: GPU driver/runtime versions (the accelerator probe may
-//! initialize drivers and must not run at boot) and loaded native library
-//! file digests. Computed once at daemon boot, before the syscall filter
-//! (`uname`, `RtlGetVersion`, CPUID), and cached; request paths only read
-//! the cache. The selection trace emits only the digest, never these fields
+//! dependency versions, rustc, the compiled CUDA architecture list, OS
+//! kernel release, CPU vendor/signature and usable SIMD features
+//! (`HardwareObservation`), compiled accelerator paths, the CUDA driver API
+//! version and digests of loaded native inference/accelerator modules
+//! (`environment_identity_gpu.rs`), the daemon sandbox mode, and a digest
+//! of the effective resource config. Not covered: GPU device inventory and
+//! VRAM (the accelerator probe initializes drivers and must not run at
+//! boot), the CUDA driver version when no `cuda` feature is compiled and the
+//! driver is not already loaded (`not-loaded`), native modules loaded after
+//! boot (for example a driver llama.cpp opens at first model load), and
+//! macOS module digests. Computed once at daemon boot, before the syscall
+//! filter (`uname`, `RtlGetVersion`, CPUID, `/proc/self/maps`, module file
+//! reads), and cached; request paths only read the cache. The selection trace emits only the digest, never these fields
 //! (it must not disclose the CPU architecture).
 
 use std::sync::OnceLock;
@@ -21,10 +26,15 @@ use sha2::{Digest, Sha256};
 use super::hardware_observation::HardwareObservation;
 use crate::RuntimeConfig;
 
+#[path = "environment_identity_gpu.rs"]
+mod gpu;
 #[path = "environment_os.rs"]
 mod os;
 
-pub const ENVIRONMENT_SCHEMA_VERSION: u16 = 1;
+pub use gpu::{AcceleratorFacts, NativeModule};
+
+/// 2: adds `build.cuda_architectures` and `accelerators`.
+pub const ENVIRONMENT_SCHEMA_VERSION: u16 = 2;
 
 /// Build-time facts (see `build_locked_deps.rs`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -36,6 +46,8 @@ pub struct BuildFacts {
     pub rustc: &'static str,
     pub cuda_path_compiled: bool,
     pub metal_path_compiled: bool,
+    /// `CMAKE_CUDA_ARCHITECTURES` for gguf-cuda builds (`build_cuda_archs.rs`).
+    pub cuda_architectures: &'static str,
 }
 
 /// Facts only the daemon entry point knows.
@@ -53,6 +65,7 @@ pub struct EnvironmentIdentity {
     pub build: BuildFacts,
     pub os_release: Option<String>,
     pub cpu: HardwareObservation,
+    pub accelerators: AcceleratorFacts,
     pub boot: BootFacts,
 }
 
@@ -64,6 +77,7 @@ impl EnvironmentIdentity {
             build: build_facts(),
             os_release: os::os_release(),
             cpu: HardwareObservation::detect(),
+            accelerators: AcceleratorFacts::detect(),
             boot: BootFacts {
                 sandbox_mode: sandbox_mode.to_string(),
                 resource_config_sha256: resource_config_sha256(config),
@@ -87,6 +101,7 @@ fn build_facts() -> BuildFacts {
         rustc: option_env!("VERGEN_RUSTC_SEMVER").unwrap_or("unknown"),
         cuda_path_compiled: cfg!(feature = "gguf-cuda"),
         metal_path_compiled: cfg!(all(feature = "gguf-metal", target_os = "macos")),
+        cuda_architectures: option_env!("GG_CORE_CUDA_ARCHITECTURES").unwrap_or("unknown"),
     }
 }
 

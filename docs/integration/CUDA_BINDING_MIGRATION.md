@@ -78,6 +78,10 @@ caller; they are retired. Native evidence is pending:
 
 ## Metal
 
-The Metal allocator is an explicit, unqualified stub that refuses every
-allocation. A native Metal allocator needs Apple hardware for qualification.
-GG-CORE does not claim Metal GPU support.
+`MetalGpuAllocator` (`engine/metal_allocator.rs`, `metal` feature on macOS) is
+now a native metal 0.28 allocator on the same ledger and admission gate. It is
+written but not compiled or run (build-first mode, no Apple hardware), so it is
+unqualified, and GG-CORE does not claim Metal GPU support. See
+[V1_GPU_COMPLETION_BUILD_FIRST.md](V1_GPU_COMPLETION_BUILD_FIRST.md) for that
+and the pre-weight admission, MoE placement, environment identity and CUDA
+architecture changes.

@@ -18,11 +18,15 @@ use crate::engine::gpu_admission;
 use crate::engine::gpu_admission::GPU_ALLOCATION_GATE;
 use crate::engine::InferenceError;
 
-use super::working_memory::{shape_for, ContextShape};
+use super::working_memory::ContextShape;
 use super::GgufConfig;
 
 #[path = "offload_devices.rs"]
 mod devices;
+#[path = "offload_moe.rs"]
+mod moe;
+#[path = "offload_preflight.rs"]
+mod preflight;
 
 /// Validate direct embedding/FFI requests before native backend initialization.
 pub(super) fn validate_request(n_gpu_layers: u32, compiled: bool) -> Result<(), InferenceError> {
@@ -57,11 +61,17 @@ pub(super) fn validate_load_config(config: &GgufConfig) -> Result<(), InferenceE
     config
         .flash_attn
         .validate(config.n_gpu_layers)
+        .map_err(|reason| InferenceError::InputValidation(reason.into()))?;
+    config
+        .moe_experts
+        .validate(config.n_gpu_layers, cfg!(feature = "gguf-cuda"))
         .map_err(|reason| InferenceError::InputValidation(reason.into()))
 }
 
 /// Serialize native GPU weight loading with every prepared-context allocation.
-/// The post-weight check is not a pre-weight projection or hardware guarantee.
+/// A GPU load is first projected (`offload_preflight.rs`) and refused before
+/// any weight is allocated; the post-weight check remains the second line.
+/// Neither is a hardware guarantee.
 pub(super) fn load_weights(
     backend: &LlamaBackend,
     path: &Path,
@@ -70,13 +80,13 @@ pub(super) fn load_weights(
     let _allocation = (config.n_gpu_layers > 0)
         .then(lock_gpu_allocation)
         .transpose()?;
-    let params = devices::model_params(backend, config.n_gpu_layers)?;
+    if config.n_gpu_layers > 0 {
+        preflight::preflight_weights(backend, path, config)?;
+    }
+    let params = devices::model_params(backend, config.n_gpu_layers, config.moe_experts)?;
     let model = LlamaModel::load_from_file(backend, path, &params)
         .map_err(|e| InferenceError::ModelError(format!("load: {e}")))?;
-    let (mut shape, bytes) = shape_for(&model, config.n_ctx);
-    shape.gpu_offload = config.n_gpu_layers > 0;
-    // The estimate keeps the non-flash score bound whatever the policy.
-    shape.flash_attn = config.flash_attn;
+    let (shape, bytes) = moe::context_for(&model, config);
     if shape.gpu_offload {
         check_context_memory(bytes)?;
     }

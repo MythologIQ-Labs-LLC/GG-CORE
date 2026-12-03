@@ -64,6 +64,22 @@ fn probe() -> Result<(), DriverProbe> {
     }
 }
 
+/// CUDA driver API version (`cuDriverGetVersion`, e.g. 12090 for 12.9),
+/// after the fail-closed probe. The driver API documents this call as valid
+/// before `cuInit`: it neither initializes the driver nor creates a context,
+/// so environment identity may call it at boot.
+pub(crate) fn driver_version() -> Result<i32, CudaError> {
+    ensure_driver()?;
+    let mut version: std::ffi::c_int = 0;
+    // SAFETY: the probe above verified (on Windows: pinned) the driver
+    // library cudarc resolves; the call only writes one integer.
+    let status = unsafe { cudarc::driver::sys::cuDriverGetVersion(&mut version) };
+    if status != cudarc::driver::sys::CUresult::CUDA_SUCCESS || version <= 0 {
+        return Err(CudaError::DriverNotFound);
+    }
+    Ok(version)
+}
+
 /// Number of CUDA devices, after the fail-closed driver probe.
 pub(crate) fn device_count() -> Result<usize, CudaError> {
     ensure_driver()?;

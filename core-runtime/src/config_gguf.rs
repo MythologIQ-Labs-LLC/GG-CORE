@@ -1,5 +1,6 @@
 //! GGUF environment settings (`GG_CORE_N_CTX`, `GG_CORE_N_THREADS`,
 //! `GG_CORE_N_GPU_LAYERS`, `GG_CORE_FLASH_ATTN`), split from `config.rs`.
+//! GPU-only keys (`GG_CORE_MOE_EXPERTS`) live in the `config_gpu.rs` sidecar.
 //!
 //! Strict like every resource setting (#194): an invalid explicit value fails
 //! the load, never substitutes a default.
@@ -8,7 +9,10 @@ use std::ffi::OsStr;
 
 use super::memory::ConfigError;
 use super::resource::{self, ResourceConfigError};
-use crate::engine::gguf::FlashAttentionPolicy;
+use crate::engine::gguf::{FlashAttentionPolicy, MoeExpertPlacement};
+
+#[path = "config_gpu.rs"]
+mod gpu;
 
 const FLASH_VAR: &str = "GG_CORE_FLASH_ATTN";
 
@@ -21,6 +25,9 @@ pub struct GgufEnvConfig {
     pub n_gpu_layers: u32,
     /// llama.cpp flash-attention policy; `on` requires GPU layer offload.
     pub flash_attn: FlashAttentionPolicy,
+    /// Routed MoE expert placement (`GG_CORE_MOE_EXPERTS`); `cpu` requires
+    /// gguf-cuda and GPU layer offload.
+    pub moe_experts: MoeExpertPlacement,
 }
 
 impl Default for GgufEnvConfig {
@@ -30,6 +37,7 @@ impl Default for GgufEnvConfig {
             n_threads: 0,
             n_gpu_layers: 0,
             flash_attn: FlashAttentionPolicy::Auto,
+            moe_experts: MoeExpertPlacement::Gpu,
         }
     }
 }
@@ -86,6 +94,7 @@ fn load_gpu_layers() -> Result<u32, ConfigError> {
 pub(crate) fn load_gguf_config() -> Result<GgufEnvConfig, ConfigError> {
     let n_gpu_layers = load_gpu_layers()?;
     let flash_attn = parse_flash_attn(std::env::var_os(FLASH_VAR).as_deref(), n_gpu_layers)?;
+    let moe_experts = gpu::load_moe_experts(n_gpu_layers)?;
     Ok(GgufEnvConfig {
         n_ctx: resource::from_env(
             "GG_CORE_N_CTX",
@@ -103,6 +112,7 @@ pub(crate) fn load_gguf_config() -> Result<GgufEnvConfig, ConfigError> {
         )?,
         n_gpu_layers,
         flash_attn,
+        moe_experts,
     })
 }
 

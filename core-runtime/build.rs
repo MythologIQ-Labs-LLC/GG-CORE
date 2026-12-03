@@ -7,14 +7,18 @@
 //!   `VERGEN_*` compile-time env vars consumed by `version --json` and
 //!   `status --json`, so a consumer can bind a running binary to an exact
 //!   source revision. Source Git HEAD wins over an unrelated consumer CI SHA.
+//! - Always: records the CUDA architecture list (`build_cuda_archs.rs`).
 //! - With the `ffi` feature: generates the C header via cbindgen.
 
+#[path = "build_cuda_archs.rs"]
+mod cuda_archs;
 #[path = "build_locked_deps.rs"]
 mod locked_deps;
 
 fn main() {
     emit_provenance();
     locked_deps::emit();
+    cuda_archs::emit();
 
     // Only run cbindgen when ffi feature is enabled
     #[cfg(feature = "ffi")]

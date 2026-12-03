@@ -66,3 +66,117 @@ fn first_initialisation_wins_and_is_cached() {
     assert_eq!(init_environment_identity("enforce", &other), first);
     assert!(cached_environment_identity().is_some());
 }
+
+#[test]
+fn accelerator_facts_are_deterministic_sorted_and_path_free() {
+    let first = AcceleratorFacts::detect();
+    assert_eq!(first, AcceleratorFacts::detect(), "boot facts are stable");
+    assert!(!first.cuda_driver.is_empty());
+    assert!(!first.native_modules_probe.is_empty());
+    let modules = &first.native_modules;
+    assert!(modules.windows(2).all(|pair| pair[0] <= pair[1]));
+    for module in modules {
+        assert!(gpu::modules::of_interest(&module.file_name), "{module:?}");
+        assert!(!module.file_name.contains(['/', '\\']), "{module:?}");
+    }
+    #[cfg(not(feature = "cuda"))]
+    assert!(
+        first.cuda_driver == "not-loaded"
+            || first.cuda_driver == "unavailable"
+            || first.cuda_driver == "refused"
+            || first.cuda_driver == "unsupported-os"
+            || first.cuda_driver.contains('.'),
+        "{}",
+        first.cuda_driver
+    );
+}
+
+#[test]
+fn driver_versions_use_the_cuda_encoding() {
+    assert_eq!(gpu::format_driver_version(12090), "12.9");
+    assert_eq!(gpu::format_driver_version(13000), "13.0");
+    assert_eq!(gpu::format_driver_version(11080), "11.8");
+}
+
+#[test]
+fn module_filter_covers_inference_and_cuda_libraries_only() {
+    for name in [
+        "ggml.dll",
+        "ggml-cuda.dll",
+        "llama.dll",
+        "onnxruntime.dll",
+        "nvcuda.dll",
+        "cudart64_12.dll",
+        "cublasLt64_12.dll",
+        "libggml-base.so",
+        "libllama.so.0",
+        "libcuda.so.1",
+        "libcudart.so.12",
+        "libonnxruntime.1.20.dylib",
+    ] {
+        assert!(gpu::modules::of_interest(name), "{name}");
+    }
+    for name in [
+        "kernel32.dll",
+        "libc.so.6",
+        "gg-core.exe",
+        "ggml.txt",
+        "libcudnn.so.9",
+        "llama.gguf",
+    ] {
+        assert!(!gpu::modules::of_interest(name), "{name}");
+    }
+}
+
+#[test]
+fn proc_maps_paths_keep_spaces_and_skip_anonymous_mappings() {
+    let maps = "\
+7f00-7f01 r-xp 00000000 08:01 1234       /usr/lib/libllama.so\n\
+7f01-7f02 rw-p 00000000 00:00 0 \n\
+7f02-7f03 r--p 00001000 08:01 99         /opt/my models/libggml.so (deleted)\n\
+7ffd-7ffe rw-p 00000000 00:00 0          [stack]\n";
+    let paths = gpu::modules::maps_paths(maps);
+    assert_eq!(
+        paths,
+        vec![
+            std::path::PathBuf::from("/usr/lib/libllama.so"),
+            std::path::PathBuf::from("/opt/my models/libggml.so (deleted)"),
+        ]
+    );
+}
+
+#[test]
+fn summarize_hashes_named_files_and_drops_others() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let lib = dir.path().join("libggml-test.so");
+    std::fs::write(&lib, b"not really a library").unwrap();
+    let other = dir.path().join("notes.txt");
+    std::fs::write(&other, b"x").unwrap();
+    let missing = dir.path().join("llama-missing.dll");
+    let modules = gpu::modules::summarize([lib.clone(), other, missing, lib]);
+    assert_eq!(modules.len(), 2, "{modules:?}");
+    let hashed = modules
+        .iter()
+        .find(|m| m.file_name == "libggml-test.so")
+        .unwrap();
+    assert_eq!(hashed.bytes, Some(20));
+    assert_eq!(
+        hashed.sha256.as_deref(),
+        Some(hex::encode(Sha256::digest(b"not really a library")).as_str())
+    );
+    let absent = modules
+        .iter()
+        .find(|m| m.file_name == "llama-missing.dll")
+        .unwrap();
+    assert_eq!((absent.bytes, absent.sha256.as_deref()), (None, None));
+}
+
+#[test]
+fn build_facts_record_the_cuda_architecture_setting() {
+    let build = build_facts();
+    if cfg!(feature = "gguf-cuda") {
+        assert_ne!(build.cuda_architectures, "not-compiled");
+    } else {
+        assert_eq!(build.cuda_architectures, "not-compiled");
+    }
+}
