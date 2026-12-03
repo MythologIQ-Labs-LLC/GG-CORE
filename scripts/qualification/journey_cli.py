@@ -15,10 +15,11 @@ class JourneyError(Exception):
     """A step failed with a stable, non-sensitive code."""
 
 
-def invoke(binary, env, args, timeout=120):
+def invoke(binary, env, args, timeout=120, stdin_bytes=None):
     try:
         return subprocess.run([str(binary), *args], env=env, capture_output=True,
-                              timeout=timeout, check=False, cwd=str(binary.parent))
+                              timeout=timeout, check=False, cwd=str(binary.parent),
+                              input=stdin_bytes)
     except subprocess.TimeoutExpired as exc:
         raise JourneyError("command-timeout-" + args[0]) from exc
 
