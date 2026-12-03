@@ -87,7 +87,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 
 # Metrics facade
-metrics = "0.22"
+metrics = "0.24"
 
 # High-performance synchronization primitives
 parking_lot = "0.12"

@@ -1,7 +1,9 @@
 //! Metrics collection for CORE Runtime.
 //!
 //! Defines counters, gauges, and histograms for inference monitoring.
-//! Uses the `metrics` facade - no network exporters included.
+//! Uses the `metrics` 0.24 facade (handle-returning `counter!`/`gauge!`/
+//! `histogram!` macros) - no network exporters included. Names, kinds and
+//! label keys are pinned by `metrics_tests.rs`.
 
 use metrics::{counter, describe_counter, describe_gauge, describe_histogram, gauge, histogram};
 
@@ -173,3 +175,7 @@ pub fn record_speculative_cycle(accepted: usize, rejected: usize) {
     counter!("core_speculative_accepted_tokens").increment(accepted as u64);
     counter!("core_speculative_rejected_tokens").increment(rejected as u64);
 }
+
+#[cfg(test)]
+#[path = "metrics_tests.rs"]
+mod tests;

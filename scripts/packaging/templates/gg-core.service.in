@@ -1,0 +1,68 @@
+# GG-CORE local inference daemon: systemd unit TEMPLATE.
+# Rendered by install-offline.sh; @TOKENS@ are replaced with validated paths.
+# GG-CORE serves IPC over a Unix socket only. It has no network listener;
+# PrivateNetwork/IPAddressDeny/RestrictAddressFamilies make that an OS rule.
+# Installing this unit never starts it: run install-offline.sh --start, or
+# systemctl start, only after CORE_AUTH_TOKEN is set in the environment file.
+[Unit]
+Description=GG-CORE local inference runtime (IPC-only)
+Documentation=file:@INSTALL_ROOT@/current/docs/OFFLINE_INSTALL_AND_ROLLBACK.md
+After=local-fs.target
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+# The daemon's base path is its working directory: models/, tokenizers/ and
+# the owner-only state/ (switch journal) live here.
+WorkingDirectory=@DATA_DIR@
+EnvironmentFile=@ENV_FILE@
+Environment=GG_CORE_SOCKET_PATH=/run/gg-core/GG-CORE.sock
+# `current` is resolved at each start, so rollback + restart switches binary.
+ExecStart=@INSTALL_ROOT@/current/gg-core-cli serve
+# Graceful shutdown is SIGINT on Unix (SIGTERM is not a graceful stop).
+KillSignal=SIGINT
+TimeoutStopSec=45
+Restart=on-failure
+RestartSec=5
+# Socket parent must be owned by the daemon user and not group/other
+# writable; systemd creates and removes it (no stale socket survives).
+RuntimeDirectory=gg-core
+RuntimeDirectoryMode=0700
+UMask=0077
+LimitCORE=0
+
+# --- Hardening (keep unless a qualified deployment requires otherwise) ---
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ReadWritePaths=@DATA_DIR@/state
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+# GG-CORE installs its own seccomp allowlist (GG_CORE_SANDBOX default).
+# Do not add SystemCallFilter= without requalifying the daemon under it.
+# GG_CORE_SANDBOX=enforce needs cgroup writes, which ProtectControlGroups
+# forbids; prefer the systemd OS memory cap below instead.
+#MemoryMax=4G
+
+[Install]
+WantedBy=multi-user.target
