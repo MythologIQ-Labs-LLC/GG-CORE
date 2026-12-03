@@ -53,13 +53,7 @@ impl InferenceEngine {
                     timeout_ms: config.timeout_ms,
                 })
             }
-            InferenceOutput::Generation(gen) => Ok(InferenceResult {
-                output: gen.text,
-                tokens_generated: gen.tokens_generated as usize,
-                finished: true,
-                prompt_tokens: gen.prompt_tokens.map(|n| n as usize),
-                finish_reason: Some(gen.finish_reason),
-            }),
+            InferenceOutput::Generation(gen) => Ok(InferenceResult::from(gen)),
             _ => Err(InferenceError::ExecutionFailed(
                 "Model returned non-generation output".into(),
             )),

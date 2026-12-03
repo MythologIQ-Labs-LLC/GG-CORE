@@ -62,31 +62,16 @@ pub(super) unsafe fn infer_checked(
 
     let rt = &*runtime;
     let sess = &*session;
-
-    // Validate session
-    if let Err(e) = rt
-        .tokio
+    rt.tokio
         .block_on(async { rt.inner.ipc_handler.auth.validate(&sess.token).await })
-    {
-        return Err(e.into());
-    }
-
-    let Ok(model_str) = CStr::from_ptr(model_id).to_str() else {
-        set_last_error("invalid UTF-8 in model_id");
-        return Err(CoreErrorCode::InvalidParams);
-    };
-    let Ok(prompt_str) = CStr::from_ptr(prompt).to_str() else {
-        set_last_error("invalid UTF-8 in prompt");
-        return Err(CoreErrorCode::InvalidParams);
-    };
-
-    let default_params = CoreInferenceParams::default();
-    let c_params = if params.is_null() {
-        &default_params
+        .map_err(CoreErrorCode::from)?;
+    let model_str = utf8_arg(model_id, "invalid UTF-8 in model_id")?;
+    let prompt_str = utf8_arg(prompt, "invalid UTF-8 in prompt")?;
+    let rust_params = if params.is_null() {
+        params_from_c(&CoreInferenceParams::default())
     } else {
-        &*params
+        params_from_c(&*params)
     };
-    let rust_params = params_from_c(c_params);
 
     // Route through the security-enforcing façade (scan -> engine -> sanitize).
     // No worker is spawned in FFI init, so the old enqueue+await path deadlocked.
@@ -95,6 +80,17 @@ pub(super) unsafe fn infer_checked(
     rt.tokio
         .block_on(async { rt.inner.infer(model_str, prompt_str, &rust_params).await })
         .map_err(CoreErrorCode::from)
+}
+
+/// A non-null C string argument as UTF-8, or `InvalidParams` with `message`.
+///
+/// # Safety
+/// `ptr` must be a valid NUL-terminated C string for the returned lifetime.
+unsafe fn utf8_arg<'a>(ptr: *const c_char, message: &str) -> Result<&'a str, CoreErrorCode> {
+    CStr::from_ptr(ptr).to_str().map_err(|_| {
+        set_last_error(message);
+        CoreErrorCode::InvalidParams
+    })
 }
 
 /// Submit inference request with timeout (blocking).

@@ -4,7 +4,7 @@
 
 use thiserror::Error;
 
-use crate::engine::{FinishReason, InferenceConfig};
+use crate::engine::{FinishReason, GenerationResult, InferenceConfig};
 
 #[derive(Error, Debug)]
 pub enum InferenceError {
@@ -148,6 +148,19 @@ pub struct InferenceResult {
     pub prompt_tokens: Option<usize>,
     /// Why generation stopped, when the backend reported it.
     pub finish_reason: Option<FinishReason>,
+}
+
+impl From<GenerationResult> for InferenceResult {
+    /// A completed generation with the backend's usage facts.
+    fn from(gen: GenerationResult) -> Self {
+        Self {
+            output: gen.text,
+            tokens_generated: gen.tokens_generated as usize,
+            finished: true,
+            prompt_tokens: gen.prompt_tokens.map(|n| n as usize),
+            finish_reason: Some(gen.finish_reason),
+        }
+    }
 }
 
 #[cfg(test)]

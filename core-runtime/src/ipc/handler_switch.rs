@@ -74,13 +74,10 @@ impl IpcHandler {
         if let Some(answer) = not_admitted(self.switch_journal.reserve(request.clone())) {
             return answer;
         }
-        // `validate` accepted the pin; a target pin binds only `to_path`.
-        let pin = request.artifact_pin().ok().flatten();
-        let canonical = self.canonical_preparer();
-        let loader = Arc::clone(&self.model_loader);
-        let prep =
-            crate::models::model_ops::pinned_preparer(canonical, loader, &request.to_path, pin);
-        let switch = cold_switch_request(&request);
+        let (prep, switch) = (
+            self.switch_preparer(&request),
+            cold_switch_request(&request),
+        );
         match spawn_cold_switch(Arc::clone(&self.model_lifecycle), prep, switch) {
             Ok(task) => {
                 let journal = Arc::clone(&self.switch_journal);
@@ -103,6 +100,15 @@ impl IpcHandler {
                 message: "switch status was not retained".into(),
             },
         }
+    }
+
+    /// The canonical preparer, binding the request's artifact-set pin (if
+    /// any, already accepted by `validate`) to the load of `to_path` only.
+    fn switch_preparer(&self, request: &ModelSwitchRequest) -> Arc<dyn Preparer> {
+        let pin = request.artifact_pin().ok().flatten();
+        let loader = Arc::clone(&self.model_loader);
+        let canonical = self.canonical_preparer();
+        crate::models::model_ops::pinned_preparer(canonical, loader, &request.to_path, pin)
     }
 
     /// The canonical admitted loader, one prepared context per worker loop.
