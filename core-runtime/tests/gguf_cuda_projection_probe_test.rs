@@ -21,16 +21,22 @@ fn no_alloc_model_metadata_characterization() {
         .filter(|dev| matches!(dev.device_type, LlamaBackendDeviceType::Gpu))
         .collect();
     assert_eq!(devices.len(), 1, "require exactly one visible discrete GPU");
-    assert!(backend.supports_gpu_offload(), "native GPU offload required");
+    assert!(
+        backend.supports_gpu_offload(),
+        "native GPU offload required"
+    );
     let params = LlamaModelParams::default()
         .with_n_gpu_layers(common::ALL_LAYERS)
         .with_no_alloc(true);
     assert!(params.no_alloc());
     assert!(!params.use_mmap());
-    let model = LlamaModel::load_from_file(&backend, path, &params)
-        .expect("no-alloc model metadata probe");
+    let model =
+        LlamaModel::load_from_file(&backend, path, &params).expect("no-alloc model metadata probe");
     let dims = model_dims(&model);
-    assert!(dims.bounded().is_some(), "fixture must have bounded dimensions");
+    assert!(
+        dims.bounded().is_some(),
+        "fixture must have bounded dimensions"
+    );
     let small = working_memory_estimate(&dims, &ContextShape::new(1024));
     let large = working_memory_estimate(&dims, &ContextShape::new(4_000_000));
     assert!(small > 0 && small < usize::MAX);

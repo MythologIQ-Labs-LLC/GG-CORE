@@ -51,7 +51,10 @@ fn gpu_capability_flag_alone_does_not_prove_local_device() {
 
 /// A CPU-only build must refuse an in-process offload request before any
 /// model file is opened, rather than silently running on the CPU.
-#[cfg(not(any(feature = "gguf-cuda", all(feature = "gguf-metal", target_os = "macos"))))]
+#[cfg(not(any(
+    feature = "gguf-cuda",
+    all(feature = "gguf-metal", target_os = "macos")
+)))]
 #[test]
 fn cpu_only_build_refuses_direct_offload_before_loading() {
     let config = super::super::GgufConfig {
