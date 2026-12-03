@@ -93,6 +93,26 @@ impl GgufGenerator {
         }))
     }
 
+    /// Backend-only unary constrained generation. Like the raw Model API,
+    /// this does not establish authenticated request admission or egress
+    /// safety. The secured caller must retain its model lease, deadline and
+    /// resource guards and validate the post-egress document before delivery.
+    /// No partial document is returned as a successful result.
+    pub(crate) fn generate_structured_unfiltered(
+        &self,
+        prompt: &str,
+        config: &InferenceConfig,
+        contract: &crate::engine::structured::StructuredContract,
+        stop: Option<&(dyn Fn() -> bool + Send + Sync)>,
+    ) -> Result<GenerationResult, InferenceError> {
+        crate::engine::InferenceInput::Text(prompt.to_owned()).validate()?;
+        super::execute_structured::validate_config(config)?;
+        self.with_lease(stop, |inner, ctx| {
+            inner.generate_structured_in(ctx, prompt, config, contract, stop)
+        })?
+        .ok_or_else(super::execute_structured::incomplete)
+    }
+
     pub(super) fn run_stream(
         &self,
         prompt: &str,

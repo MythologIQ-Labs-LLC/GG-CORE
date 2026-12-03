@@ -19,6 +19,7 @@ pub mod worker;
 pub(crate) mod worker_ingress;
 mod worker_pool;
 pub(crate) mod worker_streaming;
+mod worker_structured;
 pub(crate) mod worker_typed;
 #[cfg(test)]
 mod worker_typed_tests;

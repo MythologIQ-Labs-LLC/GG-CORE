@@ -95,7 +95,7 @@ pub(super) async fn execute_request(
 /// backend kept computing after the caller was answered. Both stop conditions
 /// are reported because the handler raises the cancel flag for a deadline
 /// too. Covers the non-streaming path only; no prompt or caller data.
-fn trace_stop_release(
+pub(super) fn trace_stop_release(
     result: &InferResult,
     control: &crate::engine::StopControl,
     queue_id: u64,
@@ -190,7 +190,7 @@ async fn run_blocking(
     })
 }
 
-async fn record_result(
+pub(super) async fn record_result(
     result: &InferResult,
     model_id: &str,
     latency_ms: u64,

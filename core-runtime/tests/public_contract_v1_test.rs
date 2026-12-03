@@ -19,6 +19,8 @@ use gg_core::models::{load_model_dispatch, load_model_dispatch_for_workers};
 use gg_core::{Runtime, RuntimeConfig};
 use serde_json::{json, Value};
 
+#[path = "public_contract_v1/structured.rs"] // #315 structured / tool intent
+mod structured;
 type Dispatch = fn(&Path, &str) -> Result<Arc<dyn Model>, InferenceError>;
 type WorkerDispatch = fn(&Path, &str, usize) -> Result<Arc<dyn Model>, InferenceError>;
 

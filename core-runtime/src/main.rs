@@ -49,6 +49,7 @@ async fn main() -> ExitCode {
             ExitCode::from(run_status(&sp, json).await as u8)
         }
         "infer" => ExitCode::from(runtime_init::run_inference(&args).await as u8),
+        "structured" => ExitCode::from(gg_core::cli::structured_cmd::run(&args[2..]).await as u8),
         "embed" | "classify" => {
             use gg_core::ipc::protocol_typed::TypedTask;
             let task = if command == "embed" {

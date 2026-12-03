@@ -60,6 +60,8 @@
 //!         M::Error { .. } => 33,
 //!         M::SelectionTraceRequest(..) => 34,
 //!         M::SelectionTraceResponse(..) => 35,
+//!         M::StructuredInferenceRequest(..) => 36,
+//!         M::StructuredInferenceResponse(..) => 37,
 //!     }
 //! }
 //! # let _ = kind;
@@ -112,6 +114,8 @@ mod tests {
             M::Error { .. } => 33,
             M::SelectionTraceRequest(..) => 34,
             M::SelectionTraceResponse(..) => 35,
+            M::StructuredInferenceRequest(..) => 36,
+            M::StructuredInferenceResponse(..) => 37,
         }
     }
 
