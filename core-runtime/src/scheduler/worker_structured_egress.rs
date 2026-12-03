@@ -31,6 +31,8 @@ pub(super) fn validate(
         output: result.text,
         tokens_generated: result.tokens_generated as usize,
         finished: true,
+        prompt_tokens: result.prompt_tokens.map(|n| n as usize),
+        finish_reason: Some(result.finish_reason),
     })
 }
 

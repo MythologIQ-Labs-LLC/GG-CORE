@@ -17,6 +17,8 @@ fn result(output: &str, tokens: usize, finished: bool) -> InferenceResult {
         output: output.into(),
         tokens_generated: tokens,
         finished,
+        prompt_tokens: None,
+        finish_reason: None,
     }
 }
 

@@ -186,6 +186,7 @@ impl LlamaBackendInner {
             text,
             tokens_generated: bytes.1 as u32,
             finish_reason: FinishReason::Stop,
+            prompt_tokens: u32::try_from(tokens.len()).ok(),
         })
     }
 
