@@ -68,6 +68,7 @@ spec:
               mountPath: /tmp
             - name: cache
               mountPath: /cache
+          {{- include "gg-core.startupProbe" . | nindent 10 }}
           {{- if .Values.probes.liveness.enabled }}
           livenessProbe:
             exec:
@@ -181,6 +182,7 @@ spec:
               mountPath: /tmp
             - name: cache
               mountPath: /cache
+          {{- include "gg-core.startupProbe" . | nindent 10 }}
           {{- if .Values.probes.liveness.enabled }}
           livenessProbe:
             exec:

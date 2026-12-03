@@ -82,6 +82,14 @@ config:
 
 # Health probes using exec (NO HTTP)
 probes:
+  # Keep slow daemon startup from triggering liveness restarts.
+  # Model readiness remains a separate IPC check.
+  startup:
+    enabled: true
+    initialDelaySeconds: 0
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 60
   liveness:
     enabled: true
     initialDelaySeconds: 30
