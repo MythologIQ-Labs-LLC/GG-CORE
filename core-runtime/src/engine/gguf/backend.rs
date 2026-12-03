@@ -52,7 +52,7 @@ unsafe impl Sync for LlamaBackendInner {}
 /// native loop winds down to its next checkpoint). Initialize once and keep it
 /// for the life of the process; model lifetimes then never depend on each
 /// other's in-flight work.
-fn process_backend() -> Result<&'static LlamaBackend, InferenceError> {
+pub(crate) fn process_backend() -> Result<&'static LlamaBackend, InferenceError> {
     static BACKEND: OnceLock<LlamaBackend> = OnceLock::new();
     static INIT: Mutex<()> = Mutex::new(());
     if let Some(backend) = BACKEND.get() {

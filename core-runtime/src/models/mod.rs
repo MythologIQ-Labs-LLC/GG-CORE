@@ -2,6 +2,7 @@
 //!
 //! Handles model loading, registry tracking, manifest parsing, and hot-swap operations.
 
+pub mod accelerator_observation;
 pub mod artifact_preflight;
 pub mod artifact_set;
 pub mod backend_capabilities;

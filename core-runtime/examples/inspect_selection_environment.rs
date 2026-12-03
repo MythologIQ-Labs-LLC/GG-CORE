@@ -4,13 +4,15 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use gg_core::models::accelerator_observation::AcceleratorObservation;
 use gg_core::models::hardware_observation::HardwareObservation;
 use gg_core::models::integrity::{check_identity_unchanged, hash_file};
 
 fn inspect() -> Result<serde_json::Value, String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.len() != 1 {
-        return Err("usage: inspect_selection_environment RUNTIME_EXECUTABLE".into());
+    let probe_accelerators = args.len() == 2 && args[1] == "--probe-accelerators";
+    if args.len() != 1 && !probe_accelerators {
+        return Err("usage: inspect_selection_environment RUNTIME_EXECUTABLE [--probe-accelerators]".into());
     }
     let executable = Path::new(&args[0]);
     let (digest, identity) = hash_file(executable)
@@ -19,11 +21,13 @@ fn inspect() -> Result<serde_json::Value, String> {
         .map_err(|_| "nominated executable changed during observation")?;
     let observation = HardwareObservation::detect();
     let observation_sha256 = observation.observation_sha256().map_err(|e| e.to_string())?;
+    let accelerator_observation = probe_accelerators.then(AcceleratorObservation::probe);
     Ok(serde_json::json!({
         "schema_version": 1,
         "hardware_observation": observation,
         "hardware_observation_sha256": observation_sha256,
         "nominated_executable_sha256": digest,
+        "accelerator_observation": accelerator_observation,
         "complete_environment_identity": false,
         "complete_runtime_identity": false
     }))

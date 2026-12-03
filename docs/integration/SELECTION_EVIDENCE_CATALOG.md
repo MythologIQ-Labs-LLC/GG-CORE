@@ -31,3 +31,11 @@ cargo run --example inspect_selection_environment -- PATH_TO_PACKAGED_GG_CORE
 ```
 
 The utility emits process-visible CPU architecture, target OS, parallelism, selected usable SIMD features, and the x86-64 CPUID vendor/signature where available, plus SHA-256 of the nominated runtime executable. Its hardware observation digest covers the exact versioned compact JSON observation. It is not a machine serial, and no identifying host name or user information is collected. Virtualized and heterogeneous hardware can expose incomplete or differing CPU facts. Use the output as one input to the reviewed evidence manifests, never directly as environment_sha256 or runtime_sha256: the nominated executable is not proven to be running, native libraries, OS build, driver versions, accelerators and daemon configuration are not included. Both completeness flags are intentionally false. The utility has no daemon connection or selection authority.
+
+## Explicit native accelerator observation
+
+```sh
+cargo run --example inspect_selection_environment --features gguf-cuda -- PATH_TO_PACKAGED_GG_CORE --probe-accelerators
+```
+
+On a supported macOS build use `gguf-metal` instead of `gguf-cuda`. The explicit flag may initialize llama.cpp and GPU drivers in the diagnostic process. Without it, accelerator observation is null and no native probe runs. The report distinguishes a missing compiled GPU path, initialization failure, unsupported offload, no registered GPU, excessive device count and successful observation. It reports only GPU/integrated-GPU device classes and native memory counters, capped at 64 entries. Unknown, zero or inconsistent free-memory reports remain null; no CPU/RPC device is treated as a GPU. An ordinal is not a persistent device ID or CUDA/Metal mapping. Integrated GPU memory may be shared. The sample is not a reservation, workload measurement, driver attestation, proof of device placement, or evidence that the nominated executable actually runs on the accelerator. The serving-qualified flag remains false and the observation is not used in the hardware fingerprint or daemon selection policy.
