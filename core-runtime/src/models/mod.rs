@@ -11,6 +11,7 @@ pub mod capability_snapshot;
 pub mod hardware_profile;
 pub mod manifest;
 pub mod model_selection_policy;
+pub mod selection_evidence;
 pub mod pool;
 pub mod pool_types;
 pub(crate) mod selection_trace;
