@@ -49,3 +49,7 @@ cargo run --example verify_selection_evidence -- catalog.json CATALOG_PIN key.js
 ```
 
 The key JSON has the exact EvidenceKey fields documented above. A lookup requires matching all key fields, plus the independently pinned workload digest and task. The tool returns the matching offline record or fails; it explicitly reports runtime_qualified and execution_authorized as false. No prompt, arbitrary live request, model name, or host quality preference is accepted as a workload attestation. A live applicability check still requires actual input shape, workload semantics, runtime configuration and custody evidence. Quality floors remain host policy, not benchmark identity.
+
+## Coherent live instance observation
+
+The daemon joins engine capability metadata to lifecycle handles while holding the lifecycle index read lock followed by the engine store read lock (the same order as registration/unload). Only the exact lifecycle-owned backend object is attributed to its handle; a direct engine replacement under the same name is omitted. No model lease is cloned, no inference is started, and no identity pointer is exposed. This is a transient observation, not proof of actual backend-consumed bytes, readiness or permission to execute. A global task/target qualification cell cannot qualify an individual model. Per-instance evidence binding still requires independent custody, complete runtime/environment/workload applicability and readiness; stale handles must be rejected at use.

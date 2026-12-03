@@ -214,6 +214,9 @@ pub(crate) use operations::{ModelBackend, ModelSource, OperationGuard};
 #[path = "lifecycle_fence.rs"]
 mod fence;
 
+#[path = "lifecycle_inspection.rs"]
+mod inspection;
+
 #[cfg(test)]
 #[path = "lifecycle_tests.rs"]
 mod tests;

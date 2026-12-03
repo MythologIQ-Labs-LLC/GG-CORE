@@ -75,36 +75,29 @@ pub struct CapabilitySnapshot {
     pub operator: OperatorConstraints,
 }
 
-/// Build the snapshot. Engine models are inspected under one read lock
-/// (synchronous visitor), then joined to lifecycle handles by model id after
-/// that lock is released; a model without a lifecycle handle is omitted.
-/// Known limit: a model unloaded and reloaded under the same id between the
-/// two phases can pair the new handle with the old instance's backend and
-/// tasks. The result is transient and never claims more than either
-/// instance could serve. `paths` means compiled-reachable for the detected
-/// backend type, not a readiness or quality claim.
+/// Build a coherent point-in-time snapshot of lifecycle-owned engine models.
+/// The handle, backend and tasks are observed under the lifecycle and engine
+/// read locks together; mismatched or orphan engine entries are omitted.
+/// The result can become stale immediately after observation. `paths` means
+/// compiled-reachable for the detected backend type, not readiness or quality.
 pub(crate) async fn capability_snapshot(
     lifecycle: &ModelLifecycle,
     engine: &InferenceEngine,
     auth_required: bool,
 ) -> CapabilitySnapshot {
     let compiled = compiled_backend_capabilities();
-    let mut seen = Vec::new();
-    engine
-        .inspect_models(|id, model| seen.push((id.to_string(), backend_of(model), tasks_of(model))))
-        .await;
     let mut loaded = Vec::new();
-    for (model_id, backend, tasks) in seen {
-        if let Some(handle) = lifecycle.get_handle(&model_id).await {
+    lifecycle
+        .inspect_registered_models(engine, |id, handle, model| {
             loaded.push(loaded_entry(
-                model_id,
+                id.to_string(),
                 handle.id(),
-                backend,
-                &tasks,
+                backend_of(model),
+                &tasks_of(model),
                 &compiled,
             ));
-        }
-    }
+        })
+        .await;
     loaded.sort_by(|a, b| a.model_id.cmp(&b.model_id));
     CapabilitySnapshot {
         schema_version: CAPABILITY_SCHEMA_VERSION,

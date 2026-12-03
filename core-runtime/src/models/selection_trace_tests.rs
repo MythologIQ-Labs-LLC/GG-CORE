@@ -74,8 +74,9 @@ fn gguf(id: &str) -> LoadedModelCapability {
 }
 
 #[test]
-fn without_daemon_evidence_every_candidate_is_unqualified_and_refused() {
-    let snap = snapshot(vec![gguf("a"), gguf("b")], Some(1 << 30));
+fn global_path_evidence_does_not_qualify_individual_candidates() {
+    let mut snap = snapshot(vec![gguf("a"), gguf("b")], Some(1 << 30));
+    snap.qualified.push(ServingPath::new(TEXT, ExecutionTarget::Cpu));
     let trace = selection_trace(&snap, &hardware(), &SelectionTraceInput::new(TEXT));
     assert_eq!(trace.assessments.len(), 2);
     for assessment in &trace.assessments {

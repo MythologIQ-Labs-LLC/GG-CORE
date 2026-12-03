@@ -190,3 +190,55 @@ fn existing_ipc_hardware_shape_remains_unchanged_after_profile_integration() {
     assert_eq!(object.get("accelerators"), Some(&serde_json::Value::Null));
     assert!(hardware.logical_cpus >= 1);
 }
+
+#[tokio::test]
+async fn engine_replacement_under_same_id_is_not_attributed_to_old_handle() {
+    let (lc, engine) = rig(None);
+    let old = lc
+        .load(
+            "m".into(),
+            meta("m"),
+            Arc::new(Declares(&[InferenceCapability::TextGeneration])),
+        )
+        .await
+        .unwrap();
+    engine
+        .register_model(
+            "m".into(),
+            crate::models::ModelHandle::new(999),
+            Arc::new(Declares(&[InferenceCapability::Embedding])),
+        )
+        .await;
+    assert_eq!(lc.get_handle("m").await, Some(old));
+    assert!(capability_snapshot(&lc, &engine, true).await.loaded.is_empty());
+}
+
+#[tokio::test]
+async fn reload_observes_the_new_instance_and_handle_together() {
+    let (lc, engine) = rig(None);
+    let old = lc
+        .load(
+            "m".into(),
+            meta("m"),
+            Arc::new(Declares(&[InferenceCapability::TextGeneration])),
+        )
+        .await
+        .unwrap();
+    lc.unload("m").await.unwrap();
+    let new = lc
+        .load(
+            "m".into(),
+            meta("m"),
+            Arc::new(Declares(&[InferenceCapability::Embedding])),
+        )
+        .await
+        .unwrap();
+    assert_ne!(old, new);
+    let snapshot = capability_snapshot(&lc, &engine, true).await;
+    assert_eq!(snapshot.loaded.len(), 1);
+    assert_eq!(snapshot.loaded[0].handle_id, new.id());
+    assert_eq!(
+        snapshot.loaded[0].declared_only_paths,
+        vec![ServingPath::new(InferenceTask::Embedding, ExecutionTarget::Cpu)]
+    );
+}
