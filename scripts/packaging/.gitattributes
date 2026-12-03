@@ -1,0 +1,5 @@
+# Shipped verbatim into offline packages and run on Linux: keep LF on every
+# checkout (a CRLF shell script or unit template breaks bash/systemd).
+*.sh text eol=lf
+*.in text eol=lf
+*.py text eol=lf
