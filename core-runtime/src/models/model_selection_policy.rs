@@ -86,7 +86,24 @@ pub fn plan_model_selection_with_local_limits_and_preference<'a>(
     decision::plan(offers, policy, &compiled, Some(&hardware), preference)
 }
 
-/// Private seam for tests: production always uses its own compiled catalog.
+/// Crate-private seam for the runtime-emitted selection trace (#50).
+///
+/// Production passes the catalog of the daemon's own capability snapshot,
+/// which the snapshot builds in-crate from `compiled_backend_capabilities()`,
+/// so the planner judges against exactly the catalog the trace reports. No
+/// IPC caller can supply a catalog, hardware profile or evidence here.
+pub(crate) fn plan_with_catalog_hardware_and_preference<'a>(
+    offers: &[ModelOffer<'a>],
+    policy: &SelectionPolicy<'_>,
+    compiled: &[RuntimeBackendCapabilities],
+    hardware: &HardwareProfile,
+    preference: DegradedModelPreference,
+) -> ModelSelectionPlan<'a> {
+    decision::plan(offers, policy, compiled, Some(hardware), preference)
+}
+
+/// Private seam for tests. Production callers always pass the in-crate
+/// compiled catalog, directly or through the capability snapshot.
 fn plan_with_compiled_catalog<'a>(
     offers: &[ModelOffer<'a>],
     policy: &SelectionPolicy<'_>,

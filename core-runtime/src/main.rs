@@ -15,6 +15,7 @@ mod version_info;
 
 use std::process::ExitCode;
 
+use gg_core::cli::models_select_cmd as models_select;
 use gg_core::cli::models_switch_cmd as models_switch;
 use gg_core::cli::{get_socket_path, run_health, run_liveness, run_readiness, run_status};
 use gg_core::security::fips_tests;
@@ -206,6 +207,7 @@ async fn run_models_cmd(args: &[String]) -> ExitCode {
             )
         }
         "unload" => run_unload_cmd(args, &sp).await,
+        "select" => ExitCode::from(models_select::run(&args[3..], &sp).await as u8),
         "switch" | "switch-status" => {
             ExitCode::from(models_switch::run(sub, &args[3..], &sp).await as u8)
         }

@@ -182,7 +182,7 @@ impl IpcHandler {
                 let response = IpcMessage::HandshakeAck {
                     session_id: session_token.as_str().to_string(),
                     protocol_version: negotiated_version,
-                    features: vec![super::protocol_typed::TYPED_INFERENCE_FEATURE.to_string()],
+                    features: super::handler_selection::handshake_features(),
                 };
                 Ok((response, Some(session_token)))
             }
@@ -247,6 +247,11 @@ impl IpcHandler {
                 self.require_auth(session).await?; // AUTH REQUIRED (#49)
                 let response = self.handle_capabilities().await;
                 Ok((IpcMessage::CapabilitiesResponse(response), None))
+            }
+
+            IpcMessage::SelectionTraceRequest(request) => {
+                self.require_auth(session).await?; // AUTH REQUIRED; advisory (#50)
+                Ok((self.handle_selection_trace(request).await, None))
             }
 
             IpcMessage::ModelLoadRequest(request) => {
@@ -439,48 +444,5 @@ fn classify_worker_error(msg: &str) -> InferenceErrorCode {
 }
 
 #[cfg(test)]
-mod classify_tests {
-    use super::*;
-
-    #[test]
-    fn context_overflow_is_input_invalid() {
-        for msg in [
-            "Context length exceeded: max 4096, got 5000",
-            "Inference failed: Input validation failed: prompt contains 5000 tokens, \
-             leaving no room in the 4096-token context",
-        ] {
-            assert_eq!(classify_worker_error(msg), InferenceErrorCode::InputInvalid);
-        }
-    }
-
-    #[test]
-    fn other_worker_errors_keep_their_codes() {
-        assert_eq!(
-            classify_worker_error("Queue full: 3/3 pending requests"),
-            InferenceErrorCode::AdmissionRejected
-        );
-        assert_eq!(
-            classify_worker_error("Model not loaded: qwen"),
-            InferenceErrorCode::ModelNotLoaded
-        );
-        assert_eq!(
-            classify_worker_error("Inference failed: Model error: decode: -1"),
-            InferenceErrorCode::ExecutionFailed
-        );
-    }
-
-    #[test]
-    fn stopped_requests_get_explicit_codes() {
-        let cancelled = crate::engine::inference::InferenceError::Cancelled.to_string();
-        assert_eq!(
-            classify_worker_error(&cancelled),
-            InferenceErrorCode::Cancelled
-        );
-        let expired =
-            crate::engine::inference::InferenceError::DeadlineExceeded { timeout_ms: 350 };
-        assert_eq!(
-            classify_worker_error(&expired.to_string()),
-            InferenceErrorCode::DeadlineExceeded
-        );
-    }
-}
+#[path = "handler_classify_tests.rs"]
+mod classify_tests;

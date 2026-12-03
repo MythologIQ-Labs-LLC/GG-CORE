@@ -292,6 +292,44 @@ The snapshot is read-only JSON. `snapshot.schema_version` is the **capability sc
 
 GPU serving is never inferred from detection or build features, and ONNX generation is never inferred from embedding or classification. A client-sent `capabilities_response` is refused with `error{code:400}`, the connection stays open, and nothing is ingested.
 
+**Selection trace (additive in V1, authenticated; #50).** `selection_trace_request` asks the daemon to explain which loaded model it would choose for a task, and why each candidate was refused. The answer is advisory: it never loads, unloads, switches, reserves memory or runs inference, and it is never authority for `models load` or `models switch`. Daemons that support it advertise `selection_trace_v1` in `handshake_ack.features`; clients should check for it before sending the frame.
+
+```json
+// Client → Server (only task is required; unknown fields are refused with 400)
+{ "type": "selection_trace_request", "task": "text_generation",
+  "preference": "fastest_eligible", "require_streaming": false,
+  "allowed_model_ids": ["local-model"], "quality_floor_bps": 0,
+  "max_model_memory_bytes": 4294967296, "max_estimated_total_ms": 30000 }
+
+// Server → Client
+{ "type": "selection_trace_response", "trace": { "schema_version": 1, "advisory": true, ... } }
+```
+
+| Request field | Meaning |
+|---|---|
+| `task` | `text_generation`, `embedding` or `classification` (target is always CPU) |
+| `preference` | `fastest_eligible` (default), `prefer_ready_resident` or `require_ready_resident` |
+| `allowed_model_ids` | Host allow-list, up to 64 ids of 1–256 bytes. Absent: every loaded model that serves the task |
+| `quality_floor_bps` | 0–10000; absent means 0 |
+| `max_model_memory_bytes` | Nonzero; absent means the configured budget, or unlimited without one |
+| `max_estimated_total_ms` | Nonzero; absent means unlimited |
+
+The request carries host policy only. Every candidate is built from the daemon's own capability snapshot, so a client cannot supply quality, latency, custody or readiness evidence. Because no trusted evidence registry exists yet, every candidate is currently refused as `unqualified` and the action is a refusal. That is the truthful answer, not an error.
+
+| Trace field | Meaning |
+|---|---|
+| `schema_version` | Trace schema version (1), not the IPC protocol version |
+| `advisory` | Always `true` |
+| `task`, `target`, `preference` | The inputs the plan used (`target` is `cpu`) |
+| `cooldown_evaluated` | Always `false`: switch cooldown is not consulted |
+| `evidence_source` | `daemon_capability_snapshot` |
+| `hardware` | `logical_cpus` and the `cpu`/`cuda`/`metal` target availability only. Live budget headroom and the CPU architecture are never reported |
+| `excluded` | Loaded models that never reached the planner, with `reason` `unknown_backend` or `task_not_served` |
+| `assessments` | One per candidate: `model_id`, `refusal` (or `null`), `estimated_total_ms` |
+| `action` | The planner's action. With the trace's fixed policy it is always `{ "refuse": "<reason>" }` |
+
+Unauthenticated callers get `error{code:401}` before any validation, and the connection closes. Invalid policy on an authenticated session gets `error{code:400}` and the connection stays open. A client-sent `selection_trace_response` is refused with `error{code:400}`, and nothing is ingested. When a future evidence registry lets candidates reach the memory-headroom checks, the `over_hardware_headroom` and `hardware_headroom_unknown` refusals would reveal shared-budget occupancy. That disclosure must be re-reviewed before such a registry ships.
+
 **Operator serialization and source recording.**
 - **One operation at a time:** loads and unloads are serialized with the daemon's other model mutations: startup preload and the authenticated cold-switch coordinator (development branch only; not release-qualified).
 - **Busy error:** a request that cannot start within 30 s answers `success: false` with `error: "model operation busy: another load, unload or switch is in progress"`. Retry later.
