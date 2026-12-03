@@ -289,7 +289,7 @@ mod metal_impl {
         pub fn new(device: &Device, size: usize) -> Result<Self, MetalError> {
             let buffer = device.new_buffer(size as u64, MTLResourceOptions::StorageModeShared);
 
-            if buffer.length() != size {
+            if buffer.length() != size as u64 {
                 return Err(MetalError::AllocationFailed(format!(
                     "Requested {} bytes, got {} bytes",
                     size,
