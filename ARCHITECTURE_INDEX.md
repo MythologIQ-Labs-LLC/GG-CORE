@@ -37,3 +37,5 @@ GG-CORE is a **standalone, upstream local inference runtime**. CoreForge is one 
 - Distinguish **implemented**, **tested**, **packaged**, **installed**, and **released**. Do not upgrade a claim simply because a PR merged.
 - Preserve historical records with their dates and exact tested identities; clearly mark superseded plans instead of retroactively presenting them as current.
 - GG-CORE must not depend on CoreForge for its own functionality. Any CoreForge-specific lifecycle, UI, or installer design belongs downstream; upstream IPC and library contracts belong here.
+
+Native GGUF accelerator build candidates: see [Backend Capability Contract](docs/integration/V1_BACKEND_CAPABILITY_CONTRACT.md) and [build matrix](README.md#build-matrix). Compiled CUDA/Metal paths do not establish installed or qualified GPU support.

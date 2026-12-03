@@ -93,3 +93,23 @@ admission, lifecycle, identity and readiness checks.
 Existing SelectionPolicy fields, existing default selection calls, and the
 authenticated IPC schema are unchanged. A stable Rust/IPC contract and
 installed model-source evidence still require #112 and #50 acceptance.
+
+## Native accelerator compile-path candidate (PR #216, not release-qualified)
+
+The historical CPU-only statements above describe the earlier `main` snapshot. Draft [PR #216](https://github.com/MythologIQ-Labs-LLC/GG-CORE/pull/216) adds optional `gguf-cuda` and `gguf-metal` features that compile llama.cpp **inference backends**, unlike the older `cuda`/`metal` device-management features. The daemon forwards an explicit `GG_CORE_N_GPU_LAYERS` count to the native GGUF model loader; zero remains the CPU default. A nonzero count on an unsupported build/platform is refused instead of silently ignored.
+
+`compiled_backend_capabilities()` reports a **GGUF text-generation/CUDA** compile path only when `gguf-cuda` is enabled and a **GGUF text-generation/Metal** compile path only under `gguf-metal` on macOS. It always reports GGUF CPU generation when GGUF is compiled and does not fabricate ONNX GPU execution. Its `qualified_paths` stays **empty** for every build, including GPU-enabled builds.
+
+The compiled path is a capability of the binary's *code graph*, **not** evidence of a present NVIDIA/Apple GPU, compatible driver, successful kernel execution, installed-model offload, or release support. The runtime's `hardware.accelerators` remains unknown until measured, and the loaded-model snapshot does not claim GPU use from a configured layer count. Native CUDA/Metal acceptance must record model/binary hashes, GPU utilization, VRAM, correct output, streaming, cancel/drop, memory reclamation, fallback/refusal and standalone packaging. In particular P0 [#219](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/219) must be resolved before any stream/offload release claim.
+
+Any consumer may inspect compiled paths, but a selector still must refuse a target with no **independently verified model+hardware+task** support evidence, irrespective of the compiled feature flag. No global qualification or model-routing approval is implied by this PR.
+
+## 2026-11-25: owner-budget hardware evidence after PR #295 (#50)
+
+HardwareProfile::detect_with_limits(Some(&limits)) observes the shared ResourceLimits counter used for resident model weights and request working-memory reservations. It reports max_total_memory - current_memory as available configured admission budget, NOT physically free RAM. It is an advisory point-in-time snapshot and is not a load or reroute permit. The canonical reserve_resident and working-memory admission remain authoritative. With no configured limits headroom stays unknown. CUDA/Metal and VRAM remain unknown.
+
+plan_model_selection_with_local_limits is an opt-in library-only proposal helper that uses this locally read budget and preserves all host allowlists, qualification, custody, task and final admission checks. Its values may be stale immediately due to concurrency. No execution, switching or network behavior is added.
+
+The existing authenticated capability snapshot still serializes precisely hardware: { logical_cpus, accelerators } in its previous schema. Its CPU detector reuses the local HardwareProfile source, but there are NO new IPC keys or public Rust shape changes. Publishing richer data externally remains gated by issue #112 compatibility review. Physical RAM/VRAM measurement, true GPU qualification, measured model quality, safe cold switching and native installed acceptance remain open.
+
+C2 reconciliation: GPU context admission applies at native context creation for each prepared pool slot and refill, not at request execution. Device capacity samples and post-weight checks do not establish a safe pre-weight allocation bound. The native GPU paths remain experimental candidates pending that bound, actual runtime measurements and acceptance. No qualified-path claim.
