@@ -3,14 +3,17 @@
 
 //! Python Runtime class wrapping the Rust runtime
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 use tokio::runtime::Runtime as TokioRuntime;
 
-use super::exceptions::{core_error, AuthenticationError};
+use super::exceptions::{core_error, AuthenticationError, InferenceError};
 use super::session::{AsyncSession, Session};
-use crate::ipc::SessionToken;
+use super::typed;
+use crate::engine::{InferenceCapability, InferenceInput, InferenceOutput};
+use crate::ipc::{AuthError, SessionToken};
 use crate::Runtime as CoreRuntime;
 
 /// Main runtime entry point for GG-CORE
@@ -26,6 +29,8 @@ pub struct Runtime {
     inner: Arc<CoreRuntime>,
     tokio: Arc<TokioRuntime>,
     auth_token: String,
+    /// Session reused by `embed`/`classify` (authenticated on first use).
+    typed_session: Mutex<Option<SessionToken>>,
 }
 
 #[pymethods]
@@ -70,6 +75,7 @@ impl Runtime {
             inner: Arc::new(inner),
             tokio: Arc::new(tokio),
             auth_token: auth_token.to_string(),
+            typed_session: Mutex::new(None),
         })
     }
 
@@ -116,6 +122,53 @@ impl Runtime {
         })
     }
 
+    /// Embed text through the secure typed inference path.
+    ///
+    /// Args:
+    ///     model_id: Loaded embedding model identifier
+    ///     text: A str (returns list[float]) or a list/tuple of 1..=32 str
+    ///         (returns list[list[float]], one row per input, in order).
+    ///         Each text must be non-empty and at most 65536 UTF-8 bytes.
+    ///     timeout_ms: Optional deadline in milliseconds (must be > 0)
+    ///
+    /// Raises:
+    ///     InferenceError: validation, security rejection, unknown model,
+    ///         unsupported task, timeout or execution failure
+    ///     TypeError: text is not a str or a list/tuple of str
+    #[pyo3(signature = (model_id, text, timeout_ms=None))]
+    fn embed(
+        &self,
+        py: Python<'_>,
+        model_id: &str,
+        text: &Bound<'_, PyAny>,
+        timeout_ms: Option<u64>,
+    ) -> PyResult<Py<PyAny>> {
+        let input = typed::input_from_py(text)?;
+        let output = self.run_typed(model_id, input, InferenceCapability::Embedding, timeout_ms)?;
+        let value = typed::embedding_value(output).map_err(InferenceError::new_err)?;
+        typed::embedding_to_py(py, value)
+    }
+
+    /// Classify one text through the secure typed inference path.
+    ///
+    /// Returns:
+    ///     dict with "label" (str), "confidence" (float in [0, 1]) and
+    ///     "all_labels" (list of (label, confidence) tuples, highest first)
+    #[pyo3(signature = (model_id, text, timeout_ms=None))]
+    fn classify<'py>(
+        &self,
+        py: Python<'py>,
+        model_id: &str,
+        text: &str,
+        timeout_ms: Option<u64>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let input = typed::text_input(text)?;
+        let capability = InferenceCapability::TextClassification;
+        let output = self.run_typed(model_id, input, capability, timeout_ms)?;
+        let value = typed::classification_value(output).map_err(InferenceError::new_err)?;
+        typed::classification_to_py(py, value)
+    }
+
     /// Get runtime version
     #[staticmethod]
     fn version() -> &'static str {
@@ -135,6 +188,47 @@ impl Runtime {
                     .await
             })
             .map_err(|e| AuthenticationError::new_err(e.to_string()))
+    }
+
+    /// Session for typed calls: authenticated once and reused while valid;
+    /// re-authenticated only when expired or missing. Rate-limit and other
+    /// auth failures propagate (a fresh session never bypasses them).
+    fn typed_token(&self) -> PyResult<SessionToken> {
+        let mut slot = self
+            .typed_session
+            .lock()
+            .map_err(|_| core_error("typed session lock poisoned"))?;
+        if let Some(token) = slot.as_ref() {
+            match self
+                .tokio
+                .block_on(self.inner.ipc_handler.auth.validate(token))
+            {
+                Ok(()) => return Ok(token.clone()),
+                Err(AuthError::SessionExpired | AuthError::SessionNotFound) => {}
+                Err(e) => return Err(AuthenticationError::new_err(e.to_string())),
+            }
+        }
+        let token = self.authenticate()?;
+        *slot = Some(token.clone());
+        Ok(token)
+    }
+
+    /// Validated session, then the secure typed façade (validation, ingress
+    /// scan, admission, engine, egress). The model is never called directly.
+    fn run_typed(
+        &self,
+        model_id: &str,
+        input: InferenceInput,
+        capability: InferenceCapability,
+        timeout_ms: Option<u64>,
+    ) -> PyResult<InferenceOutput> {
+        self.typed_token()?;
+        self.tokio
+            .block_on(
+                self.inner
+                    .infer_typed(model_id, input, capability, timeout_ms),
+            )
+            .map_err(PyErr::from)
     }
 
     /// Get reference to inner runtime (for session use)

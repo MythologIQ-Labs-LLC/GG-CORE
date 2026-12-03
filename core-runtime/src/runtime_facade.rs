@@ -29,6 +29,10 @@ use tokio::sync::Mutex;
 /// text. Matches the worker's rejection string (`scheduler/worker.rs`).
 const REJECTION_MESSAGE: &str = "request rejected by security policy";
 
+// Typed (embedding/classification) façade entry (#171), Section 4 sidecar.
+#[path = "runtime_facade_typed.rs"]
+mod typed;
+
 /// Build a SmartLoader callback that validates paths and registers
 /// models in the given registry, producing globally unique handles.
 pub(crate) fn build_loader_callback(
