@@ -22,6 +22,14 @@ assert_count() {
     fi
 }
 
+# Every pair of rendered Deployments must have disjoint Pod selectors (#164).
+assert_disjoint() {
+    python3 "$(dirname "$0")/helm_selector_overlap.py" "$tmp/$1.yaml" >/dev/null || {
+        echo "$1: overlapping Deployment selectors" >&2
+        exit 1
+    }
+}
+
 assert_contains() {
     local file="$1" needle="$2"
     grep -Fq "$needle" "$tmp/$file.yaml" || {
@@ -46,6 +54,11 @@ assert_hardened() {
 helm lint "$chart"
 render default
 assert_hardened default 1
+assert_disjoint default
+# Upgrade compatibility: the default Deployment keeps its immutable selector.
+assert_count default '^  selector:$' 1
+assert_count default '^      app.kubernetes.io/name: gg-core$' 1
+assert_count default '^      app.kubernetes.io/instance: gg-core$' 1
 assert_count default '^kind: NetworkPolicy$' 1
 assert_count default '^kind: Role$' 0
 assert_count default '^kind: RoleBinding$' 0
@@ -74,15 +87,25 @@ fi
 
 render canary --set canary.enabled=true \
     --set-string canary.canary.version=source-test
-assert_hardened canary 3
+assert_hardened canary 2
+assert_disjoint canary
 assert_count canary '^kind: NetworkPolicy$' 1
-assert_count canary '^      automountServiceAccountToken: false$' 3
+assert_count canary '^      automountServiceAccountToken: false$' 2
 render bluegreen --set bluegreen.enabled=true \
     --set-string bluegreen.blue.version=source-test-blue \
     --set-string bluegreen.green.version=source-test-green
-assert_hardened bluegreen 3
+assert_hardened bluegreen 2
+assert_disjoint bluegreen
 assert_count bluegreen '^kind: NetworkPolicy$' 1
-assert_count bluegreen '^      automountServiceAccountToken: false$' 3
+assert_count bluegreen '^      automountServiceAccountToken: false$' 2
+if helm template gg-core "$chart" --namespace gg-core \
+    --set canary.enabled=true --set-string canary.canary.version=source-test \
+    --set bluegreen.enabled=true --set-string bluegreen.blue.version=source-test-blue \
+    --set-string bluegreen.green.version=source-test-green > "$tmp/both.yaml" 2>"$tmp/both.err"; then
+    echo "canary and bluegreen together must fail Helm rendering" >&2
+    exit 1
+fi
+grep -Fq 'mutually exclusive' "$tmp/both.err"
 
 render monitoring --set monitoring.grafana.dashboard.enabled=true \
     --set monitoring.prometheus.rules.enabled=true
@@ -101,10 +124,11 @@ assert_count gpu '^              memory: 4Gi$' 1
 assert_count default 'nvidia\.com/gpu:' 0
 render gpu_canary --set gpu.enabled=true --set gpu.count=2 \
     --set canary.enabled=true --set-string canary.canary.version=source-test
-assert_count gpu_canary '^            limits:$' 3
-assert_count gpu_canary '^              nvidia\.com/gpu: "?2"?$' 3
-assert_count gpu_canary '^              cpu: "?2"?$' 3
-assert_count gpu_canary '^              memory: 4Gi$' 3
+assert_count gpu_canary '^            limits:$' 2
+assert_count gpu_canary '^              nvidia\.com/gpu: "?2"?$' 2
+assert_count gpu_canary '^              cpu: "?2"?$' 2
+assert_count gpu_canary '^              memory: 4Gi$' 2
+assert_disjoint gpu_canary
 render gpu_bluegreen --set gpu.enabled=true --set gpu.count=2 \
     --set bluegreen.enabled=true --set-string bluegreen.blue.version=source-test-blue \
     --set-string bluegreen.green.version=source-test-green \
@@ -112,14 +136,15 @@ render gpu_bluegreen --set gpu.enabled=true --set gpu.count=2 \
     --set-string bluegreen.blue.resources.limits.memory=6Gi \
     --set-string bluegreen.green.resources.limits.cpu=4 \
     --set-string bluegreen.green.resources.limits.memory=8Gi
-assert_count gpu_bluegreen '^            limits:$' 3
-assert_count gpu_bluegreen '^              nvidia\.com/gpu: "?2"?$' 3
-assert_count gpu_bluegreen '^              cpu: "?2"?$' 1
+assert_count gpu_bluegreen '^            limits:$' 2
+assert_count gpu_bluegreen '^              nvidia\.com/gpu: "?2"?$' 2
+assert_count gpu_bluegreen '^              cpu: "?2"?$' 0
 assert_count gpu_bluegreen '^              cpu: "?3"?$' 1
 assert_count gpu_bluegreen '^              cpu: "?4"?$' 1
-assert_count gpu_bluegreen '^              memory: 4Gi$' 1
+assert_count gpu_bluegreen '^              memory: 4Gi$' 0
 assert_count gpu_bluegreen '^              memory: 6Gi$' 1
 assert_count gpu_bluegreen '^              memory: 8Gi$' 1
+assert_disjoint gpu_bluegreen
 for field in limits requests; do
     if helm template gg-core "$chart" --namespace gg-core \
         --set gpu.enabled=true --set gpu.count=2 \

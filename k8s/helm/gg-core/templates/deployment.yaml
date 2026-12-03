@@ -1,3 +1,14 @@
+{{- /*
+Rollout modes are mutually exclusive, and the default Deployment renders only
+when neither is enabled. Its selector (selectorLabels only) is a subset of the
+canary/stable/blue/green Pod labels, so rendering it beside them made the
+controllers select each other's Pods (#164). Selectors are unchanged: the
+default-mode Deployment is byte-identical; enabling a rollout mode removes it.
+*/}}
+{{- if and .Values.canary.enabled .Values.bluegreen.enabled }}
+{{- fail "canary.enabled and bluegreen.enabled are mutually exclusive" }}
+{{- end }}
+{{- if not (or .Values.canary.enabled .Values.bluegreen.enabled) }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -121,3 +132,4 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+{{- end }}

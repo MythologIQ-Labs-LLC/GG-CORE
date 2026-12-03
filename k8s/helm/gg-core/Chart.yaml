@@ -2,7 +2,7 @@ apiVersion: v2
 name: gg-core
 description: GG-CORE - Greatest Good - Contained Offline Restricted Execution runtime for AI inference
 type: application
-version: 0.8.1
+version: 0.9.0
 appVersion: "0.8.1"
 keywords:
   - ai
