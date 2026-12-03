@@ -47,9 +47,7 @@ def typed_onnx(journey):
     load(journey, onnx, "onnx")
     require_embedding(journey, onnx["id"], onnx["dimensions"])
     out = cli.invoke(journey.binary, journey.env, ["embed", "--model", onnx["id"], "--stdin"],
-                     timeout=180, stdin_bytes="line one
-line two
-".encode())
+                     timeout=180, stdin_bytes=b"line one\nline two\n")
     reply = json.loads(out.stdout) if out.returncode == 0 else {}
     if reply.get("dimensions") != onnx["dimensions"]:
         raise JourneyError("stdin-embedding-shape")
