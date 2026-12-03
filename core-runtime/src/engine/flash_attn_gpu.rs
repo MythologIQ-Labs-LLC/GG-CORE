@@ -138,7 +138,7 @@ pub type f16 = half::f16;
 #[cfg(feature = "cuda")]
 pub mod cuda_impl {
     use super::*;
-    use crate::engine::cuda::{CudaDevice, CudaError, CudaMemoryBuffer};
+    use crate::engine::cuda::{CudaDevice, CudaMemoryBuffer};
     use std::sync::Arc;
 
     /// CUDA Flash Attention Kernel
