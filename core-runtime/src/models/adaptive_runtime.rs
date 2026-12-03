@@ -1,0 +1,91 @@
+//! Daemon entry for adaptive tier selection (#50 gap 6). Off by default:
+//! nothing starts unless `GG_CORE_ADAPTIVE_POLICY` names a valid policy file
+//! that sets `"enabled": true`. Called once at serve startup; the evaluation
+//! loop stops when the given token is cancelled. There is no IPC surface
+//! (status is logged on target `gg_core::adaptive`).
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+
+use super::adaptive_executor::{adaptive_step, AdaptiveContext, ExecutorState};
+use super::adaptive_policy::{load_adaptive_policy_from_env, AdaptivePolicyError};
+use super::backend_capabilities::compiled_backend_capabilities;
+use super::environment_identity::cached_environment_sha256;
+use super::runtime_identity::cached_runtime_sha256;
+use super::transition::CanonicalPreparer;
+use super::{ModelLifecycle, ModelLoader};
+use crate::engine::InferenceEngine;
+use crate::memory::ResourceLimits;
+use crate::scheduler::RequestQueue;
+
+/// Load the operator policy and, when enabled, start the evaluation loop.
+/// An invalid policy is an error (fail loud); unset or disabled is `None`.
+pub fn start_from_env(
+    loader: &Arc<ModelLoader>,
+    lifecycle: &Arc<ModelLifecycle>,
+    engine: &Arc<InferenceEngine>,
+    queue: &Arc<RequestQueue>,
+    shutdown: CancellationToken,
+) -> Result<Option<JoinHandle<()>>, AdaptivePolicyError> {
+    let Some(loaded) = load_adaptive_policy_from_env(loader)? else {
+        return Ok(None);
+    };
+    if !loaded.policy.enabled {
+        tracing::info!(target: "gg_core::adaptive", "adaptive policy loaded but disabled");
+        return Ok(None);
+    }
+    let preparer = Arc::new(CanonicalPreparer {
+        loader: Arc::clone(loader),
+        workers: ResourceLimits::worker_loops(lifecycle.resource_limits()),
+    });
+    let ctx = AdaptiveContext {
+        loaded,
+        lifecycle: Arc::clone(lifecycle),
+        engine: Arc::clone(engine),
+        preparer,
+        compiled: compiled_backend_capabilities(),
+        runtime_sha256: cached_runtime_sha256().map(str::to_string),
+        environment_sha256: cached_environment_sha256().map(str::to_string),
+    };
+    tracing::info!(target: "gg_core::adaptive", "adaptive tier selection enabled");
+    Ok(Some(tokio::spawn(run_loop(
+        ctx,
+        Arc::clone(queue),
+        shutdown,
+    ))))
+}
+
+impl crate::Runtime {
+    /// [`start_from_env`] over this runtime's loader, lifecycle, engine and
+    /// scheduler queue (the serve path; call before moving any field out).
+    pub fn start_adaptive(
+        &self,
+        shutdown: CancellationToken,
+    ) -> Result<Option<JoinHandle<()>>, AdaptivePolicyError> {
+        start_from_env(
+            &self.model_loader,
+            &self.model_lifecycle,
+            &self.inference_engine,
+            &self.request_queue,
+            shutdown,
+        )
+    }
+}
+
+async fn run_loop(ctx: AdaptiveContext, queue: Arc<RequestQueue>, shutdown: CancellationToken) {
+    let mut state = ExecutorState::new(Instant::now());
+    let mut tick = tokio::time::interval(ctx.loaded.policy.evaluate_every());
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            () = shutdown.cancelled() => return,
+            _ = tick.tick() => {}
+        }
+        let depth = queue.len().await;
+        let outcome = adaptive_step(&ctx, &mut state, depth, Instant::now()).await;
+        tracing::debug!(target: "gg_core::adaptive", ?outcome, queue_depth = depth, "adaptive evaluation");
+    }
+}

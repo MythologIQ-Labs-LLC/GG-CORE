@@ -16,8 +16,9 @@
 //! Disclosure: the trace reports only hardware facts already disclosed by
 //! the capability snapshot plus constant target availability; it never
 //! emits live budget headroom or the CPU architecture. It adds the runtime
-//! executable digest (a build identity, cached at boot) and a per-candidate
-//! custody boolean; never a model path or model digest.
+//! executable and environment digests (cached at boot; the environment's
+//! facts themselves are never emitted) and a per-candidate custody boolean;
+//! never a model path or model digest.
 
 use serde::Serialize;
 
@@ -111,6 +112,8 @@ pub struct SelectionTrace<'s> {
     /// SHA-256 of the daemon executable (`runtime_identity`), set by the
     /// handler; `None` when unavailable or not computed.
     pub runtime_sha256: Option<&'static str>,
+    /// `environment_identity` digest cached at boot; `None` when not computed.
+    pub environment_sha256: Option<&'static str>,
     pub hardware: TraceHardware,
     pub excluded: Vec<TraceExclusion<'s>>,
     pub assessments: Vec<CandidateAssessment<'s>>,
@@ -135,6 +138,7 @@ pub(crate) fn selection_trace<'s>(
         cooldown_evaluated: false,
         evidence_source: EVIDENCE_SOURCE,
         runtime_sha256: None,
+        environment_sha256: None,
         hardware: trace_hardware(snapshot, hardware),
         excluded,
         assessments: plan.assessments,

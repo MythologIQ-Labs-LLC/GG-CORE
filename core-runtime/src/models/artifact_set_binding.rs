@@ -1,6 +1,6 @@
 //! Bind a verified artifact-set pin to the bytes an operator load used (#50).
 //!
-//! `ModelSource::artifact_set_sha256` may be set only from here: the pinned
+//! `ModelSource::artifact_set` may be set only from here: the pinned
 //! inventory is verified with the daemon's own [`ModelLoader`] (the same
 //! `base_path` confinement as the load), and its single weights entry must
 //! name exactly the loaded relative path and the digest recorded at load.
@@ -10,11 +10,15 @@
 //!
 //! Not yet called by the operator load: carrying a pinned inventory on the
 //! load request is an IPC protocol change deferred to a later increment.
+//! Recovery re-verifies a binding the original source carried
+//! (`CanonicalPreparer::rebind_artifact_set`).
 
 #![cfg_attr(not(test), allow(dead_code))]
 
 use super::{verify_inventory, ArtifactSetError, AssetRole, ModelLoader};
-use crate::models::lifecycle::ModelSource;
+use std::sync::Arc;
+
+use crate::models::lifecycle::{ArtifactSetBinding, ModelSource};
 
 /// The manifest digest when `manifest_bytes` (pinned by `expected_sha256`)
 /// verifies and its only weights entry is exactly `source`'s path + digest.
@@ -49,7 +53,10 @@ impl ModelSource {
         expected_sha256: &str,
     ) -> Result<(), ArtifactSetError> {
         let bound = bind_artifact_set(loader, manifest_bytes, expected_sha256, self);
-        self.artifact_set_sha256 = bound.as_ref().ok().cloned();
+        self.artifact_set = bound.as_ref().ok().map(|sha256| ArtifactSetBinding {
+            sha256: sha256.clone(),
+            manifest: Arc::from(manifest_bytes),
+        });
         bound.map(|_| ())
     }
 }

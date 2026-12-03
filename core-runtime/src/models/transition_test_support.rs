@@ -145,7 +145,7 @@ impl Preparer for Fake {
             relative_path: path.into(),
             sha256: t.sha.clone(),
             backend: t.backend,
-            artifact_set_sha256: None,
+            artifact_set: None,
         };
         Ok((PreparedModel::for_test(&id, model, guard), source))
     }
@@ -219,6 +219,7 @@ pub(super) fn request(
         // Mechanics tests of the former baseline; operator-path tests use
         // `ColdSwitchRequest::operator` (drain before unload).
         policy: ReleasePolicy::UnloadThenWait,
+        expected_to_sha256: None,
     }
 }
 

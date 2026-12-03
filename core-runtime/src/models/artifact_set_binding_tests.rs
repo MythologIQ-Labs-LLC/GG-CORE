@@ -40,7 +40,7 @@ fn source(path: &str, bytes: &[u8]) -> ModelSource {
         relative_path: path.into(),
         sha256: digest_of(bytes),
         backend: ModelBackend::Gguf,
-        artifact_set_sha256: None,
+        artifact_set: None,
     }
 }
 
@@ -62,7 +62,14 @@ fn set_naming_exactly_the_loaded_weights_binds() {
     let mut src = source("models/w.gguf", WEIGHTS);
     src.bind_artifact_set(&loader, &bytes, &digest_of(&bytes))
         .expect("binds");
-    assert_eq!(src.artifact_set_sha256, Some(digest_of(&bytes)));
+    let expected = digest_of(&bytes);
+    assert_eq!(src.artifact_set_sha256(), Some(expected.as_str()));
+    let binding = src.artifact_set.as_ref().expect("bound");
+    assert_eq!(
+        &binding.manifest[..],
+        &bytes[..],
+        "manifest kept for recovery"
+    );
 }
 
 #[test]
@@ -71,10 +78,13 @@ fn set_verified_for_other_bytes_than_the_load_does_not_bind() {
     let (_dir, loader) = staged();
     let bytes = full_set();
     let mut src = source("models/w.gguf", b"the bytes that were loaded");
-    src.artifact_set_sha256 = Some("stale".into());
+    src.artifact_set = Some(ArtifactSetBinding {
+        sha256: "stale".into(),
+        manifest: Arc::from(&b"{}"[..]),
+    });
     let refused = src.bind_artifact_set(&loader, &bytes, &digest_of(&bytes));
     assert_eq!(refused, Err(ArtifactSetError::WeightsNotBound));
-    assert_eq!(src.artifact_set_sha256, None, "cleared, fail closed");
+    assert_eq!(src.artifact_set, None, "cleared, fail closed");
 }
 
 #[test]
@@ -122,5 +132,5 @@ fn unverifiable_set_does_not_bind() {
         src.bind_artifact_set(&loader, &bytes, &digest_of(&bytes)),
         Err(ArtifactSetError::AssetUnavailable(1))
     );
-    assert_eq!(src.artifact_set_sha256, None);
+    assert_eq!(src.artifact_set, None);
 }

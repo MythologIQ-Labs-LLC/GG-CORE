@@ -3,6 +3,10 @@
 //! Handles model loading, registry tracking, manifest parsing, and hot-swap operations.
 
 pub mod accelerator_observation;
+pub(crate) mod adaptive_controller;
+pub(crate) mod adaptive_executor;
+pub mod adaptive_policy;
+pub mod adaptive_runtime;
 pub mod artifact_preflight;
 pub mod artifact_set;
 pub mod backend_capabilities;
@@ -10,6 +14,7 @@ pub mod backend_dispatch;
 pub mod backend_eligibility;
 pub mod backend_selection;
 pub mod capability_snapshot;
+pub mod environment_identity;
 pub mod hardware_observation;
 pub mod hardware_profile;
 pub mod manifest;
@@ -18,6 +23,7 @@ pub mod pool;
 pub mod pool_types;
 pub mod runtime_identity;
 pub mod selection_evidence;
+pub mod selection_live_evidence;
 pub(crate) mod selection_trace;
 pub mod selection_workload;
 pub mod smart_loader;
@@ -30,8 +36,12 @@ pub mod tier_synergy;
 #[cfg(feature = "advanced")]
 pub mod tier_synergy_speculative;
 
+#[cfg(test)]
+pub(crate) mod adaptive_test_fixtures;
 mod containment;
 mod drain;
+#[cfg(test)]
+pub(crate) mod evidence_test_fixtures;
 pub mod integrity;
 pub mod lifecycle;
 mod loader;

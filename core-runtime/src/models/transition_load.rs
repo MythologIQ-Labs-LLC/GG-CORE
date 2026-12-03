@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::task::spawn_blocking;
 
 use super::{Preparer, TargetProfile};
-use crate::models::lifecycle::{ModelLifecycle, ModelSource};
+use crate::models::lifecycle::{ArtifactSetBinding, ModelLifecycle, ModelSource};
 use crate::models::model_ops::{register_prepared, LoadedModel, ModelOpError, PreparedModel};
 use crate::models::registry::ModelHandle;
 
@@ -32,7 +32,7 @@ pub(crate) async fn load_operated(
         .begin_operation_within(wait)
         .await
         .ok_or(ModelOpError::Busy)?;
-    let (prepared, source) = prepare_blocking(lifecycle, prep, path, id, None).await?;
+    let (prepared, source) = prepare_blocking(lifecycle, prep, path, id, None, None).await?;
     let loaded = register_prepared(lifecycle, prepared).await?;
     let handle = ModelHandle::new(loaded.handle_id);
     lifecycle.record_source(handle, source).await;
@@ -48,7 +48,20 @@ pub(super) async fn load_checked(
     path: &str,
     id: &str,
 ) -> Result<(ModelHandle, TargetProfile), LoadFailure> {
-    let (prepared, source) = prepare(lifecycle, prep, path, id, None)
+    load_checked_expecting(lifecycle, prep, path, id, None).await
+}
+
+/// [`load_checked`] that refuses, before any backend reads them, bytes whose
+/// digest differs from `expected_sha256` (an operator-pinned target).
+pub(super) async fn load_checked_expecting(
+    lifecycle: &Arc<ModelLifecycle>,
+    prep: &Arc<dyn Preparer>,
+    path: &str,
+    id: &str,
+    expected_sha256: Option<&str>,
+) -> Result<(ModelHandle, TargetProfile), LoadFailure> {
+    let expected = expected_sha256.map(str::to_string);
+    let (prepared, source) = prepare(lifecycle, prep, path, id, expected, None)
         .await
         .map_err(LoadFailure::Unregistered)?;
     let model = Arc::clone(&prepared.model);
@@ -74,16 +87,27 @@ pub(super) async fn load_checked(
 }
 
 /// The preparer's canonical load, off the async runtime (string errors).
+/// With `rebind`, a pinned artifact set the earlier source carried is
+/// re-verified against the reloaded source (recovery); a refusal drops the
+/// binding (fail closed) but not the reload, whose bytes are digest-checked.
 pub(super) async fn prepare(
     lifecycle: &ModelLifecycle,
     prep: &Arc<dyn Preparer>,
     path: &str,
     id: &str,
     expected_sha256: Option<String>,
+    rebind: Option<ArtifactSetBinding>,
 ) -> Result<(PreparedModel, ModelSource), String> {
-    prepare_blocking(lifecycle, prep, path, Some(id.into()), expected_sha256)
-        .await
-        .map_err(|e| e.to_string())
+    prepare_blocking(
+        lifecycle,
+        prep,
+        path,
+        Some(id.into()),
+        expected_sha256,
+        rebind,
+    )
+    .await
+    .map_err(|e| e.to_string())
 }
 
 async fn prepare_blocking(
@@ -92,15 +116,36 @@ async fn prepare_blocking(
     path: &str,
     id: Option<String>,
     expected_sha256: Option<String>,
+    rebind: Option<ArtifactSetBinding>,
 ) -> Result<(PreparedModel, ModelSource), ModelOpError> {
     let (p, limits, path) = (
         Arc::clone(prep),
         lifecycle.resource_limits().cloned(),
         path.to_string(),
     );
-    spawn_blocking(move || {
-        p.prepare_sourced(&path, id, limits.as_ref(), expected_sha256.as_deref())
-    })
+    spawn_blocking(
+        move || -> Result<(PreparedModel, ModelSource), ModelOpError> {
+            let (prepared, mut source) =
+                p.prepare_sourced(&path, id, limits.as_ref(), expected_sha256.as_deref())?;
+            if let Some(binding) = rebind {
+                rebind_or_drop(p.as_ref(), &mut source, &binding);
+            }
+            Ok((prepared, source))
+        },
+    )
     .await
     .map_err(|e| ModelOpError::Backend(format!("load task failed: {e}")))?
+}
+
+/// Re-verify `binding` for the reloaded `source`; on refusal the preparer
+/// leaves the source unbound and the cause is logged (no paths or bytes).
+fn rebind_or_drop(prep: &dyn Preparer, source: &mut ModelSource, binding: &ArtifactSetBinding) {
+    if let Err(cause) = prep.rebind_artifact_set(source, binding) {
+        source.artifact_set = None;
+        tracing::warn!(
+            target: "gg_core::models",
+            %cause,
+            "reloaded source is not re-bound to its pinned artifact set"
+        );
+    }
 }

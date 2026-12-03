@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use super::*;
+use crate::models::LoadError;
 
 const BYTES: &[u8] = b"fixture weights";
 
@@ -127,7 +128,21 @@ fn loader_custody_open_refuses_a_symlinked_model() {
 }
 
 /// An NTFS junction needs no symlink privilege; created with the system
-/// `mklink /J` (std has no junction API). Escaping the root is refused.
+/// `mklink /J` (std has no junction API). `false` after a `NOT RUN` line.
+#[cfg(windows)]
+fn junction(target: &Path, link: &Path) -> bool {
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output();
+    let ok = matches!(&made, Ok(out) if out.status.success());
+    if !ok {
+        println!("NOT RUN: junction creation unavailable ({made:?})");
+    }
+    ok
+}
+
 #[cfg(windows)]
 #[test]
 fn windows_junction_escaping_the_root_is_refused() {
@@ -135,18 +150,79 @@ fn windows_junction_escaping_the_root_is_refused() {
     let outside = dir.path().join("outside");
     std::fs::create_dir(&outside).unwrap();
     std::fs::write(outside.join("w.gguf"), BYTES).unwrap();
-    let junction = dir.path().join("models").join("junction");
-    let made = std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J"])
-        .arg(&junction)
-        .arg(&outside)
-        .output();
-    if !matches!(&made, Ok(out) if out.status.success()) {
-        println!("NOT RUN: junction creation unavailable ({made:?})");
+    if !junction(&outside, &dir.path().join("models").join("junction")) {
         return;
     }
     assert_eq!(
         verify_weights_at(&loader, "models/junction/w.gguf"),
         Err(ArtifactSetError::AssetUnavailable(0))
+    );
+}
+
+/// A real directory under `models/` holding a valid copy of the weights.
+fn inside_dir(dir: &tempfile::TempDir) -> PathBuf {
+    let real = dir.path().join("models").join("realdir");
+    std::fs::create_dir(&real).unwrap();
+    std::fs::write(real.join("w.gguf"), BYTES).unwrap();
+    real
+}
+
+/// Intermediate links are refused even when they resolve inside the root:
+/// otherwise two inventory paths could alias one file past de-duplication.
+#[test]
+fn directory_link_inside_the_root_is_refused() {
+    let (dir, loader) = stage();
+    let real = inside_dir(&dir);
+    assert!(
+        verify_weights_at(&loader, "models/realdir/w.gguf").is_ok(),
+        "control"
+    );
+    if !dir_link(&real, &dir.path().join("models").join("alias")) {
+        return;
+    }
+    assert_eq!(
+        verify_weights_at(&loader, "models/alias/w.gguf"),
+        Err(ArtifactSetError::AssetUnavailable(0))
+    );
+    let refused = loader.validate_path("models/alias/w.gguf");
+    assert!(
+        matches!(refused, Err(LoadError::PathNotAllowed(_))),
+        "{refused:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_junction_inside_the_root_is_refused() {
+    let (dir, loader) = stage();
+    let real = inside_dir(&dir);
+    if !junction(&real, &dir.path().join("models").join("alias")) {
+        return;
+    }
+    assert_eq!(
+        verify_weights_at(&loader, "models/alias/w.gguf"),
+        Err(ArtifactSetError::AssetUnavailable(0))
+    );
+    let refused = loader.validate_path("models/alias/w.gguf");
+    assert!(
+        matches!(refused, Err(LoadError::PathNotAllowed(_))),
+        "{refused:?}"
+    );
+}
+
+/// A link deeper than the first level is found as well.
+#[test]
+fn nested_directory_link_inside_the_root_is_refused() {
+    let (dir, loader) = stage();
+    let real = inside_dir(&dir);
+    let middle = dir.path().join("models").join("middle");
+    std::fs::create_dir(&middle).unwrap();
+    if !dir_link(&real, &middle.join("deep")) {
+        return;
+    }
+    let refused = loader.validate_path("models/middle/deep/w.gguf");
+    assert!(
+        matches!(refused, Err(LoadError::PathNotAllowed(_))),
+        "{refused:?}"
     );
 }

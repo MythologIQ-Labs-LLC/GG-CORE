@@ -324,6 +324,7 @@ The CLI accepts `--quality-floor-bps`, `--max-model-memory-bytes` and `--max-est
 | `cooldown_evaluated` | Always `false`: switch cooldown is not consulted |
 | `evidence_source` | `daemon_capability_snapshot` |
 | `runtime_sha256` | SHA-256 of the daemon executable file, hashed once (no-follow, exact length) on first use; `null` when it could not be hashed. Identifies the runtime build the trace came from; it is not proof of the mapped image |
+| `environment_sha256` | SHA-256 of the daemon's canonical environment identity (target triple, compiled features, locked native dependency versions, OS kernel release, CPU vendor and usable SIMD features, compiled accelerator paths, sandbox mode, effective resource-config digest), computed once at boot; `null` when not computed. Only the digest is emitted, never the facts. GPU driver versions are not covered |
 | `hardware` | `logical_cpus` and the `cpu`/`cuda`/`metal` target availability only. Live budget headroom and the CPU architecture are never reported |
 | `excluded` | Loaded models that never reached the planner, with `reason` `unknown_backend` or `task_not_served` |
 | `assessments` | One per candidate: `model_id`, `custody_verified`, `refusal` (or `null`), `estimated_total_ms`. `custody_verified` is `true` only when an operator load recorded a verified source (digest and file identity) for exactly that model's current handle; embedded and FFI loads report `false`. It is reported whatever refusal takes precedence |

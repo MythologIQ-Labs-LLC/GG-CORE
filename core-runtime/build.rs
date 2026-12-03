@@ -9,8 +9,12 @@
 //!   source revision. Source Git HEAD wins over an unrelated consumer CI SHA.
 //! - With the `ffi` feature: generates the C header via cbindgen.
 
+#[path = "build_locked_deps.rs"]
+mod locked_deps;
+
 fn main() {
     emit_provenance();
+    locked_deps::emit();
 
     // Only run cbindgen when ffi feature is enabled
     #[cfg(feature = "ffi")]

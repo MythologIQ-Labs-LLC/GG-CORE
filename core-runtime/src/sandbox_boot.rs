@@ -69,15 +69,23 @@ pub fn daemon_sandbox_config(mode: SandboxMode, runtime_config: &RuntimeConfig) 
     }
 }
 
+/// #50 runtime and environment identity, computed once before any syscall
+/// filter: resolving the executable path needs `readlink` and the OS probe
+/// needs `uname`, neither of which the seccomp allowlist permits.
+fn record_boot_identity(mode: SandboxMode, runtime_config: &RuntimeConfig) {
+    use gg_core::models::{environment_identity, runtime_identity};
+    let _ = runtime_identity::runtime_sha256();
+    let mode = format!("{mode:?}").to_ascii_lowercase();
+    let _ = environment_identity::init_environment_identity(&mode, runtime_config);
+}
+
 /// Apply the daemon sandbox per mode. Returns a human-readable status line
 /// on success; an `Err` must abort startup.
 pub fn apply_daemon_sandbox(
     mode: SandboxMode,
     runtime_config: &RuntimeConfig,
 ) -> Result<String, String> {
-    // #50 runtime identity: hash the executable before any syscall filter
-    // (resolving its path needs readlink, which seccomp does not allow).
-    let _ = gg_core::models::runtime_identity::runtime_sha256();
+    record_boot_identity(mode, runtime_config);
     if mode == SandboxMode::Off {
         return Ok(format!(
             "Sandbox: OFF ({}persistent process isolation is NOT applied)",

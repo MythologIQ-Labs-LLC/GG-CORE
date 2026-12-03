@@ -24,12 +24,20 @@ pub(crate) struct ModelSource {
     pub(crate) sha256: String,
     /// Backend the canonical loader selected for exactly these bytes.
     pub(crate) backend: ModelBackend,
-    /// SHA-256 of a pinned artifact-set inventory whose only weights entry
-    /// is exactly `relative_path` + `sha256`, verified with the daemon's own
-    /// loader (`ModelSource::bind_artifact_set`); `None` otherwise. Always
-    /// `None` until the operator load carries a pinned inventory.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) artifact_set_sha256: Option<String>,
+    /// A pinned artifact-set inventory whose only weights entry is exactly
+    /// `relative_path` + `sha256`, verified with the daemon's own loader
+    /// (`ModelSource::bind_artifact_set`); `None` otherwise. Always `None`
+    /// until the operator load carries a pinned inventory; carried through
+    /// recovery only when it re-verifies.
+    pub(crate) artifact_set: Option<ArtifactSetBinding>,
+}
+
+/// A verified artifact-set pin and the exact manifest bytes it covers (kept
+/// so recovery can re-verify the set; bounded by the manifest byte limit).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ArtifactSetBinding {
+    pub(crate) sha256: String,
+    pub(crate) manifest: Arc<[u8]>,
 }
 
 impl ModelSource {
@@ -38,6 +46,11 @@ impl ModelSource {
     /// the custody fact; an empty digest is refused defensively.
     pub(crate) fn identity_verified(&self) -> bool {
         !self.sha256.is_empty()
+    }
+
+    /// The bound artifact-set digest, if any.
+    pub(crate) fn artifact_set_sha256(&self) -> Option<&str> {
+        self.artifact_set.as_ref().map(|b| b.sha256.as_str())
     }
 }
 

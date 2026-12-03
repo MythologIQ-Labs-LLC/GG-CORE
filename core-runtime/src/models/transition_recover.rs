@@ -4,6 +4,8 @@
 //! is reloaded (no double charge). A is restored only from its recorded
 //! source, and only when the bytes read for the reload hash to the digest
 //! recorded when A was first loaded (audit R1): never a substitute model.
+//! A pinned artifact-set binding A carried is re-verified for the reload,
+//! and dropped (fail closed) if it no longer verifies.
 
 use std::sync::Arc;
 
@@ -69,11 +71,12 @@ async fn restore_source(
         rollback_error,
     };
     let expected = Some(source.sha256.clone());
-    let path = &source.relative_path;
-    let (prepared, found) = match prepare(lifecycle, prep, path, &req.from_id, expected).await {
-        Ok(pair) => pair,
-        Err(e) => return failed(format!("source reload refused or failed: {e}"), cause),
-    };
+    let (path, rebind) = (&source.relative_path, source.artifact_set.clone());
+    let (prepared, found) =
+        match prepare(lifecycle, prep, path, &req.from_id, expected, rebind).await {
+            Ok(pair) => pair,
+            Err(e) => return failed(format!("source reload refused or failed: {e}"), cause),
+        };
     match register_prepared(lifecycle, prepared).await {
         Ok(loaded) => {
             let handle = crate::models::ModelHandle::new(loaded.handle_id);
