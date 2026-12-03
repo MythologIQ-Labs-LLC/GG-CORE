@@ -44,9 +44,12 @@ All sessions begin with a handshake exchange:
 {
   "type": "handshake_ack",
   "session_id": "<uuid>",
-  "protocol_version": "V1"
+  "protocol_version": "V1",
+  "features": ["typed_inference_v1", "selection_trace_v1", "structured_inference_v1", "tool_intent_v1"]
 }
 ```
+
+`features` lists additive protocol features of this daemon build (absent or empty from older daemons). `structured_inference_v1` and `tool_intent_v1` appear only in builds with the `gguf` feature.
 
 ## Message Types
 
@@ -414,6 +417,45 @@ If the state directory cannot be created, verified, locked, read or compacted at
 | 7 | `unknown` (for example interrupted by a daemon restart) |
 
 A client must not treat a missing response as proof the operation was cancelled: the daemon completes an admitted switch independently. This path does not add HTTP, cloud authority or a new model-loader implementation.
+
+### Structured inference and tool intent (additive V1 frames; authenticated; #315)
+
+Schema-constrained unary generation. GGUF builds advertise `structured_inference_v1` in `handshake_ack.features`; they also advertise `tool_intent_v1` when the restricted tool-intent union below is accepted. A build without `gguf` advertises neither and refuses the frame with `error_code: "unsupported_task"`. A client must check the feature on the same authenticated connection it will use, and must not fall back to `inference_request` when the feature is absent. An advertised feature means the compiled path exists; it is not per-model or hardware qualification.
+
+```json
+// Client → Server (authenticated). schema_json is a JSON *string* holding the schema
+// document, so duplicate keys stay detectable and integers stay exact.
+{ "type": "structured_inference_request",
+  "request_id": 1234,
+  "model_id": "qwen",
+  "prompt": "Reply with JSON: answer is 42 and kind is ok.",
+  "schema_json": "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"integer\"},\"kind\":{\"type\":\"string\",\"enum\":[\"ok\",\"retry\"]}},\"required\":[\"answer\",\"kind\"],\"additionalProperties\":false}",
+  "parameters": { "max_tokens": 64, "temperature": 0.2, "top_p": 0.9, "top_k": 40, "timeout_ms": 30000 } }
+
+// Server → Client: exactly one response, tagged by outcome.status
+{ "type": "structured_inference_response", "request_id": 1234,
+  "outcome": { "status": "complete", "json": "{\"answer\":42,\"kind\":\"ok\"}", "tokens_generated": 9 } }
+
+{ "type": "structured_inference_response", "request_id": 1234,
+  "outcome": { "status": "refused", "error": "structured execution refused", "error_code": "admission_rejected" } }
+```
+
+| Field | Rule |
+|-------|------|
+| all request fields, all five `parameters` | Required. Unknown fields (for example `stream` or a grammar) are rejected. |
+| `model_id` | 1..256 bytes, no control characters. |
+| `prompt` | Raw prompt text, at most 64 KiB; no chat template is applied. |
+| `schema_json` | At most 16 KiB. The restricted schema contract in [V1_STRUCTURED_INFERENCE.md](integration/V1_STRUCTURED_INFERENCE.md); arbitrary GBNF is never accepted. |
+| `max_tokens` | 1..4096. |
+| `timeout_ms` | 1..300000. A wall-clock deadline covering queue wait, prefill and generation. |
+| `top_k` | At most 2^31-1. `temperature` and `top_p` follow `inference_request` validation. |
+| `outcome.status` | `complete` carries `json` (the complete document as text, at most 64 KiB) and `tokens_generated` (1..`max_tokens`); `refused` carries `error` and `error_code`. The two shapes are exclusive; a refusal never carries partial output. |
+
+**Session and lifecycle.** A validated session on the same connection is mandatory, even where legacy request authentication is relaxed (embedded `require_auth: false`): without one the daemon answers `error{code:401}` and closes the connection. Structured requests share the connection's active request IDs (an ID still active answers `error{code:409}`), `cancel_request` (answered by `cancel_response{cancelled:true}`, then the request's `refused` response with `error_code: "cancelled"`), disconnect cancellation, and the shared bounded request queue. Deadline expiry answers `error_code: "deadline_exceeded"`. Responses on one connection may arrive in completion order; match them by `request_id`.
+
+**Error codes** (`outcome.error_code`): `input_invalid` (limits, schema or enqueue validation), `unsupported_task` (no GGUF support compiled, or the model is not a native GGUF model), `admission_rejected` (queue full or working-memory admission refused), `cancelled`, `deadline_exceeded`, `shutting_down`, `model_not_loaded`, `execution_failed` (generation did not complete, output failed the schema or the egress policy, or the worker result was out of contract). `error` strings never contain the prompt, schema diagnostics or generated text.
+
+**Tool intent (`tool_intent_v1`).** The same frames carry a data-only tool proposal when `schema_json` is the root-only `oneOf` union that a host compiles from its tool manifest (`ToolIntentContract`). The completed document is either `{"tool":"none"}` or `{"tool":"<name>","arguments":{...}}` matching exactly that tool's argument schema. It is a suggestion, never an invocation, authorization or trusted result: the daemon holds no tool handlers, credentials or execution authority, and the host must authorize and validate before acting on it.
 
 ### Observability (unauthenticated, orchestrator pattern)
 

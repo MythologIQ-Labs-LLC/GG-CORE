@@ -1,45 +1,113 @@
-# Structured inference: first implementation slice (#315)
+# Structured inference and data-only tool intent (#315)
 
-This is an offline schema compiler and complete-output validator, not a serving feature yet. The supported restricted JSON Schema contract has a closed object root: every object has properties, required (all declared fields exactly once), and additionalProperties:false. Nested arrays with items, objects, string, boolean, null and integer are supported. String enums and property names are restricted to nonempty ASCII letters/digits/underscore/hyphen (64 bytes). Integers are plain JSON integer values up to 18 decimal digits in magnitude; floating-point encodings are rejected. Other keywords, optional fields, unions, general numbers and references are refused, not ignored. Limits: 16 KiB schema, 64 KiB output, schema depth 6, 64 schema nodes, 16 properties or enum members per node, strict JSON depth 16 and 256 entries per container. These are initial contract limits, not arbitrary input grammar support.
+GG-CORE can constrain GGUF generation to a restricted JSON Schema and return only a complete, validated document. It can also return a data-only tool proposal chosen from a host-supplied manifest. This page describes the contract as implemented in source.
 
-The compiler emits deterministic GBNF with canonical object field order; independent complete-output validation accepts any object field order. Grammar alone does not enforce every parser/resource limit or valid surrogate pairing. Treat invalid final output as failure, never success. The validator rejects duplicate keys at every level (including escaped aliases), trailing documents, unknown fields and mismatched values. It does not perform egress sanitization, prove native generation completed, or authorize tools. Raw model output must not be released as validated data.
+**Status.** The candidate (`ea65f32`) compiled natively with `clippy -D warnings` and passed the library tests. The review fixes described here are written but have not yet been compiled or run. Grammar-constrained generation through the IPC and CLI path has not been qualified against a real model, and nothing here is a frozen public support commitment.
+
+## Schema contract
+
+The schema compiler accepts a closed subset of JSON Schema and refuses everything else instead of ignoring it.
+
+- The root is a closed object. Every object has `properties`, `required` listing every declared property exactly once, and `additionalProperties: false`.
+- Supported value types: nested objects, arrays with `items`, `string` (optionally with `enum`), `integer`, `boolean` and `null`.
+- Property names and enum literals: 1 to 64 bytes of ASCII letters, digits, underscore and hyphen. Enum literals must be unique.
+- Integers are plain JSON integers of at most 18 digits. Floating-point encodings, including `1.0` and `-0`, are refused.
+- Refused: other keywords, optional fields, general numbers, references, and unions other than the tool-intent form below.
+
+| Limit | Value |
+|-------|-------|
+| Schema text | 16 KiB |
+| Output document | 64 KiB |
+| Schema depth (root is depth 0; array items sit one level below the array) | 6 |
+| Schema nodes | 64 |
+| Properties per object, members per enum | 16 |
+| Output JSON nesting / entries per array or object | 16 / 256 |
+| Output tokens (`MAX_STRUCTURED_OUTPUT_TOKENS`, used by the wire, queue, engine and native decoder) | 4096 |
+
+The output validator is independent of the grammar. It rejects duplicate keys at every level (including escaped aliases such as `"a"`), trailing documents, unknown fields and mismatched values, and accepts any field order.
 
 ```sh
-cargo run --example inspect_structured_contract -- schema.json
-cargo run --example inspect_structured_contract -- schema.json output.json
+cargo run --example inspect_structured_contract -- schema.json             # print the GBNF
+cargo run --example inspect_structured_contract -- schema.json output.json # validate a document
 ```
 
-Next: connect the generated grammar to the locked llama-cpp-2 sampler, ensure grammar state observes generated tokens only (not prompt tokens), keep the native prepared-context/stop/admission path, validate complete sanitized output and decoded string contents, reject truncation/refusal and negotiate a separate authenticated IPC capability. No native grammar parsing, sampling, real-model output, tool intent serving or IPC qualification is claimed by this slice.
+## Generated grammar
 
-## Native GGUF backend slice
+The compiler emits deterministic GBNF; arbitrary grammar text is never accepted from a caller.
 
-The locked llama-cpp-2 0.1.161 grammar sampler is now wired into a backend-only unary generation method, `GgufGenerator::generate_structured_unfiltered`. It leases an existing prepared context, uses canonical deterministic prefill and cooperative stop checkpoints, filters candidate logits through the compiled grammar before ordinary sampling, rejects an empty legal distribution, and accepts each generated token once into both samplers. Prompt tokens enter only the ordinary sampler. Strict UTF-8 and independent contract validation are required, and only native end-of-generation is considered complete; cancellation, context/token/byte exhaustion and malformed output fail without returning partial text. The new backend slice caps max_tokens at 4096 and vocabulary at 262144; it does not add an extra context or alter raw decoding. Grammar ambiguity at empty object/array whitespace boundaries is reduced. This method is not an authenticated serving endpoint, and does not perform egress or decoded-string security validation. The secured worker must retain the existing model lease/resource/deadline guards and reject invalid post-egress documents before exposing a result. Native compilation, grammar parse and real-model qualification remain outstanding.
+- `root ::= node-0`: no whitespace before or after the document. Once the root closes, end-of-generation is the only legal token, so a model cannot spend its budget on trailing whitespace.
+- Whitespace inside the document is bounded as in llama.cpp's `json.gbnf`: nothing, one space, or a newline followed by at most 20 spaces or tabs.
+- `json-integer ::= "0" | "-"? [1-9] [0-9]{0,17}` (no negative zero).
+- Arrays admit at most 256 entries, matching the validator.
+- Object fields are emitted in alphabetical order, not declaration order. In a tool-intent union the `tool` discriminator comes first.
 
-## Secured scheduler slice
+The grammar is not the only check. JSON strings may still contain characters that egress refuses (for example DEL or C1 controls, or lone surrogate escapes); those fail closed at validation or egress.
 
-Structured unary work now uses a fourth lane in the same bounded request queue and round-robin worker pool. It participates in every enqueue's shared pending bound, shutdown drain, and caller-owned cancel flag. It has no separate concurrency authority. An explicit deadline and security pipeline plus resource limits are required. The worker scans ingress, takes the canonical fence-aware lease, checks the exact native GGUF object's working-memory estimate, reserves that amount plus a provisional 64 MiB scratch allowance under the existing total/per-call/concurrency limits, and retains the lease and reservation inside the blocking task through egress. The allowance is not a measured or hard native grammar-memory bound; qualification must measure actual peak allocation and cancellation latency before serving support is claimed.
+## Native decoding
 
-Completed native output is rejected if the canonical egress pipeline modifies it or reports redactions, if complete schema validation fails, or if decoded keys/string/numeric scalars trigger egress intervention or disallowed control characters. At most 1024 JSON value nodes are visited; no rejected content is returned. This preserves configured security policy (including operator egress settings), not a new general DLP guarantee. Structured results remain complete JSON text internally; the transport is not yet exposed. `enqueue_structured_controlled` is a provisional additive local scheduler interface, not authenticated IPC; existing raw APIs and IPC wire shapes are unchanged. Native compilation/qualification, deadline behavior, queue mixed-lane and native resource evidence remain outstanding.
+`GgufGenerator::generate_structured_unfiltered` is crate-private and backend-only. It leases an existing prepared context, runs deterministic prefill with the usual stop checkpoints, and then decodes one token at a time:
 
-## Provisional authenticated wire slice
+1. The grammar sampler filters the candidate logits over the full vocabulary. Prompt tokens go only to the ordinary sampler, never to the grammar.
+2. Non-EOG control tokens are masked before sampling. llama.cpp matches each candidate against its special-rendered text, so without this a token such as `<|im_start|>` could be accepted inside a JSON string. Emitted bytes are rendered the same way (`special = true`), so every byte the grammar checked is a byte the caller receives.
+3. The ordinary sampling chain picks from the remaining finite candidates. An empty distribution fails the request.
+4. Both samplers advance once with `try_accept`. A native sampler error fails the request closed instead of being discarded.
 
-The additive protocol feature `structured_inference_v1` is announced in authenticated handshake_ack when built with gguf. This means the compiled protocol/backend path exists; it is not per-model or hardware qualification. The server requires an actual validated session even when legacy handler configuration allows unauthenticated use. Structured requests use the same active request IDs, duplicate-ID refusal, connection writer, cancel and disconnect lifecycle as other unary requests. No HTTP path. The only request shape is `structured_inference_request`, with request_id, model_id, prompt, schema_json (a JSON-encoded string containing the schema document), and parameters containing max_tokens, temperature, top_p, top_k and timeout_ms. All fields required; no streaming flag, unknown fields or arbitrary grammar. Deadline 1..300000 ms; max_tokens 1..4096. The schema string preserves duplicate keys for strict parsing. Response `structured_inference_response` contains request_id and a tagged outcome: status complete with json (complete JSON document as text) and tokens_generated, or status refused with error and error_code; no raw/partial result in an error. The handler checks stop before enqueuing/while waiting and at result return; no replay or unconstrained fallback. Handler error strings do not return prompts, generated text or schema diagnostics. This source contract is not yet a frozen public support commitment; native compilation, connection regression tests, worker/resource evidence, CLI/SDK integration and installed acceptance remain required. 
+Only end-of-generation counts as completion. Cancellation, deadline, token or context exhaustion, byte overflow, invalid UTF-8 or a document that fails validation all return an error, never partial text.
 
-## CLI and Rust IPC client
+## Scheduler and worker
+
+Structured work uses a fourth lane of the shared request queue. It counts toward the one `max_pending` bound with the main, streaming and typed lanes, and the worker pool serves it round-robin. Lock order: main, streaming, typed, structured.
+
+- A cancelled or expired request is skipped at dequeue, like the main lane: the caller receives an explicit failure and no inference starts. Shutdown seals the queue and answers every queued structured caller without starting work.
+- The worker refuses to run unless both a security pipeline and resource limits are attached.
+- It scans ingress, takes the canonical fence-aware model lease, and reserves the instance's working-memory estimate plus a provisional 64 MiB scratch allowance under the shared total, per-call and concurrency limits. The lease and the reservation stay inside the blocking task through egress. The 64 MiB is an accounting allowance, not a measured native bound.
+- It emits the same stop trace (`gg_core::stop`, "worker released after stop"), request telemetry and model-registry statistics as the main generation path.
+
+Egress fails closed on any intervention. The serialized document and every decoded key, string and number are passed through the configured output pipeline. A modification, redaction, disallowed control character, schema mismatch or more than 1024 visited JSON nodes refuses the request; rejected content is never returned and never repaired.
+
+## Wire protocol
+
+The frames are `structured_inference_request` and `structured_inference_response`, advertised as `structured_inference_v1` (and `tool_intent_v1`) in `handshake_ack.features` on GGUF builds. A validated session is mandatory even when legacy request authentication is relaxed: without one the server answers 401 and closes the connection. Requests share the connection's request IDs (409 on a duplicate active ID), cancellation, disconnect handling and deadline. Field rules, limits and error codes are in [IPC_PROTOCOL_SCHEMA.md](../IPC_PROTOCOL_SCHEMA.md#structured-inference-and-tool-intent-additive-v1-frames-authenticated-315).
+
+## CLI and Rust client
 
 ```sh
 GG-CORE structured --model local-model --schema schema.json --prompt-file prompt.txt --max-tokens 256 --timeout-ms 120000
 GG-CORE structured --model local-model --schema schema.json --stdin < prompt.txt
+GG-CORE structured --model local-model --toolset tools.json --stdin < prompt.txt
 ```
 
-The CLI reads regular files through no-follow opens or bounded stdin to EOF, rejects duplicate/unknown arguments and unsupported limits, preserves prompt whitespace, and authenticates with CORE_AUTH_TOKEN on the same connection used for feature discovery and inference. It refuses daemons without structured_inference_v1 rather than falling back to raw inference. The Rust IPC client method `CliIpcClient::send_structured` accepts StructuredInferenceRequest and returns the original JSON text and generated-token count only after request-ID, token/byte limit and independent schema checks. The CLI sets a total connection/handshake/exchange timeout of daemon deadline plus five seconds. Local input collection precedes that deadline. Output goes to stdout only after complete validation; refusal diagnostics go to stderr, with daemon-provided content omitted. Local files/stdin/stdout and filesystem permissions remain the caller's responsibility; client schema validation is not a replacement for daemon security. Raw prompt text must be appropriate for the model; chat template integration and other SDKs are still outstanding. Installed/native qualification remains required.
+The CLI reads schema, toolset and prompt files through no-follow opens, or bounded stdin read to EOF. It rejects repeated, unknown or conflicting arguments and out-of-range limits, and preserves prompt whitespace. It authenticates with `CORE_AUTH_TOKEN` on the same connection it uses for feature discovery and the request, and refuses a daemon that lacks the feature instead of falling back to raw inference. The whole exchange shares one timeout: the daemon deadline plus five seconds.
+
+stdout receives only a completed, schema-valid document. Diagnostics go to stderr and never include daemon-provided text: a handshake refusal, a refused outcome or an error frame is reported by code only.
+
+- `CliIpcClient::send_structured(request)` returns the JSON text and generated-token count after checking the response ID, the token and byte limits, and the schema.
+- `CliIpcClient::send_tool_intent(request, &toolset)` compiles the request schema from the host's `ToolIntentContract`, requires both features, and returns `(ToolIntent, json, tokens)`. The `ToolIntent` is the validated typed value, `None` or `Proposed { tool, arguments }`.
+
+The prompt is sent as raw text. Chat-template integration and the C and Python SDKs are not part of this slice.
 
 ## Data-only tool intent
 
-`GG-CORE structured --model local-model --toolset tools.json --stdin < prompt.txt` uses the same secured unary request, requiring both structured_inference_v1 and tool_intent_v1 on the authenticated connection. The toolset file is a strict JSON object with schema_version:1 and tools: an array of 1..8 entries, each exactly name and arguments (a supported closed object JSON Schema). Names use lowercase ASCII letters, digits, underscore and hyphen, 1..64 bytes, unique; none is reserved. The original schema byte/node/depth/field limits also apply to the generated union. Example:
+A toolset manifest is a strict JSON object:
 
 ```json
 {"schema_version":1,"tools":[{"name":"lookup","arguments":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false}}]}
 ```
 
-The tool compiler creates a root-only, disjoint oneOf of closed objects, each with a singleton tool discriminator and its exact argument object schema; the no-tool branch is exactly {"tool":"none"}. General and nested unions remain unsupported. Native generation emits the tool discriminator first. The daemon and Rust client validate the exact branch, including duplicate-key and unknown-field rejection. `ToolIntentContract::validate_output` returns a typed None or Proposed value. A complete result is a suggestion only, not authorization, invocation, success of any external operation, or a trusted role. Consumers must independently authorize the operation and validate current policy/arguments before use. The runtime receives no tool handlers or credentials. The host supplies model-appropriate prompt instructions; this slice does not claim automatic chat/tool prompting, multi-call, arbitrary schema coverage or native qualification.
+- 1 to 8 tools, each with exactly `name` and `arguments`. Names are 1 to 64 bytes of lowercase ASCII letters, digits, underscore and hyphen, and unique; `none` is reserved.
+- `arguments` is a closed object schema under the contract above.
+
+The compiler builds a root-only `oneOf` of closed objects, one per tool plus the no-tool branch `{"tool":"none"}`. Each branch has a singleton `tool` discriminator and that tool's exact argument schema. General and nested unions are refused. The union goes through the same compiler and limits as any wire schema, which has two consequences:
+
+- **Depth budget.** The union root is depth 0, each branch object depth 1 and each `arguments` object depth 2, so an argument schema has 4 levels below its own root instead of 6. A deeper argument schema is refused with `UnsupportedSchema`.
+- **Node budget.** The union root, the no-tool branch (2 nodes) and each tool's branch object and discriminator (2 nodes per tool) all count toward the 64-node limit. With 8 tools, the argument schemas share the remaining 45 nodes.
+- **Size expansion.** The manifest is limited to 16 KiB, and the generated union is checked against the same 16 KiB wire limit. Each branch wrapper adds roughly 100 to 130 bytes, so a manifest close to the limit can expand past it, up to about 1 KiB for 8 tools. Such a manifest is refused with `SchemaTooLarge` rather than truncated.
+
+A completed proposal is a suggestion only. It is not authorization, not an invocation, not evidence that any external operation succeeded, and not a trusted role. The runtime receives no tool handlers or credentials. Consumers must authorize the operation and validate current policy and arguments themselves. The host supplies model-appropriate prompt instructions; automatic tool prompting and multiple calls per response are out of scope.
+
+## Outstanding
+
+- A native compile and test run of these fixes, including the real-model grammar tests in `engine/gguf/execute_structured_tests.rs`.
+- Qualification of constrained generation through IPC and the CLI against a real model, with measured peak native memory and cancellation latency.
+- Known quality limits: repetition penalty also applies to JSON punctuation, and field order is alphabetical.
+- Chat-template integration and the C and Python SDKs.
