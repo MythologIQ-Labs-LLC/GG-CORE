@@ -24,6 +24,7 @@ pub(super) fn handshake_features() -> Vec<String> {
     ];
     if cfg!(feature = "gguf") {
         features.push(super::protocol_structured::STRUCTURED_INFERENCE_FEATURE.to_string());
+        features.push(super::protocol_structured::TOOL_INTENT_FEATURE.to_string());
     }
     features
 }

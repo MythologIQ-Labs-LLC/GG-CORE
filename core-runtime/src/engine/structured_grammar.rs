@@ -23,6 +23,7 @@ fn rule(node: &Node, rules: &mut Vec<String>) -> String {
     let index = rules.len();
     rules.push(String::new());
     let body = match node {
+        Node::Choice(branches) => branches.iter().map(|branch| rule(branch, rules)).collect::<Vec<_>>().join(" | "),
         Node::Object(fields) if fields.is_empty() => r#""{" ws "}""#.to_owned(),
         Node::Object(fields) => {
             let parts: Vec<_> = fields.iter().map(|(key, node)| {

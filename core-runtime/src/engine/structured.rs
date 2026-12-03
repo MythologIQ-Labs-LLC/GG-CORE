@@ -9,6 +9,9 @@ use thiserror::Error;
 mod grammar;
 #[path = "structured_json.rs"]
 mod json;
+#[path = "structured_tool_intent.rs"]
+mod tool_intent;
+pub use tool_intent::{ToolIntent, ToolIntentContract};
 
 pub const MAX_SCHEMA_BYTES: usize = 16_384;
 pub const MAX_OUTPUT_BYTES: usize = 65_536;
@@ -36,6 +39,7 @@ pub enum StructuredError {
 #[derive(Debug)]
 pub(super) enum Node {
     Object(Vec<(String, Node)>),
+    Choice(Vec<Node>),
     String(Option<Vec<String>>),
     Integer,
     Boolean,
@@ -56,10 +60,15 @@ impl StructuredContract {
             return Err(StructuredError::SchemaTooLarge);
         }
         let value = json::parse(schema).map_err(|_| StructuredError::InvalidSchemaJson)?;
-        let root = parse_node(&value, 0, &mut 0)?;
-        if !matches!(root, Node::Object(_)) {
-            return Err(StructuredError::UnsupportedSchema);
-        }
+        let root = if value.get("oneOf").is_some() {
+            tool_intent::parse_choice(&value)?
+        } else {
+            let root = parse_node(&value, 0, &mut 0)?;
+            if !matches!(root, Node::Object(_)) {
+                return Err(StructuredError::UnsupportedSchema);
+            }
+            root
+        };
         let grammar = grammar::compile(&root);
         Ok(Self { root, grammar })
     }
@@ -166,6 +175,7 @@ fn parse_enum(value: &Value) -> Result<Vec<String>, StructuredError> {
 impl Node {
     fn matches(&self, value: &Value) -> bool {
         match self {
+            Self::Choice(branches) => branches.iter().any(|branch| branch.matches(value)),
             Self::Object(fields) => value.as_object().is_some_and(|obj| {
                 obj.len() == fields.len()
                     && fields.iter().all(|(key, node)| {

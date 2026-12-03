@@ -10,9 +10,14 @@ pub(super) enum Prompt {
     Stdin,
 }
 
+pub(super) enum Schema {
+    Document(PathBuf),
+    Toolset(PathBuf),
+}
+
 pub(super) struct Args {
     pub(super) model: String,
-    pub(super) schema: PathBuf,
+    pub(super) schema: Schema,
     pub(super) prompt: Prompt,
     pub(super) parameters: StructuredParameters,
 }
@@ -39,7 +44,9 @@ pub(super) fn parse(input: &[String]) -> Result<Args, &'static str> {
             .ok_or("missing argument value")?;
         match flag.as_str() {
             "--model" => model = Some(value.clone()),
-            "--schema" => schema = Some(PathBuf::from(value)),
+            "--schema" if schema.is_none() => schema = Some(Schema::Document(PathBuf::from(value))),
+            "--toolset" if schema.is_none() => schema = Some(Schema::Toolset(PathBuf::from(value))),
+            "--schema" | "--toolset" => return Err("choose exactly one schema or toolset"),
             "--prompt-file" if prompt.is_none() => prompt = Some(Prompt::File(PathBuf::from(value))),
             "--prompt-file" => return Err("choose exactly one prompt input"),
             "--max-tokens" => parameters.max_tokens = decimal(value)?,
@@ -66,7 +73,7 @@ pub(super) fn parse(input: &[String]) -> Result<Args, &'static str> {
     }
     Ok(Args {
         model,
-        schema: schema.ok_or("--schema is required")?,
+        schema: schema.ok_or("--schema or --toolset is required")?,
         prompt: prompt.ok_or("--prompt-file or --stdin is required")?,
         parameters,
     })

@@ -6,12 +6,12 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::{get_socket_path, CliError, CliIpcClient};
-use crate::engine::structured::{StructuredContract, MAX_SCHEMA_BYTES, MAX_OUTPUT_BYTES};
+use crate::engine::structured::{StructuredContract, ToolIntentContract, MAX_SCHEMA_BYTES, MAX_OUTPUT_BYTES};
 use crate::engine::MAX_TEXT_BYTES;
 use crate::ipc::protocol::{decode_message, encode_message, IpcMessage, RequestId};
 use crate::ipc::protocol_structured::{
     StructuredInferenceRequest, StructuredOutcome,
-    STRUCTURED_INFERENCE_FEATURE,
+    STRUCTURED_INFERENCE_FEATURE, TOOL_INTENT_FEATURE,
 };
 
 #[path = "structured_args.rs"]
@@ -24,6 +24,27 @@ impl CliIpcClient {
         &self,
         request: StructuredInferenceRequest,
     ) -> Result<(String, usize), CliError> {
+        self.send_structured_with_feature(request, None).await
+    }
+
+    /// Obtain a schema-validated proposal, not permission to invoke a tool.
+    /// Use the exact host contract to compile and independently check the reply.
+    pub async fn send_tool_intent(
+        &self,
+        mut request: StructuredInferenceRequest,
+        toolset: &ToolIntentContract,
+    ) -> Result<(String, usize), CliError> {
+        request.schema_json = toolset.schema_json().to_owned();
+        let (json, tokens) = self.send_structured_with_feature(request, Some(TOOL_INTENT_FEATURE)).await?;
+        toolset.validate_output(json.as_bytes()).map_err(|_| protocol_error("invalid tool intent"))?;
+        Ok((json, tokens))
+    }
+
+    async fn send_structured_with_feature(
+        &self,
+        request: StructuredInferenceRequest,
+        required: Option<&str>,
+    ) -> Result<(String, usize), CliError> {
         let (_, contract) = request.validate().map_err(protocol_error)?;
         let id = request.request_id;
         let max_tokens = request.parameters.max_tokens;
@@ -34,6 +55,9 @@ impl CliIpcClient {
             let features = self.handshake_features_on(&mut stream).await?;
             if !features.iter().any(|feature| feature == STRUCTURED_INFERENCE_FEATURE) {
                 return Err(protocol_error("daemon lacks structured_inference_v1"));
+            }
+            if required.is_some_and(|feature| !features.iter().any(|advertised| advertised == feature)) {
+                return Err(protocol_error("daemon lacks tool_intent_v1"));
             }
             let reply = self.exchange_data(&mut stream, &bytes).await?;
             decode_reply(&reply, id, max_tokens, &contract)
@@ -93,7 +117,15 @@ fn read_file(path: &Path, limit: usize) -> Result<String, &'static str> {
 }
 
 async fn execute(parsed: args::Args) -> Result<(), CliError> {
-    let schema_json = read_file(&parsed.schema, MAX_SCHEMA_BYTES).map_err(protocol_error)?;
+    let (schema_json, toolset) = match parsed.schema {
+        args::Schema::Document(path) => (read_file(&path, MAX_SCHEMA_BYTES).map_err(protocol_error)?, None),
+        args::Schema::Toolset(path) => {
+            let raw = read_file(&path, MAX_SCHEMA_BYTES).map_err(protocol_error)?;
+            let toolset = ToolIntentContract::compile(raw.as_bytes())
+                .map_err(|_| protocol_error("invalid or unsupported toolset"))?;
+            (String::new(), Some(toolset))
+        }
+    };
     let prompt = match parsed.prompt {
         args::Prompt::File(path) => read_file(&path, MAX_TEXT_BYTES),
         args::Prompt::Stdin => read_bounded(std::io::stdin().lock(), MAX_TEXT_BYTES),
@@ -107,7 +139,10 @@ async fn execute(parsed: args::Args) -> Result<(), CliError> {
         schema_json,
         parameters: parsed.parameters,
     };
-    let (json, _) = client.send_structured(request).await?;
+    let (json, _) = match toolset {
+        Some(toolset) => client.send_tool_intent(request, &toolset).await?,
+        None => client.send_structured(request).await?,
+    };
     let mut stdout = std::io::stdout().lock();
     writeln!(stdout, "{json}")?;
     stdout.flush()?;
@@ -115,9 +150,10 @@ async fn execute(parsed: args::Args) -> Result<(), CliError> {
 }
 
 pub fn print_help() {
-    eprintln!("GG-CORE structured --model ID --schema FILE (--prompt-file FILE | --stdin)\n\
+    eprintln!("GG-CORE structured --model ID (--schema FILE | --toolset FILE) (--prompt-file FILE | --stdin)\n\
         [--max-tokens N] [--timeout-ms MS] [--temperature F] [--top-p F] [--top-k N]\n\
-        Authenticated unary structured generation. Schema <=16 KiB, prompt <=64 KiB.\n\
+        Authenticated unary structured generation. Schema/toolset <=16 KiB, prompt <=64 KiB.\n\
+        Toolset mode returns a data-only proposal or no-tool result, never executes tools.\n\
         Defaults: 256 tokens, 120000 ms, temperature 0.7, top_p 0.9, top_k 40.\n\
         stdout contains only completed schema-valid JSON. Refusals go to stderr.\n\
         stdin must reach EOF before inference starts. Use CORE_AUTH_TOKEN and GG_CORE_SOCKET_PATH.");

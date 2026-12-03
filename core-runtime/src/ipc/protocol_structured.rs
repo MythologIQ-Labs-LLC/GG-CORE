@@ -12,6 +12,8 @@ use crate::engine::{
 };
 
 pub const STRUCTURED_INFERENCE_FEATURE: &str = "structured_inference_v1";
+/// The restricted discriminated tool-intent schema is supported by this daemon.
+pub const TOOL_INTENT_FEATURE: &str = "tool_intent_v1";
 pub const MAX_STRUCTURED_TIMEOUT_MS: u64 = 300_000;
 pub const MAX_STRUCTURED_TOKENS: usize = 4096;
 
