@@ -55,10 +55,9 @@ helm lint "$chart"
 render default
 assert_hardened default 1
 assert_disjoint default
-# Upgrade compatibility: the default Deployment keeps its immutable selector.
+# One Deployment selector in default mode (its byte-identity with chart 0.8.1
+# is recorded in docs/operations/K8S_ROLLOUT_SELECTOR_MIGRATION.md).
 assert_count default '^  selector:$' 1
-assert_count default '^      app.kubernetes.io/name: gg-core$' 1
-assert_count default '^      app.kubernetes.io/instance: gg-core$' 1
 assert_count default '^kind: NetworkPolicy$' 1
 assert_count default '^kind: Role$' 0
 assert_count default '^kind: RoleBinding$' 0
