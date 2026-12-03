@@ -94,10 +94,16 @@ fn summary_lists_assessments_and_exclusions() {
 #[test]
 fn explicit_numeric_limits_map_to_existing_wire_fields() {
     let parsed = parse_select_args(&argv(&[
-        "--task", "embedding", "--quality-floor-bps", "9000",
-        "--max-model-memory-bytes", "4294967296",
-        "--max-estimated-total-ms", "2500",
-    ])).expect("parse");
+        "--task",
+        "embedding",
+        "--quality-floor-bps",
+        "9000",
+        "--max-model-memory-bytes",
+        "4294967296",
+        "--max-estimated-total-ms",
+        "2500",
+    ]))
+    .expect("parse");
     assert_eq!(parsed.request.quality_floor_bps, Some(9000));
     assert_eq!(parsed.request.max_model_memory_bytes, Some(4_294_967_296));
     assert_eq!(parsed.request.max_estimated_total_ms, Some(2500));
@@ -120,7 +126,11 @@ fn invalid_or_repeated_numeric_limits_are_usage_errors() {
     ] {
         assert!(parse_select_args(&argv(&["--task", "embedding", flag, bad])).is_err());
     }
-    for flag in ["--quality-floor-bps", "--max-model-memory-bytes", "--max-estimated-total-ms"] {
+    for flag in [
+        "--quality-floor-bps",
+        "--max-model-memory-bytes",
+        "--max-estimated-total-ms",
+    ] {
         assert!(parse_select_args(&argv(&["--task", "embedding", flag, "1", flag, "2"])).is_err());
     }
 }

@@ -311,10 +311,10 @@ GPU serving is never inferred from detection or build features, and ONNX generat
 | `preference` | `fastest_eligible` (default), `prefer_ready_resident` or `require_ready_resident` |
 | `allowed_model_ids` | Host allow-list, up to 64 ids of 1–256 bytes. Absent: every loaded model that serves the task |
 | `quality_floor_bps` | 0–10000; absent means 0 |
-| `max_model_memory_bytes` | Nonzero; absent means the configured budget, or unlimited without one |
+| `max_model_memory_bytes` | Nonzero; effective ceiling is the smaller of the host limit and configured daemon budget; unlimited only if both are absent |
 | `max_estimated_total_ms` | Nonzero; absent means unlimited |
 
-The request carries host policy only. Every candidate is built from the daemon's own capability snapshot, so a client cannot supply quality, latency, custody or readiness evidence. Because no trusted evidence registry exists yet, every candidate is currently refused as `unqualified` and the action is a refusal. That is the truthful answer, not an error.
+The CLI accepts `--quality-floor-bps`, `--max-model-memory-bytes` and `--max-estimated-total-ms` as unsigned decimal integers, using the same validation as IPC. The request carries host policy only. Every candidate is built from the daemon's own capability snapshot, so a client cannot supply quality, latency, custody or readiness evidence. Because no trusted evidence registry exists yet, every candidate is currently refused as `unqualified` and the action is a refusal. That is the truthful answer, not an error.
 
 | Trace field | Meaning |
 |---|---|

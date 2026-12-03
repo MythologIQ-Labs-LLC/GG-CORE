@@ -18,7 +18,8 @@ use crate::models::model_selection_policy::DegradedModelPreference;
 const USAGE: &str =
     "Usage: gg-core-cli models select --task text_generation|embedding|classification \
 [--prefer-degraded fastest_eligible|prefer_ready_resident|require_ready_resident] \
-[--require-streaming] [--allow ID]... [--json]";
+[--require-streaming] [--allow ID]... \
+[--quality-floor-bps N] [--max-model-memory-bytes N] [--max-estimated-total-ms N] [--json]";
 
 /// Parsed `models select` arguments.
 #[derive(Debug, PartialEq)]
@@ -63,7 +64,7 @@ pub(crate) fn decode_trace_reply(bytes: &[u8]) -> Result<Value, CliError> {
     }
 }
 
-/// Parse `--task T [--prefer-degraded P] [--require-streaming] [--allow ID]... [--json]`.
+/// Parse advisory selection flags, including optional host policy limits.
 pub fn parse_select_args(args: &[String]) -> Result<SelectArgs, String> {
     let flags = collect_flags(args)?;
     let task = flags.task.ok_or("--task is required")?;
@@ -73,6 +74,9 @@ pub fn parse_select_args(args: &[String]) -> Result<SelectArgs, String> {
     if !flags.allowed.is_empty() {
         request = request.with_allowed(flags.allowed);
     }
+    request.quality_floor_bps = flags.quality_floor_bps;
+    request.max_model_memory_bytes = flags.max_model_memory_bytes;
+    request.max_estimated_total_ms = flags.max_estimated_total_ms;
     request.validate().map_err(str::to_string)?;
     Ok(SelectArgs {
         request,
@@ -86,6 +90,9 @@ struct Flags {
     preference: Option<DegradedModelPreference>,
     streaming: bool,
     allowed: Vec<String>,
+    quality_floor_bps: Option<u16>,
+    max_model_memory_bytes: Option<u64>,
+    max_estimated_total_ms: Option<u64>,
     json: bool,
 }
 
@@ -98,6 +105,15 @@ impl Flags {
                 self.preference = Some(wire_enum(value, flag)?)
             }
             "--allow" => self.allowed.push(value.to_string()),
+            "--quality-floor-bps" if self.quality_floor_bps.is_none() => {
+                self.quality_floor_bps = Some(parse_number(value, flag)?);
+            }
+            "--max-model-memory-bytes" if self.max_model_memory_bytes.is_none() => {
+                self.max_model_memory_bytes = Some(parse_number(value, flag)?);
+            }
+            "--max-estimated-total-ms" if self.max_estimated_total_ms.is_none() => {
+                self.max_estimated_total_ms = Some(parse_number(value, flag)?);
+            }
             _ => return Err(format!("unexpected or repeated argument: {flag}")),
         }
         Ok(())
@@ -122,6 +138,16 @@ fn collect_flags(args: &[String]) -> Result<Flags, String> {
         i += 2;
     }
     Ok(flags)
+}
+
+/// Accept only unsigned decimal digits; range and overflow are checked by
+/// the destination integer type and the existing wire-request validator.
+fn parse_number<T: std::str::FromStr>(value: &str, flag: &str) -> Result<T, String> {
+    let invalid = || format!("{flag}: expected an unsigned decimal integer");
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    value.parse().map_err(|_| invalid())
 }
 
 /// Parse a snake_case wire name with the protocol's own serde mapping.

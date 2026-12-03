@@ -148,8 +148,8 @@ pub(crate) fn trace_policy<'p>(
         quality_floor_bps: input.quality_floor_bps.unwrap_or(0),
         max_model_memory_bytes: input
             .max_model_memory_bytes
-            .or(budget_bytes)
-            .unwrap_or(u64::MAX),
+            .unwrap_or(u64::MAX)
+            .min(budget_bytes.unwrap_or(u64::MAX)),
         max_estimated_total_ms: input.max_estimated_total_ms.unwrap_or(u64::MAX),
         current_model_id: None,
         allow_resident_reroute: false,
