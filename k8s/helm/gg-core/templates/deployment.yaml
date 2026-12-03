@@ -77,6 +77,7 @@ spec:
             - name: cache
               mountPath: /cache
           # Exec-based probes (NO HTTP - Alcatraz principle)
+          {{- include "gg-core.startupProbe" . | nindent 10 }}
           {{- if .Values.probes.liveness.enabled }}
           livenessProbe:
             exec:

@@ -17,6 +17,11 @@ tracked in [issue #164](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/16
   or published OCI runtime image.
 - The Deployment invokes /app/gg-core serve and configures IPC-based
   live and ready exec probes, not HTTP endpoints.
+- The startup probe uses live rather than ready so an unloaded model does
+  not cause repeated startup restarts. The default startup window is
+  approximately five minutes (60 attempts at 5-second intervals).
+  Tune probes.startup for slower deployments; readiness remains independent.
+  Set probes.startup.enabled=false to retain the previous probe behavior.
 - Models are mounted read-only from an operator-provided PVC. Model files,
   manifests, tokenizer assets, custody and license evidence must be staged
   independently. The inference daemon cannot fetch model weights.

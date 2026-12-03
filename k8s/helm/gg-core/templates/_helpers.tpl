@@ -123,3 +123,18 @@ Create the name of the service account to use
 {{- end -}}
 {{- toYaml $resources -}}
 {{- end -}}
+
+{{/* Startup checks daemon liveness, not model readiness. */}}
+{{- define "gg-core.startupProbe" -}}
+{{- if .Values.probes.startup.enabled -}}
+startupProbe:
+  exec:
+    command:
+      - /app/gg-core
+      - live
+  initialDelaySeconds: {{ .Values.probes.startup.initialDelaySeconds }}
+  periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+  timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
+  failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+{{- end -}}
+{{- end -}}
