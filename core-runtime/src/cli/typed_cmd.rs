@@ -189,3 +189,7 @@ pub async fn run_typed(task: TypedTask, args: &[String]) -> i32 {
 #[cfg(test)]
 #[path = "typed_cmd_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "typed_stdin_tests.rs"]
+mod stdin_tests;
