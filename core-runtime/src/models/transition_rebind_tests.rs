@@ -15,9 +15,9 @@ use crate::models::model_ops::{ModelOpError, PreparedModel};
 use crate::models::ModelLoader;
 
 /// The fake preparer, with a scripted artifact-set re-verification verdict.
-struct Rebinding {
-    inner: Arc<Fake>,
-    accept: bool,
+pub(super) struct Rebinding {
+    pub(super) inner: Arc<Fake>,
+    pub(super) accept: bool,
 }
 
 impl Preparer for Rebinding {

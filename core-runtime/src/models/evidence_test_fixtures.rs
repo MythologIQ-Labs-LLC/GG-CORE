@@ -15,9 +15,9 @@ pub(crate) fn digest_of(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// A pinned unary text-generation workload descriptor.
-pub(crate) fn text_workload() -> PinnedWorkload {
-    let bytes = serde_json::to_vec(&json!({
+/// The bytes of a unary text-generation workload descriptor.
+pub(crate) fn text_workload_bytes() -> Vec<u8> {
+    serde_json::to_vec(&json!({
         "schema_version": 1, "task": "text_generation", "mode": "unary",
         "dataset_sha256": fill('1'), "rubric_sha256": fill('2'),
         "harness_sha256": fill('3'), "preprocessing_sha256": fill('4'),
@@ -27,7 +27,12 @@ pub(crate) fn text_workload() -> PinnedWorkload {
         "timeout_ms": 30000,
         "generation": { "max_tokens": 256, "temperature": 0.7, "top_p": 0.9, "top_k": 40 }
     }))
-    .unwrap();
+    .unwrap()
+}
+
+/// A pinned unary text-generation workload descriptor.
+pub(crate) fn text_workload() -> PinnedWorkload {
+    let bytes = text_workload_bytes();
     PinnedWorkload::from_pinned_bytes(&bytes, &digest_of(&bytes)).unwrap()
 }
 
@@ -61,6 +66,17 @@ impl RecordSpec {
 
 /// A pinned catalog of `records` for `workload`.
 pub(crate) fn catalog(records: &[RecordSpec], workload: &PinnedWorkload) -> EvidenceCatalog {
+    let bytes = catalog_bytes(records, workload.sha256());
+    EvidenceCatalog::from_pinned_bytes(&bytes, &digest_of(&bytes)).unwrap()
+}
+
+/// A one-record catalog's bytes for the workload descriptor `workload`.
+pub(crate) fn catalog_bytes_for(workload: &[u8]) -> Vec<u8> {
+    catalog_bytes(&[RecordSpec::new('a', 9_000, 100)], &digest_of(workload))
+}
+
+/// Catalog bytes of `records` keyed to the workload digest `workload_sha256`.
+pub(crate) fn catalog_bytes(records: &[RecordSpec], workload_sha256: &str) -> Vec<u8> {
     let records: Vec<_> = records
         .iter()
         .enumerate()
@@ -70,7 +86,7 @@ pub(crate) fn catalog(records: &[RecordSpec], workload: &PinnedWorkload) -> Evid
                     "artifact_set_sha256": r.artifact_set,
                     "runtime_sha256": r.runtime,
                     "environment_sha256": r.environment,
-                    "workload_sha256": workload.sha256(),
+                    "workload_sha256": workload_sha256,
                     "backend": "gguf", "task": "text_generation", "target": "cpu"
                 },
                 "receipt_sha256": digest_of(format!("receipt {i}").as_bytes()),
@@ -83,6 +99,5 @@ pub(crate) fn catalog(records: &[RecordSpec], workload: &PinnedWorkload) -> Evid
             })
         })
         .collect();
-    let bytes = serde_json::to_vec(&json!({ "schema_version": 1, "records": records })).unwrap();
-    EvidenceCatalog::from_pinned_bytes(&bytes, &digest_of(&bytes)).unwrap()
+    serde_json::to_vec(&json!({ "schema_version": 1, "records": records })).unwrap()
 }

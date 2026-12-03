@@ -3,6 +3,10 @@
 //! Handles model loading, registry tracking, manifest parsing, and hot-swap operations.
 
 pub mod accelerator_observation;
+pub(crate) mod adaptive_controller;
+pub(crate) mod adaptive_executor;
+pub mod adaptive_policy;
+pub mod adaptive_runtime;
 pub mod artifact_preflight;
 pub mod artifact_set;
 pub mod backend_capabilities;
@@ -32,6 +36,8 @@ pub mod tier_synergy;
 #[cfg(feature = "advanced")]
 pub mod tier_synergy_speculative;
 
+#[cfg(test)]
+pub(crate) mod adaptive_test_fixtures;
 mod containment;
 mod drain;
 #[cfg(test)]

@@ -169,3 +169,17 @@ All functions stay at 40 lines or fewer and nesting at 3 or fewer. Recorded over
 | R2-C6 | Recorded under Not in scope and in `IPC_PROTOCOL_SCHEMA.md`. |
 
 **Ledger:** no entry was written on this branch. The integrator appends the gate and implementation entries under the integration lease.
+
+## Adaptive tiers (#50 gap 6, development branch)
+
+Adaptive switching is off unless the operator sets `GG_CORE_ADAPTIVE_POLICY` to a policy file that sets `"enabled": true`. Nothing on IPC can enable, widen or feed it. An invalid policy fails `serve` at startup.
+
+- **Policy** (`models/adaptive_policy.rs`, schema 1, unknown fields refused). It lists 2 to 8 CPU GGUF text-generation tiers, lowest first. Each tier has an `id`, a `models/*.gguf` path, a SHA-256 and an optional pinned artifact-set inventory (`artifact_manifest`). The policy also sets `dwell_ms`, `cooldown_ms`, `window_ms`, `max_switches_per_window`, `min_improvement_bps`, `quality_floor_bps`, `require_custody` (must be `true`), `pressure_queue_depth`, `idle_queue_depth`, `release_wait_ms` (at most 120000), `evaluate_every_ms` (at least 100), and the pinned `evidence_catalog` and `workload`. Every pinned input is read through the no-follow custody open with a byte bound and checked against its digest. At load, the daemon's own loader verifies each tier inventory, and its single weights entry must name exactly that tier's path and digest.
+- **Signal**: only the scheduler queue depth. At or above `pressure_queue_depth` the controller steps one tier down; at or below `idle_queue_depth` it steps one tier up. Latency telemetry is not used yet.
+- **Controller** (`models/adaptive_controller.rs`): a pure function. It holds for dwell, cooldown, the per-window attempt budget, missing custody, missing evidence, no quality gain (step up) or too little p95 gain (step down). Otherwise the existing planner is the eligibility gate (qualification, custody, compiled path, quality floor, memory and headroom).
+- **Evidence** (`models/selection_live_evidence.rs`): a record applies only when the bound artifact set and this daemon's boot-time `runtime_sha256` and `environment_sha256` all match its key.
+- **Execution** (`models/adaptive_executor.rs`): only `spawn_cold_switch` with `ColdSwitchRequest::operator` (operator authority, drain before unload). The target's pinned digest is enforced before any backend reads it (`expected_to_sha256`), and a failure rolls back to the verified source. Attempts are logged on target `gg_core::adaptive` with `reason="adaptive"`. The IPC switch journal is keyed by client operation IDs and has no reason field, so adaptive switches are not journaled there.
+- **Not implemented**: an IPC adaptive status (`handler.rs` is over the size cap), and latency or task-class signals.
+- **Tests**:
+  - Model-free: `adaptive_policy_tests.rs`, `adaptive_controller_tests.rs` and `adaptive_executor_tests.rs` (fake preparer).
+  - Real model, feature `gguf`: `adaptive_real_tests.rs`. It runs only when `GG_ADAPTIVE_BASE`, `GG_ADAPTIVE_LOW` and `GG_ADAPTIVE_HIGH` are set, and prints `ADAPTIVE` lines.

@@ -280,13 +280,15 @@ where
 /// Run the IPC server with the given runtime.
 pub async fn run_ipc_server(runtime: Runtime) -> Result<(), Box<dyn std::error::Error>> {
     let socket_path = get_socket_path();
+    let worker_shutdown = tokio_util::sync::CancellationToken::new();
+    // #50: operator-only adaptive tiers; off unless GG_CORE_ADAPTIVE_POLICY enables them.
+    let _adaptive = runtime.start_adaptive(worker_shutdown.clone())?;
     let handler = std::sync::Arc::new(runtime.ipc_handler);
     let connections = runtime.connections;
     let shutdown = runtime.shutdown;
     let shutdown_timeout = runtime.config.shutdown_timeout;
     let ipc_config = runtime.config.ipc_server.clone();
 
-    let worker_shutdown = tokio_util::sync::CancellationToken::new();
     let worker_handle = gg_core::scheduler::spawn_worker_with_registry(
         runtime.request_queue.clone(),
         runtime.inference_engine.clone(),

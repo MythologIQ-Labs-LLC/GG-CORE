@@ -207,6 +207,10 @@ mod custody_tests;
 #[path = "transition_rebind_tests.rs"]
 mod rebind_tests;
 
+#[cfg(test)]
+#[path = "adaptive_executor_tests.rs"]
+mod adaptive_tests;
+
 #[cfg(all(test, feature = "gguf", feature = "onnx"))]
 #[path = "transition_real_fixtures.rs"]
 pub(crate) mod real_fixtures;
