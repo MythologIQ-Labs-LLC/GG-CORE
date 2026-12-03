@@ -169,3 +169,11 @@ The test executables and NVIDIA's `cudart64_12`/`cublas64_12`/`cublasLt64_12` DL
 | ID / risk | Item | Status | Due |
 | --- | --- | --- | --- |
 | A05 L3 | #224/#154 GPU | First real CUDA execution: offload, fail-closed refusals, cancellation, concurrency and VRAM return proven on hardware (dev run). Open: CPU/GPU output-parity tolerance (owner), pre-weight admission (N2 in the reconciliation review), per-process VRAM attribution, official offline gate, release CUDA architecture list, Metal. | C3/C5 |
+
+## Build-first integrated candidate (2026-12-03, Claude)
+
+Owner directive (build-first mode): implement and integrate all remaining v1 functionality, write tests alongside, execute nothing until the owner authorizes qualification. Candidate: `claude/v1-gpu-int` @ `950d68e`, 65 commits / 341 files over develop `808c39d`, advanced to `develop/v1.0.0` as a **non-release development line, NOT compiled and NOT qualified**. Host-only checks passed: `cargo fmt --check`; `cargo metadata --locked` (runtime and fuzz). Inventory, behaviour changes, open decisions and gaps: `docs/integration/V1_BUILD_FIRST_CANDIDATE.md`. The interrupted VM batch on `8f952f9` is marked INTERRUPTED and is not evidence.
+
+| ID / risk | Item | Status | Due |
+| --- | --- | --- | --- |
+| A19 L3 | Entire build-first candidate | Integrated without compilation; five cross-lane compile errors already found by reading and fixed (`6adf35a`); full compile/test/native/CUDA/Linux/packaging qualification pending owner authorization. | Owner-authorized qualification phase |

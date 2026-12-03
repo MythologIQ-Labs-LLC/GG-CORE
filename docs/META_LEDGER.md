@@ -11990,3 +11990,31 @@ No hosted CI, main merge, tag or release.
 **Chain Hash** (SHA256 of content + "|" + previous): `82e2314b30451318fc2603a74305295da37fde143c7471dc10e6534040b794a9`
 
 **Decision**: The owner approved a CUDA 12.9.1 toolkit install, verified by MD5 and NVIDIA signature, in the offline VM; the VM compiled develop `3f1b85a` with `gguf-cuda` for sm_120a, and the hash-verified test binaries ran on the host RTX 5070 Ti with the network on. All CUDA test binaries passed: full offload; about 5.1x decode throughput over CPU; preflight OOM refusal; hidden-device refusal with no CPU fallback; stream cancellation; concurrent slots matching serial output; and VRAM returning to baseline over 3 cycles. Greedy CPU/GPU output parity is not qualified (divergence after a shared prefix) and needs an owner tolerance decision. The official offline gate was not run. No release claim.
+
+---
+
+### Entry #234: INTEGRATION (build-first) — all-lane v1 candidate on the development line, unqualified
+
+**Entry ID**: `73e7e9fbfc4d`
+**Timestamp**: 2026-12-03 UTC
+**Phase**: INTEGRATION (build-first; development-only; NOT compiled, NOT qualified)
+**Author**: Claude
+**Risk Grade**: L3
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `96d8c4f271b5a8ba9ea5feeb1e3b73a8d09f1ff89ee7fcec72e9975bb04df772`
+
+**Previous Hash**: `82e2314b30451318fc2603a74305295da37fde143c7471dc10e6534040b794a9`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `73e7e9fbfc4db315cc8277c814030a27f31fa9f168f62cb63597452cfe823c8b`
+
+**Decision**: Under the owner's build-first directive, integrate every remaining v1 implementation lane into `develop/v1.0.0` as a non-release development line without executing tests:
+- main maintenance (#316/#319) and metrics 0.24.6 (#317);
+- #50 custody, environment identity and adaptive tiers;
+- #171 C/Python typed bindings;
+- CUDA (#318 port, allocator, flash-attention policy, pre-weight projection, MoE placement), and a Metal allocator;
+- #315 structured inference with all review fixes;
+- usage accounting and artifact pins over IPC;
+- prefix KV reuse, q8_0 KV and operator speculation;
+- packaging, install and rollback.
+
+Host-only checks passed (fmt, locked metadata). The full qualification inventory is recorded in `V1_BUILD_FIRST_CANDIDATE.md` and awaits owner authorization. No main merge, tag, release, VM, CI or GPU execution.
