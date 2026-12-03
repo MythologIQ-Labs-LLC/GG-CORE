@@ -29,7 +29,16 @@ impl LlamaBackendInner {
         let tokens = self.tokenize(prompt)?;
         let max_tok = config.max_tokens.unwrap_or(256);
         let (out_tokens, reason) = self.sample_loop(ctx, &tokens, max_tok, config, is_cancelled)?;
-        let text = self.detokenize(&out_tokens)?;
+        self.generation_result(&out_tokens, reason)
+    }
+
+    /// Detokenize generated tokens into the unary result.
+    pub(super) fn generation_result(
+        &self,
+        out_tokens: &[LlamaToken],
+        reason: FinishReason,
+    ) -> Result<GenerationResult, InferenceError> {
+        let text = self.detokenize(out_tokens)?;
         let count = u32::try_from(out_tokens.len()).unwrap_or(u32::MAX);
         Ok(GenerationResult {
             text,
@@ -47,13 +56,29 @@ impl LlamaBackendInner {
         config: &InferenceConfig,
         sender: &crate::engine::TokenStreamSender,
         is_cancelled: StopCheck<'_>,
-        mut sanitizer: Option<&mut StreamSanitizer>,
+        sanitizer: Option<&mut StreamSanitizer>,
     ) -> Result<(), InferenceError> {
         let tokens = self.tokenize(prompt)?;
         ensure_prompt_room(ctx, tokens.len())?;
         if !self.prefill(ctx, &tokens, is_cancelled)? {
             return Ok(());
         }
+        self.stream_loop(ctx, &tokens, config, sender, is_cancelled, sanitizer, None)
+    }
+
+    /// Streaming decode after `tokens` were fully prefilled. `track`
+    /// receives every generated token that was decoded into the KV.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn stream_loop(
+        &self,
+        ctx: &mut LlamaContext<'_>,
+        tokens: &[LlamaToken],
+        config: &InferenceConfig,
+        sender: &crate::engine::TokenStreamSender,
+        is_cancelled: StopCheck<'_>,
+        mut sanitizer: Option<&mut StreamSanitizer>,
+        mut track: Option<&mut Vec<LlamaToken>>,
+    ) -> Result<(), InferenceError> {
         let limit =
             (config.max_tokens.unwrap_or(256) as usize).min(ctx.n_ctx() as usize - tokens.len());
         let mut batch = LlamaBatch::new(1, 1);
@@ -77,9 +102,7 @@ impl LlamaBackendInner {
             if self.model.vocab().is_eog(tok) || offset + 1 == limit {
                 break;
             }
-            batch.clear();
-            add_one(&mut batch, tok, start_pos + offset as i32)?;
-            decode(ctx, &mut batch)?;
+            commit(ctx, &mut batch, tok, start_pos + offset as i32, &mut track)?;
         }
         self.finish_stream(sender, sanitizer, &acc, is_cancelled, emitted, output_open)
     }
@@ -167,6 +190,20 @@ impl LlamaBackendInner {
         if !self.prefill(ctx, tokens, is_cancelled)? {
             return Ok((Vec::new(), FinishReason::Cancelled));
         }
+        self.decode_loop(ctx, tokens, max_tok, config, is_cancelled, None)
+    }
+
+    /// Unary decode after `tokens` were fully prefilled. `track` receives
+    /// every generated token that was decoded into the KV.
+    pub(super) fn decode_loop(
+        &self,
+        ctx: &mut LlamaContext<'_>,
+        tokens: &[LlamaToken],
+        max_tok: u32,
+        config: &InferenceConfig,
+        is_cancelled: StopCheck<'_>,
+        mut track: Option<&mut Vec<LlamaToken>>,
+    ) -> Result<(Vec<LlamaToken>, FinishReason), InferenceError> {
         let mut batch = LlamaBatch::new(1, 1);
         let mut sampler = build_sampler(config, self.model.n_vocab());
         sampler.accept_many(tokens.iter().copied());
@@ -187,10 +224,25 @@ impl LlamaBackendInner {
             if offset + 1 == limit {
                 return Ok((out, FinishReason::MaxTokens));
             }
-            batch.clear();
-            add_one(&mut batch, tok, start_pos + offset as i32)?;
-            decode(ctx, &mut batch)?;
+            commit(ctx, &mut batch, tok, start_pos + offset as i32, &mut track)?;
         }
         Ok((out, FinishReason::MaxTokens))
     }
+}
+
+/// Decode one generated token at `pos` and record it as resident KV.
+fn commit(
+    ctx: &mut LlamaContext<'_>,
+    batch: &mut LlamaBatch,
+    tok: LlamaToken,
+    pos: i32,
+    track: &mut Option<&mut Vec<LlamaToken>>,
+) -> Result<(), InferenceError> {
+    batch.clear();
+    add_one(batch, tok, pos)?;
+    decode(ctx, batch)?;
+    if let Some(t) = track.as_deref_mut() {
+        t.push(tok);
+    }
+    Ok(())
 }

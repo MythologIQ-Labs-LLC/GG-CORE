@@ -85,40 +85,15 @@ impl<C: Reusable> SlotPool<C> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Lease a live slot, waiting (cancel-aware) up to `max_wait`.
+    /// Lease a live slot, waiting (cancel-aware) up to `max_wait`, with no
+    /// slot preference (production leases go through `lease_preferring`).
+    #[cfg(test)]
     pub(crate) fn lease(
         &self,
         stop: &dyn Fn() -> bool,
         max_wait: Duration,
     ) -> Result<Lease<'_, C>, PoolError> {
-        let start = Instant::now();
-        let mut state = self.lock();
-        loop {
-            if let Some(index) = take_live(&mut state) {
-                let Slot::Live(item) = std::mem::replace(&mut state.slots[index], Slot::Leased)
-                else {
-                    unreachable!("take_live returned a live slot");
-                };
-                return Ok(Lease {
-                    pool: self,
-                    index,
-                    item: Some(item),
-                    tainted: false,
-                });
-            }
-            self.claim_or_fail_fast(&mut state)?;
-            if stop() {
-                return Err(PoolError::Stopped);
-            }
-            if start.elapsed() >= max_wait {
-                return Err(PoolError::Exhausted);
-            }
-            state = self
-                .ready
-                .wait_timeout(state, POLL)
-                .unwrap_or_else(|p| p.into_inner())
-                .0;
-        }
+        self.lease_preferring(stop, max_wait, &|_| false)
     }
 
     /// No live slot: fail fast, or claim one `Empty` slot for refill.

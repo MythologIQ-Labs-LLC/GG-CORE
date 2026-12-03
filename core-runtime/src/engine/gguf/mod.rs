@@ -20,6 +20,8 @@ mod generator;
 mod generator_pool;
 #[cfg(feature = "gguf")]
 mod generator_speculative;
+#[cfg(all(feature = "gguf", feature = "advanced"))]
+mod generator_speculative_run;
 #[cfg(feature = "gguf")]
 mod offload;
 #[cfg(feature = "gguf")]
@@ -28,6 +30,15 @@ mod prefill;
 mod prefill_schedule;
 #[cfg(feature = "gguf")]
 pub mod prepared_context;
+#[cfg(feature = "gguf")]
+mod prepared_context_prefix;
+#[cfg(feature = "gguf")]
+mod prepared_context_reuse;
+#[cfg(all(feature = "gguf", feature = "advanced"))]
+mod speculative_lease;
+#[cfg(all(feature = "gguf", feature = "advanced"))]
+mod speculative_lease_adapters;
+mod speculative_mode;
 #[cfg(all(feature = "gguf", feature = "advanced"))]
 pub mod speculative_session;
 #[cfg(feature = "gguf")]
@@ -36,6 +47,7 @@ mod stop_observe;
 pub(crate) mod test_fixture;
 pub mod threads;
 pub mod working_memory;
+mod working_memory_kv;
 
 #[cfg(all(feature = "gguf", feature = "advanced"))]
 pub use adaptive_speculative::{GgufBlockDraftModel, GgufTargetVerifier};
@@ -46,7 +58,13 @@ pub use context_pool::PoolStatus;
 pub use flash_attn_policy::FlashAttentionPolicy;
 pub use generator::GgufGenerator;
 #[cfg(all(feature = "gguf", feature = "advanced"))]
+pub use generator_speculative_run::SpeculativeRun;
+#[cfg(feature = "gguf")]
+pub use prepared_context_reuse::ReuseScope;
+pub use speculative_mode::SpeculativeMode;
+#[cfg(all(feature = "gguf", feature = "advanced"))]
 pub use speculative_session::GgufSpeculativeSession;
+pub use working_memory_kv::KvCacheKind;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -68,6 +86,12 @@ pub struct GgufConfig {
     /// llama.cpp flash-attention policy (default `Auto`); `Enabled` requires
     /// `n_gpu_layers > 0`.
     pub flash_attn: FlashAttentionPolicy,
+    /// K/V cache element type (default `F16`); `Q8_0` needs flash attention
+    /// not `Disabled` (llama.cpp forces `Auto` on for a quantized V cache).
+    pub kv_type: KvCacheKind,
+    /// Per-slot prefix KV reuse (default off). Reuse also needs a caller
+    /// scope on each request (`GgufGenerator::generate_scoped`).
+    pub prefix_cache: bool,
 }
 
 impl Default for GgufConfig {
@@ -78,6 +102,8 @@ impl Default for GgufConfig {
             n_gpu_layers: 0, // CPU only for sandbox
             n_contexts: 1,
             flash_attn: FlashAttentionPolicy::Auto,
+            kv_type: KvCacheKind::F16,
+            prefix_cache: false,
         }
     }
 }

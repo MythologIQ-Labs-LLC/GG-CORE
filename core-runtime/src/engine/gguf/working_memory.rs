@@ -1,7 +1,8 @@
 //! Per-request working memory for a GGUF context, derived from model metadata.
 //!
-//! A request creates one llama.cpp context: an f16 KV cache sized by `n_ctx`
-//! plus compute buffers sized by `n_ubatch`. [`ContextShape`] is the single
+//! A request creates one llama.cpp context: a KV cache sized by `n_ctx` (f16
+//! by default, optionally `q8_0`, see [`KvCacheKind`]) plus compute buffers
+//! sized by `n_ubatch`. [`ContextShape`] is the single
 //! source of the context parameters *and* the estimate, so they cannot drift.
 //! The estimate is admitted against the shared total before llama.cpp runs,
 //! which keeps allocation failures (and llama.cpp's retention on its
@@ -14,12 +15,12 @@
 //! (see [`ModelDims::bounded`]) and arithmetic overflow yield `usize::MAX`,
 //! which admission refuses before any native allocation.
 
+pub use super::working_memory_kv::KvCacheKind;
 use super::FlashAttentionPolicy;
 
 /// Fixed micro-batch the context is created with (llama.cpp's default).
 pub const N_UBATCH: u32 = 512;
 
-const F16: u64 = 2;
 const F32: u64 = 4;
 const MARGIN_NUM: u64 = 9; // x1.125
 const MARGIN_DEN: u64 = 8;
@@ -36,6 +37,11 @@ pub struct ContextShape {
     /// ops also stay on the CPU, so `n_gpu_layers = 0` means CPU-only even in
     /// a CUDA/Metal build (llama.cpp otherwise offloads both by default).
     pub gpu_offload: bool,
+    /// K and V cache element type (`GgufConfig::kv_type`, default f16).
+    pub kv_type: KvCacheKind,
+    /// Per-slot prefix KV reuse policy (`GgufConfig::prefix_cache`). Not an
+    /// allocation parameter: the estimate ignores it.
+    pub prefix_cache: bool,
 }
 
 impl ContextShape {
@@ -45,6 +51,8 @@ impl ContextShape {
             n_ubatch: N_UBATCH,
             flash_attn: FlashAttentionPolicy::Auto,
             gpu_offload: false,
+            kv_type: KvCacheKind::F16,
+            prefix_cache: false,
         }
     }
 }
@@ -114,9 +122,11 @@ fn raw_bytes(d: &ModelDims, s: &ContextShape) -> Option<u64> {
         return None;
     }
     let (ctx, ub) = (u64::from(s.n_ctx), u64::from(s.n_ubatch));
-    let per_token = d.head_k?.checked_add(d.head_v?)?;
-    let kv = d.n_layer.checked_mul(ctx)?.checked_mul(d.n_head_kv)?;
-    let kv = kv.checked_mul(per_token)?.checked_mul(F16)?;
+    let (head_k, head_v) = (d.head_k?, d.head_v?);
+    let cells = d.n_layer.checked_mul(ctx)?.checked_mul(d.n_head_kv)?;
+    let k = s.kv_type.cache_bytes(cells.checked_mul(head_k)?, head_k)?;
+    let v = s.kv_type.cache_bytes(cells.checked_mul(head_v)?, head_v)?;
+    let kv = k.checked_add(v)?;
     let rows = d
         .n_vocab
         .checked_add(d.n_ff?)?
@@ -134,10 +144,11 @@ fn raw_bytes(d: &ModelDims, s: &ContextShape) -> Option<u64> {
 mod native {
     use std::num::NonZeroU32;
 
-    use llama_cpp_2::context::params::{KvCacheType, LlamaContextParams};
+    use llama_cpp_2::context::params::LlamaContextParams;
     use llama_cpp_2::model::LlamaModel;
 
     use super::{ContextShape, ModelDims};
+    use crate::engine::gguf::GgufConfig;
 
     impl ContextShape {
         /// llama.cpp context parameters for this shape, with the flash
@@ -146,8 +157,8 @@ mod native {
             LlamaContextParams::default()
                 .with_n_ctx(NonZeroU32::new(self.n_ctx))
                 .with_n_ubatch(self.n_ubatch)
-                .with_type_k(KvCacheType::F16)
-                .with_type_v(KvCacheType::F16)
+                .with_type_k(self.kv_type.as_llama())
+                .with_type_v(self.kv_type.as_llama())
                 .with_n_threads(n_threads)
                 .with_n_threads_batch(n_threads)
                 .with_offload_kqv(self.gpu_offload)
@@ -159,6 +170,22 @@ mod native {
     /// The context shape for `n_ctx` and this model's per-request estimate.
     pub fn shape_for(model: &LlamaModel, n_ctx: u32) -> (ContextShape, usize) {
         let shape = ContextShape::new(n_ctx);
+        (
+            shape,
+            super::working_memory_estimate(&model_dims(model), &shape),
+        )
+    }
+
+    /// The full context shape a load config selects and its estimate, so the
+    /// KV type is part of the estimate (`shape_for` alone assumes f16).
+    pub fn shape_for_config(model: &LlamaModel, config: &GgufConfig) -> (ContextShape, usize) {
+        let shape = ContextShape {
+            flash_attn: config.flash_attn,
+            gpu_offload: config.n_gpu_layers > 0,
+            kv_type: config.kv_type,
+            prefix_cache: config.prefix_cache,
+            ..ContextShape::new(config.n_ctx)
+        };
         (
             shape,
             super::working_memory_estimate(&model_dims(model), &shape),
@@ -201,7 +228,7 @@ mod native {
 }
 
 #[cfg(feature = "gguf")]
-pub use native::{model_dims, shape_for};
+pub use native::{model_dims, shape_for, shape_for_config};
 
 #[cfg(test)]
 #[path = "working_memory_tests.rs"]

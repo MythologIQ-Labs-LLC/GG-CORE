@@ -211,6 +211,13 @@ pub trait TargetVerifier: Send + Sync {
 
     /// End-of-sequence token id, if the backend exposes it.
     fn eos_token(&self) -> Option<u32>;
+
+    /// Whether `token` ends generation (excluded from the output by
+    /// [`executor::AdaptiveSpeculativeExecutor::run_controlled`]). Defaults
+    /// to the EOS token; GGUF overrides it with every end-of-generation token.
+    fn is_stop_token(&self, token: u32) -> bool {
+        Some(token) == self.eos_token()
+    }
 }
 
 pub mod executor;

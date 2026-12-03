@@ -2,10 +2,12 @@
 //!
 //! Child module of `engine::inference` so it can reach `InferenceEngine`'s private
 //! speculative fields; relocated here to keep `inference.rs` under the Section-4
-//! Razor file limit. The speculative path is entered only from `run` (which
+//! Razor file limit. This library path is entered only from `run` (which
 //! `Runtime::infer` wraps with prompt-injection scan + PII sanitize), is off by
 //! default, and falls through to single-model on any miss. Rejected draft suffixes
-//! are never committed (enforced by the executor).
+//! are never committed (enforced by the executor). The operator path for the
+//! scheduler worker (`run_controlled`, leased prepared slots) lives in
+//! `inference_speculative_controlled.rs`.
 
 #[cfg(all(feature = "gguf", feature = "advanced"))]
 use std::sync::Arc;
@@ -138,6 +140,10 @@ impl InferenceEngine {
         })
     }
 }
+
+// Operator speculation on the worker's unary path (GG_CORE_SPECULATIVE).
+#[path = "inference_speculative_controlled.rs"]
+mod controlled;
 
 #[cfg(test)]
 mod b21d_security_tests {

@@ -17,7 +17,10 @@ use std::time::Instant;
 use super::heuristic::{AdaptiveVerificationScheduler, HeuristicConfidenceEstimator};
 use super::telemetry::SpeculativeTelemetry;
 use super::{BlockDraftModel, ConfidenceEstimator, TargetVerifier, VerificationScheduler};
-use crate::engine::InferenceError;
+use crate::engine::{FinishReason, InferenceError};
+
+/// Cooperative stop check polled before every speculative step.
+pub type StepStop<'a> = Option<&'a (dyn Fn() -> bool + Send + Sync)>;
 
 /// Composes the adaptive-speculative pieces into a production decode loop.
 pub struct AdaptiveSpeculativeExecutor<'a> {
@@ -76,6 +79,40 @@ impl<'a> AdaptiveSpeculativeExecutor<'a> {
         Ok(generated)
     }
 
+    /// Serving-path loop with the plain decoder's contract: generate up to
+    /// `max_tokens`, stop *before* any stop token (it is never returned),
+    /// and poll `should_stop` before every step (`Cancelled`). The finish
+    /// reason is `Stop`, `MaxTokens` or `Cancelled`, as in the GGUF decoder.
+    pub async fn run_controlled(
+        &self,
+        prompt_tokens: &[u32],
+        max_tokens: usize,
+        should_stop: StepStop<'_>,
+    ) -> Result<(Vec<u32>, FinishReason), InferenceError> {
+        let mut context = prompt_tokens.to_vec();
+        let mut generated: Vec<u32> = Vec::new();
+        while generated.len() < max_tokens {
+            if should_stop.is_some_and(|f| f()) {
+                return Ok((generated, FinishReason::Cancelled));
+            }
+            let step = self.step(&context).await?;
+            if step.is_empty() {
+                break;
+            }
+            for tok in step {
+                if self.verifier.is_stop_token(tok) {
+                    return Ok((generated, FinishReason::Stop));
+                }
+                context.push(tok);
+                generated.push(tok);
+                if generated.len() >= max_tokens {
+                    return Ok((generated, FinishReason::MaxTokens));
+                }
+            }
+        }
+        Ok((generated, FinishReason::MaxTokens))
+    }
+
     /// One speculative step. Returns the tokens committed this step (never a
     /// rejected suffix); falls back to a single target token on any dead end.
     async fn step(&self, context: &[u32]) -> Result<Vec<u32>, InferenceError> {
@@ -119,3 +156,7 @@ impl<'a> AdaptiveSpeculativeExecutor<'a> {
 #[cfg(test)]
 #[path = "executor_tests.rs"]
 mod executor_tests;
+
+#[cfg(test)]
+#[path = "executor_controlled_tests.rs"]
+mod controlled_tests;

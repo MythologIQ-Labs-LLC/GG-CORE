@@ -1,5 +1,6 @@
 //! GGUF environment settings (`GG_CORE_N_CTX`, `GG_CORE_N_THREADS`,
-//! `GG_CORE_N_GPU_LAYERS`, `GG_CORE_FLASH_ATTN`), split from `config.rs`.
+//! `GG_CORE_N_GPU_LAYERS`, `GG_CORE_FLASH_ATTN`, and the optimization keys
+//! in `config_gguf_opt.rs`), split from `config.rs`.
 //!
 //! Strict like every resource setting (#194): an invalid explicit value fails
 //! the load, never substitutes a default.
@@ -8,7 +9,10 @@ use std::ffi::OsStr;
 
 use super::memory::ConfigError;
 use super::resource::{self, ResourceConfigError};
-use crate::engine::gguf::FlashAttentionPolicy;
+use crate::engine::gguf::{FlashAttentionPolicy, KvCacheKind, SpeculativeMode};
+
+#[path = "config_gguf_opt.rs"]
+mod opt;
 
 const FLASH_VAR: &str = "GG_CORE_FLASH_ATTN";
 
@@ -21,6 +25,12 @@ pub struct GgufEnvConfig {
     pub n_gpu_layers: u32,
     /// llama.cpp flash-attention policy; `on` requires GPU layer offload.
     pub flash_attn: FlashAttentionPolicy,
+    /// `GG_CORE_KV_TYPE` (default f16).
+    pub kv_type: KvCacheKind,
+    /// `GG_CORE_PREFIX_CACHE` (default off).
+    pub prefix_cache: bool,
+    /// `GG_CORE_SPECULATIVE` (default off; `mtp` is refused at load).
+    pub speculative: SpeculativeMode,
 }
 
 impl Default for GgufEnvConfig {
@@ -30,6 +40,9 @@ impl Default for GgufEnvConfig {
             n_threads: 0,
             n_gpu_layers: 0,
             flash_attn: FlashAttentionPolicy::Auto,
+            kv_type: KvCacheKind::F16,
+            prefix_cache: false,
+            speculative: SpeculativeMode::Off,
         }
     }
 }
@@ -86,6 +99,10 @@ fn load_gpu_layers() -> Result<u32, ConfigError> {
 pub(crate) fn load_gguf_config() -> Result<GgufEnvConfig, ConfigError> {
     let n_gpu_layers = load_gpu_layers()?;
     let flash_attn = parse_flash_attn(std::env::var_os(FLASH_VAR).as_deref(), n_gpu_layers)?;
+    let kv_type = opt::parse_kv_type(std::env::var_os(opt::KV_TYPE_VAR).as_deref(), flash_attn)?;
+    let prefix_cache = opt::parse_prefix_cache(std::env::var_os(opt::PREFIX_VAR).as_deref())?;
+    let speculative = opt::parse_speculative(std::env::var_os(opt::SPEC_VAR).as_deref())?;
+    opt::validate_speculative(&speculative)?;
     Ok(GgufEnvConfig {
         n_ctx: resource::from_env(
             "GG_CORE_N_CTX",
@@ -103,6 +120,9 @@ pub(crate) fn load_gguf_config() -> Result<GgufEnvConfig, ConfigError> {
         )?,
         n_gpu_layers,
         flash_attn,
+        kv_type,
+        prefix_cache,
+        speculative,
     })
 }
 
