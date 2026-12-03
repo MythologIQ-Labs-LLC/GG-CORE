@@ -8,7 +8,7 @@ use crate::models::backend_capabilities::{
 use crate::models::capability_snapshot::{HardwareFacts, OperatorConstraints};
 use crate::models::model_selection_policy::CandidateRefusal;
 
-const TEXT: InferenceTask = InferenceTask::TextGeneration;
+pub(super) const TEXT: InferenceTask = InferenceTask::TextGeneration;
 const NO_ELIGIBLE: ModelAction<'static> = ModelAction::Refuse(PlanRefusal::NoEligibleModel);
 const INVALID: ModelAction<'static> = ModelAction::Refuse(PlanRefusal::InvalidPolicy);
 const PREFERENCES: [DegradedModelPreference; 3] = [
@@ -36,6 +36,7 @@ fn loaded(id: &str, backend: Option<BackendKind>, task: InferenceTask) -> Loaded
         backend,
         paths: vec![ServingPath::new(task, ExecutionTarget::Cpu)],
         declared_only_paths: Vec::new(),
+        custody_verified: false,
     }
 }
 
@@ -63,13 +64,13 @@ fn snapshot(loaded: Vec<LoadedModelCapability>, budget: Option<usize>) -> Capabi
 }
 
 /// A valid profile with a KNOWN headroom value that must never be emitted.
-fn hardware() -> HardwareProfile {
+pub(super) fn hardware() -> HardwareProfile {
     let mut profile = HardwareProfile::detect_local();
     profile.unreserved_ram_bytes = Some(1 << 40);
     profile
 }
 
-fn gguf(id: &str) -> LoadedModelCapability {
+pub(super) fn gguf(id: &str) -> LoadedModelCapability {
     loaded(id, Some(BackendKind::Gguf), TEXT)
 }
 

@@ -26,6 +26,12 @@ mod open;
 pub use open::open_nofollow;
 pub(crate) use open::open_nofollow_io;
 
+#[path = "integrity_bounded.rs"]
+mod bounded;
+#[cfg(test)]
+pub(crate) use bounded::tests::Scripted;
+pub(crate) use bounded::{sha256_exact, SizedRead, StreamFault};
+
 /// Identity of the file that was hashed: device + inode on Unix; volume
 /// serial + NTFS file index on Windows (the handle-level identity that
 /// survives renames and differs between distinct files). Size on both.

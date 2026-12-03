@@ -14,6 +14,7 @@ use super::protocol_selection_types::{
 use super::protocol_typed::TYPED_INFERENCE_FEATURE;
 use crate::models::capability_snapshot::capability_snapshot;
 use crate::models::hardware_profile::HardwareProfile;
+use crate::models::runtime_identity::cached_runtime_sha256;
 use crate::models::selection_trace::{selection_trace, SelectionTraceInput};
 
 /// Additive protocol features this daemon advertises in `handshake_ack`.
@@ -45,7 +46,11 @@ impl IpcHandler {
         .await;
         let hardware = HardwareProfile::detect_with_limits(self.model_lifecycle.resource_limits());
         let input = trace_input(request);
-        let trace = selection_trace(&snapshot, &hardware, &input);
+        let mut trace = selection_trace(&snapshot, &hardware, &input);
+        // Read-only: computed at daemon boot before the syscall filter (the
+        // executable path lookup is not on the seccomp allowlist); never
+        // computed here, so an unwarmed embedded handler reports `null`.
+        trace.runtime_sha256 = cached_runtime_sha256();
         // Serializing plain structs of strings, integers and enums cannot fail;
         // `null` would be reported rather than a fabricated trace.
         let value = serde_json::to_value(&trace).unwrap_or(serde_json::Value::Null);

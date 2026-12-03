@@ -160,6 +160,7 @@ async fn a_source_never_attaches_to_an_unloaded_handle() {
         relative_path: "a.gguf".into(),
         sha256: "sha-a".into(),
         backend: crate::models::lifecycle::ModelBackend::Gguf,
+        artifact_set_sha256: None,
     };
     assert!(!lc.record_source(a, source).await);
     assert!(lc.source(a).is_none());

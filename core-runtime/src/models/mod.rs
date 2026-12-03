@@ -16,6 +16,7 @@ pub mod manifest;
 pub mod model_selection_policy;
 pub mod pool;
 pub mod pool_types;
+pub mod runtime_identity;
 pub mod selection_evidence;
 pub(crate) mod selection_trace;
 pub mod selection_workload;

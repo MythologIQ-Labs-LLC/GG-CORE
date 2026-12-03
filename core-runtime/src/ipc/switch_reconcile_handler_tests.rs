@@ -128,6 +128,7 @@ async fn a_failed_journal_append_refuses_the_switch_before_any_mutation() {
         relative_path: "models/a.gguf".into(),
         sha256: "0".repeat(64),
         backend: ModelBackend::Gguf,
+        artifact_set_sha256: None,
     };
     assert!(lifecycle.record_source(a, source).await);
     daemon.ipc_handler.switch_journal.fail_writes();
