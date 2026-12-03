@@ -69,7 +69,10 @@ fn x86_identity() -> Option<X86Identity> {
     vendor.extend_from_slice(&base.edx.to_le_bytes());
     vendor.extend_from_slice(&base.ecx.to_le_bytes());
     let vendor = String::from_utf8(vendor).ok()?;
-    if !vendor.bytes().all(|b| b.is_ascii_alphanumeric() || b == b' ') {
+    if !vendor
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b' ')
+    {
         return None;
     }
     let leaf = __cpuid(1);

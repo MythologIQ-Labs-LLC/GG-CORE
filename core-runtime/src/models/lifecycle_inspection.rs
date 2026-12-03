@@ -13,6 +13,12 @@ impl ModelLifecycle {
         mut visit: impl FnMut(&str, ModelHandle, &dyn Model),
     ) {
         if !std::ptr::eq(self.engine.as_ref(), engine) {
+            // Fail closed, but observably: a mis-wired caller must not read
+            // "no models" as a truthful snapshot.
+            tracing::warn!(
+                target: "gg_core::models",
+                "instance inspection called with a foreign engine; reporting no models"
+            );
             return;
         }
         let index = self.index.read().await;

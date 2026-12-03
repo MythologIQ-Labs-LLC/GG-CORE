@@ -12,15 +12,19 @@ fn inspect() -> Result<serde_json::Value, String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let probe_accelerators = args.len() == 2 && args[1] == "--probe-accelerators";
     if args.len() != 1 && !probe_accelerators {
-        return Err("usage: inspect_selection_environment RUNTIME_EXECUTABLE [--probe-accelerators]".into());
+        return Err(
+            "usage: inspect_selection_environment RUNTIME_EXECUTABLE [--probe-accelerators]".into(),
+        );
     }
     let executable = Path::new(&args[0]);
-    let (digest, identity) = hash_file(executable)
-        .map_err(|_| "cannot hash nominated runtime executable")?;
+    let (digest, identity) =
+        hash_file(executable).map_err(|_| "cannot hash nominated runtime executable")?;
     check_identity_unchanged(executable, &identity)
         .map_err(|_| "nominated executable changed during observation")?;
     let observation = HardwareObservation::detect();
-    let observation_sha256 = observation.observation_sha256().map_err(|e| e.to_string())?;
+    let observation_sha256 = observation
+        .observation_sha256()
+        .map_err(|e| e.to_string())?;
     let accelerator_observation = probe_accelerators.then(AcceleratorObservation::probe);
     Ok(serde_json::json!({
         "schema_version": 1,
@@ -34,7 +38,9 @@ fn inspect() -> Result<serde_json::Value, String> {
 }
 
 fn main() -> ExitCode {
-    match inspect().and_then(|value| serde_json::to_string_pretty(&value).map_err(|e| e.to_string())) {
+    match inspect()
+        .and_then(|value| serde_json::to_string_pretty(&value).map_err(|e| e.to_string()))
+    {
         Ok(json) => {
             println!("{json}");
             ExitCode::SUCCESS

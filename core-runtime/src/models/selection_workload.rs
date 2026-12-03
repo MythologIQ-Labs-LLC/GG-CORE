@@ -131,18 +131,24 @@ impl WorkloadWire {
             || self.concurrency == 0
             || self.batch_size == 0
             || self.batch_size as usize > MAX_BATCH_SIZE
-            || self.timeout_ms.is_some_and(|ms| ms == 0 || ms > InferenceParams::MAX_TIMEOUT_MS)
+            || self
+                .timeout_ms
+                .is_some_and(|ms| ms == 0 || ms > InferenceParams::MAX_TIMEOUT_MS)
         {
             return false;
         }
         match (self.task, self.mode, &self.generation) {
-            (InferenceTask::TextGeneration, RequestMode::Unary | RequestMode::Streaming, Some(g)) => {
-                self.valid_generation(g)
-            }
+            (
+                InferenceTask::TextGeneration,
+                RequestMode::Unary | RequestMode::Streaming,
+                Some(g),
+            ) => self.valid_generation(g),
             (InferenceTask::Embedding, RequestMode::TypedBatch, None) => self.batch_size > 1,
-            (InferenceTask::Embedding | InferenceTask::Classification, RequestMode::TypedSingle, None) => {
-                self.batch_size == 1
-            }
+            (
+                InferenceTask::Embedding | InferenceTask::Classification,
+                RequestMode::TypedSingle,
+                None,
+            ) => self.batch_size == 1,
             _ => false,
         }
     }
@@ -150,7 +156,9 @@ impl WorkloadWire {
     fn valid_generation(&self, generation: &Generation) -> bool {
         // No silent truncation of benchmark context or generation limits.
         self.batch_size == 1
-            && self.max_input_tokens.checked_add(generation.max_tokens)
+            && self
+                .max_input_tokens
+                .checked_add(generation.max_tokens)
                 .is_some_and(|total| total <= self.context_tokens)
             && InferenceParams {
                 max_tokens: generation.max_tokens as usize,

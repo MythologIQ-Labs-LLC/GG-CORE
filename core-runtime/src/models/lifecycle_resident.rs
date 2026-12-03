@@ -196,7 +196,7 @@ impl Resident {
     pub(super) fn matches_model(&self, model: &dyn Model) -> bool {
         self.model
             .as_deref()
-            .is_some_and(|resident| std::ptr::eq(resident, model))
+            .is_some_and(|resident| std::ptr::addr_eq(resident, model))
     }
 
     pub(super) fn clone_model(&self) -> Arc<dyn Model> {

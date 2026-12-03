@@ -7,7 +7,10 @@
 
 use serde::Serialize;
 
-#[cfg(any(feature = "gguf-cuda", all(feature = "gguf-metal", target_os = "macos")))]
+#[cfg(any(
+    feature = "gguf-cuda",
+    all(feature = "gguf-metal", target_os = "macos")
+))]
 const MAX_REPORTED_DEVICES: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -66,13 +69,20 @@ impl AcceleratorObservation {
             devices: Vec::new(),
             serving_qualified: false,
         };
-        #[cfg(any(feature = "gguf-cuda", all(feature = "gguf-metal", target_os = "macos")))]
+        #[cfg(any(
+            feature = "gguf-cuda",
+            all(feature = "gguf-metal", target_os = "macos")
+        ))]
         native_probe(&mut result);
         result
     }
 }
 
-#[cfg(any(test, feature = "gguf-cuda", all(feature = "gguf-metal", target_os = "macos")))]
+#[cfg(any(
+    test,
+    feature = "gguf-cuda",
+    all(feature = "gguf-metal", target_os = "macos")
+))]
 fn memory_facts(total: usize, free: usize) -> (Option<u64>, Option<u64>) {
     let total = u64::try_from(total).ok().filter(|value| *value > 0);
     // Zero free is ambiguous in a native report. Never substitute total
@@ -83,7 +93,10 @@ fn memory_facts(total: usize, free: usize) -> (Option<u64>, Option<u64>) {
     (total, free)
 }
 
-#[cfg(any(feature = "gguf-cuda", all(feature = "gguf-metal", target_os = "macos")))]
+#[cfg(any(
+    feature = "gguf-cuda",
+    all(feature = "gguf-metal", target_os = "macos")
+))]
 fn native_probe(result: &mut AcceleratorObservation) {
     use llama_cpp_2::{list_llama_ggml_backend_devices, LlamaBackendDeviceType};
 
@@ -133,7 +146,10 @@ mod tests {
         assert_eq!(memory_facts(100, 80), (Some(100), Some(80)));
     }
 
-    #[cfg(not(any(feature = "gguf-cuda", all(feature = "gguf-metal", target_os = "macos"))))]
+    #[cfg(not(any(
+        feature = "gguf-cuda",
+        all(feature = "gguf-metal", target_os = "macos")
+    )))]
     #[test]
     fn non_native_build_reports_unknown_hardware_not_absence() {
         let report = AcceleratorObservation::probe();

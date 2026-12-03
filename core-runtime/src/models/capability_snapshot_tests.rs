@@ -210,7 +210,10 @@ async fn engine_replacement_under_same_id_is_not_attributed_to_old_handle() {
         )
         .await;
     assert_eq!(lc.get_handle("m").await, Some(old));
-    assert!(capability_snapshot(&lc, &engine, true).await.loaded.is_empty());
+    assert!(capability_snapshot(&lc, &engine, true)
+        .await
+        .loaded
+        .is_empty());
 }
 
 #[tokio::test]
@@ -239,6 +242,9 @@ async fn reload_observes_the_new_instance_and_handle_together() {
     assert_eq!(snapshot.loaded[0].handle_id, new.id());
     assert_eq!(
         snapshot.loaded[0].declared_only_paths,
-        vec![ServingPath::new(InferenceTask::Embedding, ExecutionTarget::Cpu)]
+        vec![ServingPath::new(
+            InferenceTask::Embedding,
+            ExecutionTarget::Cpu
+        )]
     );
 }

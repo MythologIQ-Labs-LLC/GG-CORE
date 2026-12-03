@@ -111,7 +111,10 @@ fn validate(manifest: &Inventory) -> Result<(), ArtifactSetError> {
     }
     if manifest.assets.is_empty()
         || manifest.assets.len() > MAX_ASSETS
-        || !manifest.assets.iter().any(|asset| asset.role == AssetRole::Weights)
+        || !manifest
+            .assets
+            .iter()
+            .any(|asset| asset.role == AssetRole::Weights)
     {
         return Err(ArtifactSetError::InvalidCount);
     }
@@ -153,7 +156,11 @@ fn portable_component(part: &str) -> bool {
     {
         return false;
     }
-    let stem = part.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    let stem = part
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
     if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
         return false;
     }
@@ -169,7 +176,9 @@ fn portable_component(part: &str) -> bool {
 fn verify_asset(path: &Path, asset: &Asset, index: usize) -> Result<(), ArtifactSetError> {
     let unavailable = |_| ArtifactSetError::AssetUnavailable(index);
     let mut file = open_nofollow(path).map_err(unavailable)?;
-    let initial = file.metadata().map_err(|_| ArtifactSetError::AssetUnavailable(index))?;
+    let initial = file
+        .metadata()
+        .map_err(|_| ArtifactSetError::AssetUnavailable(index))?;
     if initial.len() != asset.size_bytes {
         return Err(ArtifactSetError::SizeMismatch(index));
     }
