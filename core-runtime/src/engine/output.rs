@@ -33,6 +33,9 @@ pub struct GenerationResult {
     pub tokens_generated: u32,
     /// Reason generation stopped.
     pub finish_reason: FinishReason,
+    /// Tokenized prompt length, when the backend measured it (GGUF unary
+    /// generation). `None` when the backend does not report it.
+    pub prompt_tokens: Option<u32>,
 }
 
 /// Result of embedding generation.

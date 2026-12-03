@@ -50,6 +50,7 @@ impl Model for PanickingWeights {
             text: String::new(),
             tokens_generated: 0,
             finish_reason: FinishReason::Stop,
+            prompt_tokens: None,
         }))
     }
 

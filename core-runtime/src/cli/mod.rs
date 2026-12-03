@@ -17,6 +17,7 @@
 
 pub mod config_cmd;
 pub mod health;
+pub mod infer_output;
 pub mod ipc_client;
 pub mod ipc_client_auth;
 pub mod models_cmd;

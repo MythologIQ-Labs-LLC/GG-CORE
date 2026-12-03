@@ -34,6 +34,7 @@ impl Model for Declares {
             text: String::new(),
             tokens_generated: 0,
             finish_reason: crate::engine::FinishReason::MaxTokens,
+            prompt_tokens: None,
         }))
     }
     async fn unload(&mut self) -> Result<(), EngineError> {

@@ -43,6 +43,7 @@ fn generation_result_structure_valid() {
         text: "Generated text output".to_string(),
         tokens_generated: 5,
         finish_reason: FinishReason::Stop,
+        prompt_tokens: None,
     };
 
     assert!(!result.text.is_empty());
@@ -121,6 +122,7 @@ fn inference_output_generation_identification() {
         text: "Output".to_string(),
         tokens_generated: 1,
         finish_reason: FinishReason::Stop,
+        prompt_tokens: None,
     };
     let output = InferenceOutput::Generation(generation);
 

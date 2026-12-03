@@ -4,7 +4,7 @@
 
 use thiserror::Error;
 
-use crate::engine::InferenceConfig;
+use crate::engine::{FinishReason, InferenceConfig};
 
 #[derive(Error, Debug)]
 pub enum InferenceError {
@@ -134,12 +134,20 @@ impl InferenceParams {
 }
 
 /// Result of inference execution.
+///
+/// `tokens_generated` is the completion token count. `prompt_tokens` and
+/// `finish_reason` are usage facts the backend reported; `None` means the
+/// backend did not measure them (never a guess).
 #[derive(Debug, Clone)]
 pub struct InferenceResult {
     /// Generated text output.
     pub output: String,
     pub tokens_generated: usize,
     pub finished: bool,
+    /// Tokenized prompt length, when the backend measured it.
+    pub prompt_tokens: Option<usize>,
+    /// Why generation stopped, when the backend reported it.
+    pub finish_reason: Option<FinishReason>,
 }
 
 #[cfg(test)]

@@ -24,13 +24,40 @@ pub unsafe extern "C" fn core_infer(
     params: *const CoreInferenceParams,
     out_result: *mut CoreInferenceResult,
 ) -> CoreErrorCode {
-    if runtime.is_null() || session.is_null() {
-        set_last_error("null runtime or session pointer");
-        return CoreErrorCode::NullPointer;
-    }
-    if model_id.is_null() || prompt.is_null() || out_result.is_null() {
+    if out_result.is_null() {
         set_last_error("null argument pointer");
         return CoreErrorCode::NullPointer;
+    }
+    match infer_checked(runtime, session, model_id, prompt, params) {
+        Ok(r) => {
+            write_inference_result(&r, &mut *out_result);
+            CoreErrorCode::Ok
+        }
+        Err(code) => code,
+    }
+}
+
+/// Validate handles, session and strings, then run one request through the
+/// security-enforcing façade (shared by `core_infer` and
+/// `core_infer_with_usage`). `Err` carries the code; the last-error string
+/// is already set.
+///
+/// # Safety
+/// Same pointer contract as `core_infer` (`params` may be null).
+pub(super) unsafe fn infer_checked(
+    runtime: *mut CoreRuntime,
+    session: *mut CoreSession,
+    model_id: *const c_char,
+    prompt: *const c_char,
+    params: *const CoreInferenceParams,
+) -> Result<crate::engine::InferenceResult, CoreErrorCode> {
+    if runtime.is_null() || session.is_null() {
+        set_last_error("null runtime or session pointer");
+        return Err(CoreErrorCode::NullPointer);
+    }
+    if model_id.is_null() || prompt.is_null() {
+        set_last_error("null argument pointer");
+        return Err(CoreErrorCode::NullPointer);
     }
 
     let rt = &*runtime;
@@ -41,23 +68,16 @@ pub unsafe extern "C" fn core_infer(
         .tokio
         .block_on(async { rt.inner.ipc_handler.auth.validate(&sess.token).await })
     {
-        return e.into();
+        return Err(e.into());
     }
 
-    let model_str = match CStr::from_ptr(model_id).to_str() {
-        Ok(s) => s,
-        Err(_) => {
-            set_last_error("invalid UTF-8 in model_id");
-            return CoreErrorCode::InvalidParams;
-        }
+    let Ok(model_str) = CStr::from_ptr(model_id).to_str() else {
+        set_last_error("invalid UTF-8 in model_id");
+        return Err(CoreErrorCode::InvalidParams);
     };
-
-    let prompt_str = match CStr::from_ptr(prompt).to_str() {
-        Ok(s) => s,
-        Err(_) => {
-            set_last_error("invalid UTF-8 in prompt");
-            return CoreErrorCode::InvalidParams;
-        }
+    let Ok(prompt_str) = CStr::from_ptr(prompt).to_str() else {
+        set_last_error("invalid UTF-8 in prompt");
+        return Err(CoreErrorCode::InvalidParams);
     };
 
     let default_params = CoreInferenceParams::default();
@@ -70,19 +90,11 @@ pub unsafe extern "C" fn core_infer(
 
     // Route through the security-enforcing façade (scan -> engine -> sanitize).
     // No worker is spawned in FFI init, so the old enqueue+await path deadlocked.
-    let result = rt
-        .tokio
-        .block_on(async { rt.inner.infer(model_str, prompt_str, &rust_params).await });
-
-    match result {
-        Ok(r) => {
-            write_inference_result(&r, &mut *out_result);
-            CoreErrorCode::Ok
-        }
-        // `From<InferenceError>` sets the last-error string AND maps the variant
-        // (ModelNotLoaded -> ModelNotFound, SecurityRejected -> SecurityRejected).
-        Err(e) => CoreErrorCode::from(e),
-    }
+    // `From<InferenceError>` sets the last-error string AND maps the variant
+    // (ModelNotLoaded -> ModelNotFound, SecurityRejected -> SecurityRejected).
+    rt.tokio
+        .block_on(async { rt.inner.infer(model_str, prompt_str, &rust_params).await })
+        .map_err(CoreErrorCode::from)
 }
 
 /// Submit inference request with timeout (blocking).

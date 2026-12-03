@@ -118,23 +118,40 @@ impl InferenceEngine {
             .run(&prompt_tokens, params.max_tokens)
             .await
             .map_err(|e| InferenceError::ExecutionFailed(e.to_string()))?;
-        Self::into_result(target_gen, out_tokens)
+        Self::into_result(
+            target_gen,
+            out_tokens,
+            prompt_tokens.len(),
+            params.max_tokens,
+        )
     }
 
-    /// Detokenize the generated tokens into an `InferenceResult`.
+    /// Detokenize the generated tokens into an `InferenceResult`. The
+    /// executor stops at the end-of-generation token or at `max_tokens`, so
+    /// reaching the limit is `MaxTokens` and anything shorter is `Stop`.
     #[cfg(all(feature = "gguf", feature = "advanced"))]
     fn into_result(
         target_gen: &crate::engine::gguf::GgufGenerator,
         out_tokens: Vec<u32>,
+        prompt_tokens: usize,
+        max_tokens: usize,
     ) -> Result<InferenceResult, InferenceError> {
+        use crate::engine::FinishReason;
         let tokens_generated = out_tokens.len();
         let text = target_gen
             .detokenize(&out_tokens)
             .map_err(|e| InferenceError::ExecutionFailed(e.to_string()))?;
+        let reason = if tokens_generated >= max_tokens {
+            FinishReason::MaxTokens
+        } else {
+            FinishReason::Stop
+        };
         Ok(InferenceResult {
             output: text,
             tokens_generated,
             finished: true,
+            prompt_tokens: Some(prompt_tokens),
+            finish_reason: Some(reason),
         })
     }
 }

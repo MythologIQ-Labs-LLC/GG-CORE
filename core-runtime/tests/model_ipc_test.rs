@@ -42,6 +42,7 @@ impl Model for MockModel {
             text: "mock".into(),
             tokens_generated: 1,
             finish_reason: gg_core::engine::FinishReason::MaxTokens,
+            prompt_tokens: None,
         }))
     }
     async fn unload(&mut self) -> Result<(), InferenceError> {

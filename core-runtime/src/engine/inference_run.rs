@@ -57,6 +57,8 @@ impl InferenceEngine {
                 output: gen.text,
                 tokens_generated: gen.tokens_generated as usize,
                 finished: true,
+                prompt_tokens: gen.prompt_tokens.map(|n| n as usize),
+                finish_reason: Some(gen.finish_reason),
             }),
             _ => Err(InferenceError::ExecutionFailed(
                 "Model returned non-generation output".into(),

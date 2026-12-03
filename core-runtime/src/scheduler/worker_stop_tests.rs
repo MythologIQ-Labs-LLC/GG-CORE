@@ -71,6 +71,7 @@ impl Model for SlowModel {
             text: "partial output".into(),
             tokens_generated: 3,
             finish_reason: finish,
+            prompt_tokens: None,
         }))
     }
     async fn unload(&mut self) -> Result<(), EngineError> {

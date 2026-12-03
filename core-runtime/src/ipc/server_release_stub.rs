@@ -39,6 +39,7 @@ impl Model for Blocking {
             text: "ok".into(),
             tokens_generated: 1,
             finish_reason: FinishReason::Stop,
+            prompt_tokens: None,
         }))
     }
     async fn infer_cancellable(

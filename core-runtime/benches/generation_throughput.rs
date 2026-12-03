@@ -14,6 +14,7 @@ fn create_generation_result(token_count: usize) -> GenerationResult {
         text,
         tokens_generated: token_count as u32,
         finish_reason: FinishReason::MaxTokens,
+        prompt_tokens: None,
     }
 }
 

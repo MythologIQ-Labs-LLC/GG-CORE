@@ -17,7 +17,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 use super::{classify_worker_error, IpcHandler};
-use crate::engine::inference::{InferenceError, InferenceResult};
+use crate::engine::inference::InferenceError;
 use crate::ipc::protocol::{InferenceErrorCode, InferenceRequest, InferenceResponse, RequestId};
 use crate::scheduler::{Priority, ResponseRx};
 
@@ -127,11 +127,7 @@ type WorkerOutcome = <ResponseRx as std::future::Future>::Output;
 
 fn worker_outcome(id: RequestId, outcome: WorkerOutcome) -> InferenceResponse {
     match outcome {
-        Ok(Ok(InferenceResult {
-            output,
-            tokens_generated,
-            finished,
-        })) => InferenceResponse::success(id, output, tokens_generated, finished),
+        Ok(Ok(result)) => InferenceResponse::from_result(id, result),
         Ok(Err(e)) => {
             let code = classify_worker_error(&e);
             InferenceResponse::error_coded(id, e, code)

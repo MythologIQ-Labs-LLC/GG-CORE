@@ -43,6 +43,7 @@ impl Model for MockModel {
             text: "hello world".into(),
             tokens_generated: 2,
             finish_reason: FinishReason::Stop,
+            prompt_tokens: None,
         }))
     }
     async fn unload(&mut self) -> Result<(), EngineError> {

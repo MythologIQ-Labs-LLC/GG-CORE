@@ -55,6 +55,7 @@ impl Model for HeldDestructor {
             text: String::new(),
             tokens_generated: 0,
             finish_reason: FinishReason::Stop,
+            prompt_tokens: None,
         }))
     }
 

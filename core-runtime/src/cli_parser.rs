@@ -191,6 +191,8 @@ OPTIONS:
                          llama3, gemma (must match the loaded model)
     --system TEXT        System instructions (requires --chat-template)
     --stream             Enable token-by-token streaming output
+    --json               Print one JSON object with output and usage
+                         (prompt_tokens, completion_tokens, finish_reason)
     --timeout-ms <MS>    Request deadline enforced by the daemon (default: 300000)
 
 EXIT CODES:

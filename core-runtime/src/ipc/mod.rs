@@ -26,6 +26,7 @@ pub mod protocol_selection_types;
 pub mod protocol_switch_types;
 pub mod protocol_typed;
 pub mod protocol_types;
+pub mod protocol_usage_types;
 pub mod server;
 mod stream_bridge;
 mod switch_journal;
