@@ -153,8 +153,8 @@ fn cpu_and_empty_gpu_pools_bypass_device_sampling() {
     assert_eq!(super::pool_demand(false, usize::MAX, 3).unwrap(), None);
     assert_eq!(super::pool_demand(true, usize::MAX, 0).unwrap(), None);
     // Invalid/absent estimate cannot reach native device sampling here.
-    assert!(super::preflight_pool(&cpu, usize::MAX, 3).is_ok());
-    assert!(super::preflight_pool(&gpu, usize::MAX, 0).is_ok());
+    assert!(super::preflight_pool(&cpu, usize::MAX, 3, None).is_ok());
+    assert!(super::preflight_pool(&gpu, usize::MAX, 0, None).is_ok());
 }
 
 #[test]

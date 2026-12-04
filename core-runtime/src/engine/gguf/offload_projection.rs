@@ -157,3 +157,8 @@ pub(crate) fn context_with_staging(context_bytes: usize, staging_bytes: usize) -
 #[cfg(test)]
 #[path = "offload_projection_tests.rs"]
 mod tests;
+
+#[path = "offload_layer_split.rs"]
+mod split;
+#[cfg(feature = "gguf")]
+pub(super) use split::project_split_demand;

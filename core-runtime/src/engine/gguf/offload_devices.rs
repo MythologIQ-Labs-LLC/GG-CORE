@@ -1,6 +1,6 @@
 //! Restrict native inference placement to compiled local GPU registries.
 use llama_cpp_2::llama_backend::LlamaBackend;
-use llama_cpp_2::model::params::LlamaModelParams;
+use llama_cpp_2::model::params::{LlamaModelParams, LlamaSplitMode};
 use llama_cpp_2::{
     list_llama_ggml_backend_devices, max_devices, LlamaBackendDevice, LlamaBackendDeviceType,
 };
@@ -73,6 +73,7 @@ pub(super) fn model_params(
     backend: &LlamaBackend,
     layers: u32,
     moe_experts: MoeExpertPlacement,
+    binding: Option<&DeviceBinding>,
 ) -> Result<LlamaModelParams, InferenceError> {
     let params = LlamaModelParams::default().with_n_gpu_layers(layers);
     if layers == 0 {
@@ -83,7 +84,8 @@ pub(super) fn model_params(
             "native GPU offload unsupported; refusing CPU fallback".into(),
         ));
     }
-    let ids: Vec<_> = discover()?.iter().map(|d| d.index).collect();
+    let binding = binding.ok_or_else(|| InferenceError::ModelError("missing GPU binding".into()))?;
+    let ids: Vec<_> = binding.devices.iter().map(|d| d.index).collect();
     if ids.len() > max_devices() {
         return Err(InferenceError::ModelError(
             "native GPU device list exceeds backend capacity".into(),
@@ -91,18 +93,53 @@ pub(super) fn model_params(
     }
     let params = params
         .with_devices(&ids)
+        .and_then(|p| p.with_split_mode(LlamaSplitMode::Layer).with_tensor_split(&binding.shares))
         .map_err(|e| InferenceError::ModelError(format!("GPU device binding refused: {e}")))?;
     Ok(apply_moe_placement(params, moe_experts))
 }
 
-/// Fresh samples from the same registry allowlist as model placement.
-/// The native registry is assumed stable; native proof of that assumption
-/// and exact placement is still required.
-pub(super) fn memory_snapshot() -> Result<Vec<(usize, usize)>, InferenceError> {
-    Ok(discover()?
-        .into_iter()
-        .map(|d| (d.memory_free, d.memory_total))
-        .collect())
+/// Exact ordered registry identities and explicit native layer-split shares.
+/// The shares never change between metadata probe, load and context allocation.
+pub(in crate::engine::gguf) struct DeviceBinding {
+    devices: Vec<LlamaBackendDevice>,
+    pub(in crate::engine::gguf) shares: Vec<f32>,
+}
+
+impl DeviceBinding {
+    pub(in crate::engine::gguf) fn capture() -> Result<Self, InferenceError> {
+        Self::from_devices(discover()?)
+    }
+
+    fn from_devices(devices: Vec<LlamaBackendDevice>) -> Result<Self, InferenceError> {
+        let shares = devices.iter().map(|d| {
+            let capacity = d.memory_free.checked_sub(
+                crate::engine::gpu_admission::device_reserve(d.memory_total),
+            ).filter(|n| *n > 0 && d.memory_free <= d.memory_total)
+                .ok_or_else(|| InferenceError::ModelError("invalid or exhausted GPU capacity".into()))?;
+            Ok(capacity as f32)
+        }).collect::<Result<Vec<_>, InferenceError>>()?;
+        if shares.is_empty() || shares.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+            return Err(InferenceError::ModelError("invalid GPU split shares".into()));
+        }
+        Ok(Self { devices, shares })
+    }
+
+    /// Validate the captured identity against fresh readings, in order.
+    /// A changed registry cannot silently redirect allocations.
+    fn sample(&self, current: Vec<LlamaBackendDevice>) -> Result<Vec<(usize, usize)>, InferenceError> {
+        if current.len() != self.devices.len() || self.devices.iter().zip(&current).any(|(a, b)| {
+            a.index != b.index || a.name != b.name || a.description != b.description
+                || a.backend != b.backend || a.device_type != b.device_type
+                || a.memory_total != b.memory_total
+        }) {
+            return Err(InferenceError::ModelError("GPU binding identity changed; refusing allocation".into()));
+        }
+        Ok(current.iter().map(|d| (d.memory_free, d.memory_total)).collect())
+    }
+
+    pub(in crate::engine::gguf) fn memory_snapshot(&self) -> Result<Vec<(usize, usize)>, InferenceError> {
+        self.sample(discover()?)
+    }
 }
 
 #[cfg(test)]

@@ -36,6 +36,7 @@ pub struct LlamaBackendInner {
     pub(super) model: LlamaModel,
     pub(super) shape: super::working_memory::ContextShape,
     working_bytes: usize,
+    pub(super) gpu_binding: Option<super::offload::DeviceBinding>,
     pub(super) n_threads: i32,
 }
 
@@ -72,13 +73,14 @@ impl LlamaBackendInner {
     pub fn load(path: &Path, config: &super::GgufConfig) -> Result<Self, InferenceError> {
         super::offload::validate_load_config(config)?;
         let backend = process_backend()?;
-        let (model, shape, working_bytes) = super::offload::load_weights(backend, path, config)?;
+        let (model, shape, working_bytes, gpu_binding) = super::offload::load_weights(backend, path, config)?;
         let n_threads = resolve_threads(config.n_threads);
         Ok(Self {
             backend,
             model,
             shape,
             working_bytes,
+            gpu_binding,
             n_threads,
         })
     }
@@ -144,7 +146,7 @@ impl LlamaBackendInner {
                 "prepared contexts require exactly one sequence".into(),
             ));
         }
-        let _gpu_admission = super::offload::admit_context(&self.shape, self.working_bytes)?;
+        let _gpu_admission = super::offload::admit_context(&self.shape, self.working_bytes, self.gpu_binding.as_ref())?;
         CONTEXTS_CREATED_HERE.with(|c| c.set(c.get() + 1));
         self.model
             .new_context(self.backend, params)

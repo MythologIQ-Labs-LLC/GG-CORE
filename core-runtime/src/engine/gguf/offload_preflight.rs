@@ -18,7 +18,8 @@ use std::path::Path;
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::model::LlamaModel;
 
-use super::super::offload_projection::{device_demand, gguf_dir, project, Placement};
+use super::super::offload_projection::{context_with_staging, gguf_dir, project, project_split_demand, Placement};
+use super::devices::DeviceBinding;
 use super::super::GgufConfig;
 use crate::engine::InferenceError;
 
@@ -33,8 +34,9 @@ pub(super) fn preflight_weights(
     backend: &LlamaBackend,
     path: &Path,
     config: &GgufConfig,
+    binding: &DeviceBinding,
 ) -> Result<usize, InferenceError> {
-    let (n_layer, context_bytes) = probe_metadata(backend, path, config)?;
+    let (n_layer, context_bytes) = probe_metadata(backend, path, config, binding)?;
     let tensors = gguf_dir::read_tensor_extents(path).map_err(refused)?;
     let placement = Placement {
         n_layer,
@@ -42,22 +44,29 @@ pub(super) fn preflight_weights(
         moe_experts: config.moe_experts,
     };
     let projection = project(&tensors, &placement).ok_or_else(|| refused("weight sum overflow"))?;
-    let demand = device_demand(&projection, context_bytes)
+    let staging = usize::try_from(projection.staging_bytes).map_err(|_| refused("staging estimate overflow"))?;
+    let slot = context_with_staging(context_bytes, staging)
         .ok_or_else(|| refused("unbounded context estimate or demand overflow"))?;
+    let demands = project_split_demand(&tensors, &placement, &binding.shares, slot)
+        .ok_or_else(|| refused("unbounded device-specific projection"))?;
     tracing::info!(
         target: "gg_core::gpu_admission",
         device_weight_bytes = projection.device_bytes,
         host_expert_bytes = projection.host_expert_bytes,
         staging_bytes = projection.staging_bytes,
         context_bytes,
-        demand,
+        device_demands = ?demands,
         "pre-weight GPU projection"
     );
-    super::check_context_memory(demand).map_err(|error| match error {
-        InferenceError::ModelError(message) => refused(message),
-        other => other,
-    })?;
-    usize::try_from(projection.staging_bytes).map_err(|_| refused("staging estimate overflow"))
+    let memory = binding.memory_snapshot()?;
+    if demands.len() != memory.len() {
+        return Err(refused("GPU projection count mismatch"));
+    }
+    for (demand, reading) in demands.into_iter().zip(memory) {
+        crate::engine::gpu_admission::admit_gpu_working_set(demand, &[reading])
+            .map_err(refused)?;
+    }
+    Ok(staging)
 }
 
 /// Layer count and one context's estimate from a `no_alloc` metadata load.
@@ -65,8 +74,9 @@ fn probe_metadata(
     backend: &LlamaBackend,
     path: &Path,
     config: &GgufConfig,
+    binding: &DeviceBinding,
 ) -> Result<(u32, usize), InferenceError> {
-    let params = super::devices::model_params(backend, config.n_gpu_layers, config.moe_experts)?
+    let params = super::devices::model_params(backend, config.n_gpu_layers, config.moe_experts, Some(binding))?
         .with_no_alloc(true);
     let probe = LlamaModel::load_from_file(backend, path, &params)
         .map_err(|e| refused(format!("no_alloc metadata probe failed: {e}")))?;

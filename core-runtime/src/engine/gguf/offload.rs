@@ -23,6 +23,7 @@ use super::GgufConfig;
 
 #[path = "offload_devices.rs"]
 mod devices;
+pub(super) use devices::DeviceBinding;
 #[path = "offload_moe.rs"]
 mod moe;
 #[path = "offload_preflight.rs"]
@@ -76,16 +77,17 @@ pub(super) fn load_weights(
     backend: &LlamaBackend,
     path: &Path,
     config: &GgufConfig,
-) -> Result<(LlamaModel, ContextShape, usize), InferenceError> {
+) -> Result<(LlamaModel, ContextShape, usize, Option<DeviceBinding>), InferenceError> {
     let _allocation = (config.n_gpu_layers > 0)
         .then(lock_gpu_allocation)
         .transpose()?;
-    let staging_bytes = if config.n_gpu_layers > 0 {
-        preflight::preflight_weights(backend, path, config)?
+    let binding = (config.n_gpu_layers > 0).then(DeviceBinding::capture).transpose()?;
+    let staging_bytes = if let Some(binding) = &binding {
+        preflight::preflight_weights(backend, path, config, binding)?
     } else {
         0
     };
-    let params = devices::model_params(backend, config.n_gpu_layers, config.moe_experts)?;
+    let params = devices::model_params(backend, config.n_gpu_layers, config.moe_experts, binding.as_ref())?;
     let model = LlamaModel::load_from_file(backend, path, &params)
         .map_err(|e| InferenceError::ModelError(format!("load: {e}")))?;
     let (shape, mut bytes) = moe::context_for(&model, config);
@@ -95,9 +97,9 @@ pub(super) fn load_weights(
         // conservatively in the runtime's total-memory admission ledger.
         bytes = super::offload_projection::context_with_staging(bytes, staging_bytes)
             .ok_or_else(|| InferenceError::ModelError("GPU slot demand overflow".into()))?;
-        check_context_memory(bytes)?;
+        check_context_memory(bytes, binding.as_ref())?;
     }
-    Ok((model, shape, bytes))
+    Ok((model, shape, bytes, binding))
 }
 
 /// Keep the admission guard alive through native context allocation.
@@ -105,12 +107,13 @@ pub(super) fn load_weights(
 pub(super) fn admit_context(
     shape: &ContextShape,
     bytes: usize,
+    binding: Option<&DeviceBinding>,
 ) -> Result<Option<MutexGuard<'static, ()>>, InferenceError> {
     if !shape.gpu_offload {
         return Ok(None);
     }
     let guard = lock_gpu_allocation()?;
-    check_context_memory(bytes)?;
+    check_context_memory(bytes, binding)?;
     Ok(Some(guard))
 }
 
@@ -142,10 +145,11 @@ pub(super) fn preflight_pool(
     shape: &ContextShape,
     slot_bytes: usize,
     capacity: usize,
+    binding: Option<&DeviceBinding>,
 ) -> Result<(), InferenceError> {
     if let Some(bytes) = pool_demand(shape.gpu_offload, slot_bytes, capacity)? {
         let _guard = lock_gpu_allocation()?;
-        check_context_memory(bytes)?;
+        check_context_memory(bytes, binding)?;
     }
     Ok(())
 }
@@ -165,8 +169,8 @@ pub(super) fn lock_gpu_allocation() -> Result<MutexGuard<'static, ()>, Inference
 /// refuses drivers reporting unknown or inconsistent dedicated-memory data.
 /// This is a pre-allocation safety gate, not a promise that external processes
 /// cannot change free memory between sampling and allocation.
-pub(super) fn check_context_memory(required_bytes: usize) -> Result<(), InferenceError> {
-    let eligible = devices::memory_snapshot()?;
+fn check_context_memory(required_bytes: usize, binding: Option<&DeviceBinding>) -> Result<(), InferenceError> {
+    let eligible = binding.ok_or_else(|| InferenceError::ModelError("missing GPU binding".into()))?.memory_snapshot()?;
     admit_gpu_working_set(required_bytes, &eligible)
 }
 
