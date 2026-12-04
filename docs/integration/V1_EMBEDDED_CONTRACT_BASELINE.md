@@ -86,8 +86,37 @@ in `core-runtime/tests/public_status_quantiles_test.rs` enforces
 this directionality with separate null and legacy numeric reader tests. Current IPC inference frames and measurement collectors
 are not changed by this PR.
 
-This is an **unmerged compatibility proposal** pending the owner-supported
-v1 interface decision in #112. It does not grant release GO, claim percentile
-instrumentation, or justify a performance comparison. Actual experimental
+The owner approved this intentional pre-v1 compatibility change on 2026-12-04
+([#112 decision](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/112#issuecomment-7423749085)).
+Implementation remains staged, not admitted. Approval does not grant release GO,
+claim percentile instrumentation, or justify a performance comparison. Actual experimental
 benchmarks remain in the secured packaged IPC bench and #156/#196, with
 precise sample-count/metric-definition limitations.
+
+### Consumer migration and exact qualification
+
+- A missing measurement is not zero. Rust readers use `Option<f64>`; JSON
+  readers accept `null` and render unavailable values without numeric coercion.
+  New readers can decode legacy numeric values, but historical estimates are
+  not retroactively genuine observations. Do not rewrite historical artifacts.
+- Source candidate `f0dae31d46a830c9384f594957ec4daa541d3184` retains the reviewed
+  producer and external-consumer test blobs; reconciled test modules and current
+  integration still require execution. Local Python 3.13.5 checker and test blobs
+  matched repository Git IDs `80fd45e64f6c5168f4d91cfd743fea30f8826699` and
+  `173b4529b322a1ba66e10b579126ecc064ac5e41`: 5/5 methods passed, including 14
+  malformed/refusal subcases; py_compile passed. Mocked invocations are not
+  installed acceptance.
+- Organization default-branch searches for the three field names and RequestStats
+  found producer/tests, separate deployment-debug P99, and historical CoreForge
+  terminal-status JSON. At CoreForge alpha/1 `e8e84951301ead4b029e24a32b95a2816c077bff`,
+  inspect sidecar client/wire/backend/identity, in-process backend, lifecycle,
+  GGCoreBridge and its contract test: no direct percentile fields or RequestStats
+  references. This bounded source inspection is not exhaustive dependency or
+  installed-consumer verification. No downstream source, pin or release changed.
+- Next gated allocation: exact source identity, fmt, strict default and
+  onnx/gguf/ffi Clippy, default and advanced status tests, external public
+  status quantile tests, adaptive binding-memory regression, Python checker
+  tests; preserve logs and failure dispositions. Existing independent risk
+  review and integrated/installed authenticated CLI acceptance remain mandatory.
+  Do not launch additional hosted allocation without explicit charter authority.
+  Keep #112 open for other compatibility obligations and #268 open until admission.
