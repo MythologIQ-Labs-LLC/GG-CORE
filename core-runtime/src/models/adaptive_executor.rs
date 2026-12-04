@@ -123,19 +123,23 @@ pub(crate) async fn adaptive_step_signals(
     match decide_explained(policy, &state.control, signals, resident, &facts) {
         Decision::Hold(hold) => StepOutcome::Held(hold),
         Decision::Switch { request, to_tier } => {
+            let downshift = policy
+                .tiers
+                .iter()
+                .position(|tier| tier.id == id)
+                .is_some_and(|from| to_tier < from);
             let guard = if let Some(queue) = queue {
-                match queue.try_adaptive_switch(&id).await {
+                match queue.try_adaptive_switch(&id, !downshift).await {
                     Some(guard)
                         if ctx.lifecycle.resource_limits().is_some_and(|limits| {
                             limits.current_concurrent() == 0
                         }) => Some(guard),
                     _ => {
-                        if policy.tiers.iter().position(|tier| tier.id == id)
-                            .is_some_and(|from| to_tier < from)
-                        {
+                        if downshift {
                             state.control.defer_downshift(handle, now, policy.window());
+                            return StepOutcome::Held(Hold::PendingPinnedWork);
                         }
-                        return StepOutcome::Held(Hold::PendingPinnedWork);
+                        return StepOutcome::Held(Hold::BusyOtherWork);
                     }
                 }
             } else {

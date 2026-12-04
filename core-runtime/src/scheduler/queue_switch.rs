@@ -22,32 +22,40 @@ impl RequestQueue {
     }
 
     /// Do not wait behind native work or discard an accepted request pinned
-    /// to the source tier. Enqueue/dequeue ownership and queue lock order
-    /// exclude a race between this observation and the adaptive transition.
-    pub(crate) async fn try_adaptive_switch(&self, from: &str) -> Option<OwnedRwLockWriteGuard<()>> {
+    /// to the source tier. Escalation additionally requires every live lane
+    /// to be empty, rechecked under the exclusive barrier.
+    pub(crate) async fn try_adaptive_switch(
+        &self,
+        from: &str,
+        require_idle: bool,
+    ) -> Option<OwnedRwLockWriteGuard<()>> {
         let guard = self.adaptive_gate.clone().try_write_owned().ok()?;
-        if self.is_closed() || self.has_pinned_pending(from).await {
+        if self.is_closed() || self.has_blocking_pending(from, require_idle).await {
             return None;
         }
         Some(guard)
     }
 
-    async fn has_pinned_pending(&self, from: &str) -> bool {
+    async fn has_blocking_pending(&self, from: &str, require_idle: bool) -> bool {
         let main = self.queue.lock().await;
         let streaming = self.streaming.lock().await;
         let typed = self.typed.lock().await;
         let structured = self.structured.lock().await;
         let now = Instant::now();
         let live = |deadline: Option<Instant>| deadline.is_none_or(|at| at > now);
-        main.iter().any(|r| r.model_id == from && !r.is_cancelled() && live(r.deadline))
-            || streaming.iter().any(|r| {
-                r.model_id == from && !r.is_cancelled() && live(r.deadline)
-            })
+        let blocks = |id: &str| require_idle || id == from;
+        main.iter()
+            .any(|r| blocks(&r.model_id) && !r.is_cancelled() && live(r.deadline))
+            || streaming
+                .iter()
+                .any(|r| blocks(&r.model_id) && !r.is_cancelled() && live(r.deadline))
             || typed.iter().any(|r| {
-                r.model_id == from && !r.cancelled.load(Ordering::Acquire) && live(r.deadline)
+                blocks(&r.model_id) && !r.cancelled.load(Ordering::Acquire) && live(r.deadline)
             })
             || structured.iter().any(|r| {
-                r.request.model_id == from && !r.request.is_cancelled() && live(r.request.deadline)
+                blocks(&r.request.model_id)
+                    && !r.request.is_cancelled()
+                    && live(r.request.deadline)
             })
     }
 

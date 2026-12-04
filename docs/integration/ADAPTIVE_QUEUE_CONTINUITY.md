@@ -32,3 +32,15 @@ Source candidate only: tests cover the four queue lanes, dispatch ownership,
 refusal and release, deferred-pressure expiry and instance identity. Compile
 and run these plus worker wake/shutdown, real-model switch, queue deadline
 and abort/rollback races before acceptance.
+
+## Idle escalation recheck (source-only remediation)
+
+An escalation requires no live pending work in any of the four lanes at
+exclusive-barrier acquisition, not merely an earlier idle snapshot. Downshift
+retains the outgoing-model-only pinned-work rule. Cancelled or expired queued
+work is ignored, as before. The existing active-work and lifecycle fences
+remain mandatory. Source regressions distinguish all four live lanes from
+cancelled/expired work and distinguish escalation from downshift.
+
+Compile, fmt, regression execution and independent review are NOT RUN on this
+successor. Do not infer qualification from predecessor evidence.
