@@ -1,4 +1,4 @@
-//! Operator speculation on the daemon's unary path (`GG_CORE_SPECULATIVE`).
+//! Operator speculation on the daemon and embedded unary paths (`GG_CORE_SPECULATIVE`).
 //!
 //! `configure_operator_speculation` applies the operator mode once at
 //! startup; `try_speculative_controlled` is entered from `run_controlled`
@@ -88,20 +88,28 @@ impl InferenceEngine {
         prompt: &str,
         params: &InferenceParams,
         control: &StopControl,
-        budget: (Option<usize>, Option<&mut crate::memory::ResourceGuard>),
+        budget: (Option<usize>, Option<&mut crate::memory::ResourceGuard>, bool),
     ) -> Option<Result<InferenceResult, InferenceError>> {
         use crate::engine::gguf::{GgufGenerator, SpeculativeRun};
 
         let target_gen = target.as_any().downcast_ref::<GgufGenerator>()?;
-        let draft = self.admitted_operator_draft(target_id).await?;
-        let draft_gen = draft.as_any().downcast_ref::<GgufGenerator>()?;
+        let (cap, guard, allow_lookup) = budget;
         let mut config = params.to_config();
-        if config.temperature > 0.0 || control.should_stop() {
+        if !self.spec_config.is_active() || config.temperature > 0.0 || control.should_stop() {
             return None;
         }
-        let scratch =
-            target_gen.speculative_scratch_estimate(draft_gen, self.spec_config.max_draft_tokens)?;
-        if !admit_scratch(scratch, budget) {
+        let draft = self.admitted_operator_draft(target_id).await;
+        let draft_gen = draft
+            .as_ref()
+            .and_then(|model| model.as_any().downcast_ref::<GgufGenerator>());
+        if draft_gen.is_none() && !allow_lookup {
+            return None;
+        }
+        let scratch = target_gen.speculative_scratch_estimate(
+            draft_gen.unwrap_or(target_gen),
+            self.spec_config.max_draft_tokens,
+        )?;
+        if !admit_scratch(scratch, (cap, guard)) {
             return None;
         }
         config.max_memory_bytes = Some(scratch);
@@ -110,9 +118,14 @@ impl InferenceEngine {
             config: &self.spec_config,
             telemetry: self.spec_telemetry.as_ref(),
         };
-        let out = target_gen
-            .speculative_unary(draft_gen, prompt, &config, run, Some(&check))
-            .await;
+        let out = match draft_gen {
+            Some(draft) => target_gen
+                .speculative_unary(draft, prompt, &config, run, Some(&check))
+                .await,
+            None => target_gen
+                .speculative_lookup(prompt, &config, run, Some(&check))
+                .await,
+        };
         match out {
             Ok(None) => None,
             Ok(Some(gen)) => Some(outcome(gen, config.timeout_ms)),

@@ -88,7 +88,7 @@ impl InferenceEngine {
                 prompt,
                 params,
                 control,
-                (max_memory_bytes, guard),
+                (max_memory_bytes, guard, false),
             )
             .await
         {

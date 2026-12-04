@@ -77,7 +77,10 @@ impl Runtime {
         if !verdict.allowed {
             return Err(InferenceError::SecurityRejected(REJECTION_MESSAGE.into()));
         }
-        let mut result = self.inference_engine.run(model_id, prompt, params).await?;
+        let mut result = self
+            .inference_engine
+            .run_embedded(model_id, prompt, params, Some(&self.resource_limits))
+            .await?;
         let s = self.security.sanitize_output(&result.output);
         telemetry::record_output_sanitize(model_id, s.latency_us, s.redactions as u64);
         result.output = s.output;

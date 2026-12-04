@@ -56,7 +56,8 @@ pub(crate) fn deterministic_sampling(config: &InferenceConfig) -> bool {
 /// seated token) fits a context of `n_ctx`, so the plain decoder's limit
 /// `min(max, n_ctx - prompt)` equals `max` and no verify can overflow.
 pub(crate) fn fits_context(n_ctx: u32, prompt: usize, max: usize, max_draft: usize) -> bool {
-    prompt >= 1
+    (1..=super::working_memory::N_UBATCH as usize).contains(&max_draft)
+        && prompt >= 1
         && prompt
             .checked_add(max)
             .and_then(|n| n.checked_add(max_draft))
@@ -198,7 +199,7 @@ fn prime_draft<'p>(
 
 /// Run the adaptive executor over the leased sessions.
 async fn execute(
-    drafter: &LeasedDraft<'_>,
+    drafter: &dyn crate::engine::adaptive_speculative::BlockDraftModel,
     verifier: &LeasedTarget<'_>,
     config: &InferenceConfig,
     run: SpeculativeRun<'_>,
@@ -241,3 +242,6 @@ mod scratch_tests {
         assert_eq!(scratch_bytes(1024, 32000, 32000, usize::MAX), None);
     }
 }
+
+#[path = "generator_speculative_lookup.rs"]
+mod lookup;

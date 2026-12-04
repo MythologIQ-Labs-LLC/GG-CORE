@@ -20,6 +20,9 @@ mod speculative_wire;
 #[path = "inference_run.rs"]
 mod controlled_run;
 
+#[path = "inference_embedded.rs"]
+mod embedded_run;
+
 // Admission fence for drain-before-unload switching (#153 option 2, S9).
 #[path = "inference_fence.rs"]
 mod fence;
@@ -102,35 +105,6 @@ impl InferenceEngine {
     /// Unregister a model.
     pub async fn unregister_model(&self, model_id: &str) {
         self.models.write().await.remove(model_id);
-    }
-
-    /// Run inference on text prompt using the specified model.
-    ///
-    /// `params.timeout_ms` is a wall-clock deadline measured from this call;
-    /// prompt prefill and generation stop at their next checkpoint once it
-    /// passes and the call fails with `DeadlineExceeded`.
-    pub(crate) async fn run(
-        &self,
-        model_id: &str,
-        prompt: &str,
-        params: &InferenceParams,
-    ) -> Result<InferenceResult, InferenceError> {
-        params.validate()?;
-        let control = StopControl::from_timeout(None, params.timeout_ms);
-        let model = self.admit(model_id, Some(&control)).await?;
-        let prompt = self.apply_degraded_context(prompt)?;
-        // B-21c: config-gated speculative decode (off by default); miss -> single-model.
-        #[cfg(all(feature = "gguf", feature = "advanced"))]
-        if let Some(r) = self
-            .try_speculative(model_id, &model, &prompt, params)
-            .await
-        {
-            return match control.stop_error() {
-                Some(stopped) => Err(stopped),
-                None => r,
-            };
-        }
-        Self::infer_controlled(&model, &prompt, params, None, &control, None).await
     }
 
     /// Test convenience over `run_controlled`: a caller-owned cancel flag and
