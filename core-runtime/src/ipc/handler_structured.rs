@@ -178,7 +178,9 @@ fn refuse(id: RequestId, message: &str, code: InferenceErrorCode) -> Response {
 fn enqueue_refused(id: RequestId, message: &str) -> Response {
     let code = if message == QueueError::ShuttingDown.to_string() {
         InferenceErrorCode::ShuttingDown
-    } else if message == QueueError::QueueFull.to_string() {
+    } else if message == QueueError::QueueFull.to_string()
+        || message == QueueError::AdaptiveSwitching.to_string()
+    {
         InferenceErrorCode::AdmissionRejected
     } else {
         InferenceErrorCode::InputInvalid

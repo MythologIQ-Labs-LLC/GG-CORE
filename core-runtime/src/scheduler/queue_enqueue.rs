@@ -94,6 +94,7 @@ impl RequestQueue {
             return Err(QueueError::InvalidTimeout);
         }
 
+        let _admission = self.adaptive_admission()?;
         let mut queue = self.queue.lock().await;
         if self.is_closed() {
             return Err(QueueError::ShuttingDown);
@@ -166,6 +167,7 @@ impl RequestQueue {
     ) -> Result<u64, QueueError> {
         check_context(&prompt, self.config.max_context_tokens)?;
         let deadline = stream_deadline(config.timeout_ms)?;
+        let _admission = self.adaptive_admission()?;
         let queue = self.queue.lock().await;
         if self.is_closed() {
             return Err(QueueError::ShuttingDown);

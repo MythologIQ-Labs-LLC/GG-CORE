@@ -80,34 +80,35 @@ async fn worker_loop(queue: &RequestQueue, ctx: &WorkerCtx, shutdown: Cancellati
             drain_cancelled(queue, &mut cursor).await;
             break;
         }
+        // Read ownership spans dequeue through completion. An adaptive
+        // switch cannot slip between a dequeue and the engine's admission.
+        let dispatch = tokio::select! {
+            biased;
+            () = shutdown.cancelled() => {
+                drain_cancelled(queue, &mut cursor).await;
+                break;
+            }
+            guard = queue.adaptive_dispatch() => guard,
+        };
         if let Some(work) = next_ready(queue, &mut cursor).await {
             if shutdown.is_cancelled() {
                 reject_shutdown(work).await;
+                drop(dispatch);
                 drain_cancelled(queue, &mut cursor).await;
                 break;
             }
             run(ctx, work).await;
+            drop(dispatch);
             continue;
         }
+        drop(dispatch);
         tokio::select! {
             biased;
             () = shutdown.cancelled() => {
-                tracing::info!("worker: shutdown signal received");
                 drain_cancelled(queue, &mut cursor).await;
                 break;
             }
-            // `None` means another queue has work: rotate again.
-            req_opt = queue.wait_and_dequeue() => {
-                if let Some(request) = req_opt {
-                    cursor = (MAIN + 1) % QUEUES;
-                    if shutdown.is_cancelled() {
-                        reject_shutdown(Work::Main(request)).await;
-                        drain_cancelled(queue, &mut cursor).await;
-                        break;
-                    }
-                    run(ctx, Work::Main(request)).await;
-                }
-            }
+            () = queue.wait_for_pending() => {}
         }
     }
 }

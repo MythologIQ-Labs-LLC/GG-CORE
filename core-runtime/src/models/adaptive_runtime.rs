@@ -108,7 +108,7 @@ async fn run_loop(ctx: AdaptiveContext, queue: Arc<RequestQueue>, shutdown: Canc
             other_pending: pressure.other_pending,
             active_work,
         };
-        let outcome = adaptive_step_signals(&ctx, &mut state, signals).await;
+        let outcome = adaptive_step_signals(&ctx, &mut state, signals, Some(&queue)).await;
         let resident = status::resident_tier(&ctx).await;
         status::daemon_status().record_step(&outcome, resident, now);
         tracing::debug!(target: "gg_core::adaptive", ?outcome, queue_depth = pressure.matching, oldest_wait_ms = pressure.oldest_wait_ms, other_pending = pressure.other_pending, active_work, "adaptive evaluation");

@@ -29,6 +29,7 @@ const MAX_REMEMBERED_ATTEMPTS: usize = 256;
 pub(crate) struct AdaptiveState {
     entered: Instant,
     attempts: VecDeque<Instant>,
+    deferred: Option<(ModelHandle, Instant)>,
 }
 
 impl AdaptiveState {
@@ -36,6 +37,7 @@ impl AdaptiveState {
         Self {
             entered: now,
             attempts: VecDeque::new(),
+            deferred: None,
         }
     }
 
@@ -43,10 +45,25 @@ impl AdaptiveState {
     /// the cooldown and the window budget.
     pub(crate) fn record_attempt(&mut self, now: Instant) {
         self.entered = now;
+        self.deferred = None;
         if self.attempts.len() == MAX_REMEMBERED_ATTEMPTS {
             self.attempts.pop_front();
         }
         self.attempts.push_back(now);
+    }
+
+    /// Preserve the original pressure observation only for this exact
+    /// resident instance and for at most one policy window.
+    pub(crate) fn defer_downshift(&mut self, handle: ModelHandle, now: Instant) {
+        if self.deferred.is_none_or(|(old, _)| old != handle) {
+            self.deferred = Some((handle, now));
+        }
+    }
+
+    fn deferred_for(&self, handle: ModelHandle, now: Instant, window: std::time::Duration) -> bool {
+        self.deferred.is_some_and(|(old, at)| {
+            old == handle && now.saturating_duration_since(at) < window
+        })
     }
 
     fn last_attempt(&self) -> Option<Instant> {
@@ -106,6 +123,7 @@ pub(crate) enum Hold {
     BelowImprovement,
     BusyOtherWork,
     CandidateLatency,
+    PendingPinnedWork,
     Planner(String),
 }
 
@@ -143,7 +161,8 @@ pub(crate) fn decide_explained(
     facts: &PlanningFacts<'_>,
 ) -> Decision {
     let planned = gate(policy, state, signals, resident).and_then(|current| {
-        let target = direction(policy, signals, current)?;
+        let deferred = state.deferred_for(resident.handle, signals.now, policy.window());
+        let target = direction(policy, signals, current, deferred)?;
         plan_target(policy, resident, facts, current, target)?;
         Ok(target)
     });
@@ -194,12 +213,13 @@ fn direction(
     policy: &AdaptiveSelectionPolicy,
     signals: AdaptiveSignals,
     current: usize,
+    deferred: bool,
 ) -> Result<usize, Hold> {
     let latency_pressure = signals.queue_depth > 0
         && policy
             .pressure_queue_wait_ms
             .is_some_and(|limit| signals.oldest_wait_ms >= limit);
-    if signals.queue_depth >= policy.pressure_queue_depth || latency_pressure {
+    if signals.queue_depth >= policy.pressure_queue_depth || latency_pressure || deferred {
         return current.checked_sub(1).ok_or(Hold::AtBottomTier);
     }
     if signals.queue_depth <= policy.idle_queue_depth {

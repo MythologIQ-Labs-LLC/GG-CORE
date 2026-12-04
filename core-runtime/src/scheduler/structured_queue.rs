@@ -34,6 +34,7 @@ impl RequestQueue {
             .validate()
             .map_err(|e| e.to_string())?;
         check_context(&prompt, self.config.max_context_tokens).map_err(|e| e.to_string())?;
+        let _admission = self.adaptive_admission().map_err(|e| e.to_string())?;
         let main = self.queue.lock().await;
         if self.is_closed() {
             return Err(QueueError::ShuttingDown.to_string());

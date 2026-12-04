@@ -181,6 +181,7 @@ fn hold_reason(hold: &Hold) -> &'static str {
         Hold::BelowImprovement => "below_improvement",
         Hold::BusyOtherWork => "busy_other_work",
         Hold::CandidateLatency => "candidate_latency",
+        Hold::PendingPinnedWork => "pending_pinned_work",
         Hold::Planner(_) => "planner",
     }
 }

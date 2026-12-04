@@ -81,6 +81,7 @@ impl RequestQueue {
             ),
             None => None,
         };
+        let _admission = self.adaptive_admission()?;
         let queue = self.queue.lock().await;
         if self.is_closed() {
             return Err(QueueError::ShuttingDown);

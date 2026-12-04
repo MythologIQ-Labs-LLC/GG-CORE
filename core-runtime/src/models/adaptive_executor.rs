@@ -29,6 +29,7 @@ use super::transition::{
     join_switch, spawn_cold_switch, ColdSwitchRequest, Preparer, SwitchOutcome,
 };
 use crate::engine::InferenceEngine;
+use crate::scheduler::RequestQueue;
 
 /// Everything one evaluation needs; identities are fixed at start.
 pub(crate) struct AdaptiveContext {
@@ -84,6 +85,7 @@ pub(crate) async fn adaptive_step(
             other_pending: 0,
             active_work: 0,
         },
+        None,
     )
     .await
 }
@@ -93,6 +95,7 @@ pub(crate) async fn adaptive_step_signals(
     ctx: &AdaptiveContext,
     state: &mut ExecutorState,
     signals: AdaptiveSignals,
+    queue: Option<&RequestQueue>,
 ) -> StepOutcome {
     let now = signals.now;
     let (id, handle, source) = match observe_resident(ctx).await {
@@ -119,8 +122,21 @@ pub(crate) async fn adaptive_step_signals(
     match decide_explained(policy, &state.control, signals, resident, &facts) {
         Decision::Hold(hold) => StepOutcome::Held(hold),
         Decision::Switch { request, to_tier } => {
+            let guard = if let Some(queue) = queue {
+                match queue.try_adaptive_switch(&id).await {
+                    Some(guard) if ctx.lifecycle.resource_limits().is_some_and(|limits| limits.current_concurrent() == 0) => Some(guard),
+                    _ => {
+                        if policy.tiers.iter().position(|tier| tier.id == id).is_some_and(|from| to_tier < from) {
+                            state.control.defer_downshift(handle, now);
+                        }
+                        return StepOutcome::Held(Hold::PendingPinnedWork);
+                    }
+                }
+            } else {
+                None
+            };
             state.control.record_attempt(now);
-            let outcome = execute(ctx, request, &id, &policy.tiers[to_tier].id).await;
+            let outcome = execute(ctx, request, &id, &policy.tiers[to_tier].id, guard).await;
             StepOutcome::Attempted { to_tier, outcome }
         }
     }
@@ -132,10 +148,22 @@ async fn execute(
     request: ColdSwitchRequest,
     from: &str,
     to: &str,
+    guard: Option<tokio::sync::OwnedRwLockWriteGuard<()>>,
 ) -> SwitchOutcome {
     let lifecycle = Arc::clone(&ctx.lifecycle);
     let outcome = match spawn_cold_switch(lifecycle, Arc::clone(&ctx.preparer), request) {
-        Ok(task) => join_switch(task).await,
+        Ok(task) => {
+            // Keep queue custody in a detached owner even if the adaptive
+            // loop is cancelled. The cold switch already owns its lifecycle
+            // authority independently of the caller.
+            let joined = tokio::spawn(async move {
+                let _guard = guard;
+                join_switch(task).await
+            });
+            joined.await.unwrap_or_else(|_| SwitchOutcome::Unknown {
+                reason: "adaptive switch supervision failed".into(),
+            })
+        }
         Err(refusal) => SwitchOutcome::Refused(refusal),
     };
     tracing::info!(

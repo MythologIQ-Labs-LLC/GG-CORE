@@ -19,6 +19,9 @@ mod enqueue;
 mod pressure;
 pub(crate) use pressure::QueuePressure;
 
+#[path = "queue_switch.rs"]
+mod switch;
+
 #[path = "structured_queue.rs"]
 mod structured;
 use crate::engine::inference::InferenceResult;
@@ -57,6 +60,7 @@ pub struct RequestQueue {
     streaming: Arc<Mutex<VecDeque<StreamingQueuedRequest>>>,
     typed: Arc<Mutex<VecDeque<TypedQueuedRequest>>>,
     structured: Mutex<VecDeque<StructuredQueuedRequest>>,
+    adaptive_gate: Arc<tokio::sync::RwLock<()>>,
     next_id: AtomicU64,
     closed: AtomicBool,
     config: RequestQueueConfig,
@@ -70,6 +74,7 @@ impl RequestQueue {
             streaming: Arc::new(Mutex::new(VecDeque::new())),
             typed: Arc::new(Mutex::new(VecDeque::new())),
             structured: Mutex::new(VecDeque::new()),
+            adaptive_gate: Arc::new(tokio::sync::RwLock::new(())),
             next_id: AtomicU64::new(1),
             closed: AtomicBool::new(false),
             config,
@@ -180,6 +185,7 @@ fn check_context(prompt: &str, max: usize) -> Result<(), QueueError> {
 #[derive(Debug)]
 pub enum QueueError {
     QueueFull,
+    AdaptiveSwitching,
     ShuttingDown,
     InvalidTimeout,
     ContextTooLarge { estimated_tokens: usize, max: usize },
@@ -189,6 +195,7 @@ impl std::fmt::Display for QueueError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::QueueFull => write!(f, "request queue is full"),
+            Self::AdaptiveSwitching => write!(f, "adaptive model switch in progress; retry admission"),
             Self::ShuttingDown => write!(f, "request queue is shutting down"),
             Self::InvalidTimeout => write!(f, "invalid streaming timeout"),
             Self::ContextTooLarge {
