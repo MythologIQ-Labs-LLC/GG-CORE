@@ -1,25 +1,20 @@
-# Isolated, qualification-only workflow (owner-authorized A12 Linux run on the
-# integrated develop/v1.0.0 tree, 2026-12-03). Lives only on branch
-# qual/v1-linux-fc3487d; never merged into main, develop or production.
-# Checks out the integrated candidate by exact SHA, separately from this commit.
-# Second run: run 47144331473 failed at feature clippy (no protoc on the runner,
-# a harness defect); its passing steps and logs are preserved.
-name: Qualification - v1 integrated Linux (A12)
+# Owner-authorized one-allocation isolated qualification. Never merge this harness.
+name: Qualification - v1 consolidated Linux (01e2770)
 
 on:
   push:
     branches:
-      - qual/v1-linux-fc3487d
+      - qual/v1-linux-01e2770
 
 permissions:
   contents: read
 
 concurrency:
-  group: qual-v1-linux-fc3487d
+  group: qual-v1-linux-01e2770
   cancel-in-progress: false
 
 env:
-  SOURCE_SHA: fc3487db7d17ce66d58a958979cb7f55ce22e83a
+  SOURCE_SHA: 01e277086a2c9b4333b53bfa8ba0bf125f90c650
   RUST_TOOLCHAIN: 1.99.1
   FEATURES: onnx,gguf,ffi
   CARGO_TERM_COLOR: never
@@ -68,75 +63,198 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test -z "$(git status --porcelain --untracked-files=all)"
 
-      - name: Formatting and locked metadata
+      - name: Formatting (diagnostic, no source edits)
+        id: fmt
+        continue-on-error: true
         working-directory: src/core-runtime
         run: |
           set -euo pipefail
-          cargo fmt --all --check 2>&1 | tee "$GITHUB_WORKSPACE/logs/01-fmt.log"
-          cargo metadata --locked --format-version 1 > /dev/null
-          cargo metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml > /dev/null
+          {
+            cargo fmt --all --check
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs/fmt.log"
 
-      - name: Mapped custody mutation harness on the integrated tree (before any ffi build touches the tree)
+      - name: Locked dependency graphs (including native metadata only)
+        id: metadata
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          {
+            cargo metadata --locked --format-version 1 > /dev/null
+            cargo metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml > /dev/null
+            cargo metadata --locked --format-version 1 --features gguf-cuda,gguf-metal > /dev/null
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs/metadata.log"
+
+      - name: Model-free CUDA gate regressions
+        id: python
+        continue-on-error: true
+        working-directory: src/scripts/qualification
+        run: |
+          set -euo pipefail
+          {
+            PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_gguf_cuda_hidden_device_gate test_gguf_cuda_native_gate test_gpu_receipt
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs/python.log"
+
+      - name: Default library suite
+        id: default_tests
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          {
+            cargo test --locked --lib
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs/default_tests.log"
+
+      - name: Real seccomp switch-journal positive and negative controls
+        id: journal
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          {
+            cargo test --locked --lib ipc::switch_journal -- --nocapture 2>&1 | tee "$GITHUB_WORKSPACE/logs/journal-native.log"
+            for t in journal_appends_under_the_daemon_seccomp_filter daemon_seccomp_filter_kills_a_runtime_fsync; do
+              grep -F "test ipc::switch_journal_store::seccomp_tests::$t ... ok" "$GITHUB_WORKSPACE/logs/journal-native.log"
+            done
+            grep -F 'parent: child reported SECCOMP_FILTER_ACTIVE and SECCOMP_JOURNAL_APPEND_OK' "$GITHUB_WORKSPACE/logs/journal-native.log"
+            grep -F 'parent: runtime fsync under the filter was killed by SIGSYS' "$GITHUB_WORKSPACE/logs/journal-native.log"
+            if grep -E '\.\.\. ignored' "$GITHUB_WORKSPACE/logs/journal-native.log"; then exit 1; fi
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs/journal.log"
+
+      - name: Mapped custody mutations and restored baseline
+        id: custody
+        continue-on-error: true
         working-directory: src
         run: |
           set -euo pipefail
-          log="$GITHUB_WORKSPACE/logs/09-mapped-mutation.log"
-          python3 scripts/qualification/mapped_custody_mutation.py 2>&1 | tee "$log"
-          grep -F 'test models::loader::tests::mapped_fifo::public_mapping_refuses_fifo_without_blocking ... FAILED' "$log"
-          grep -F 'MAPPED_OPEN_REACHED' "$log"
-          grep -F 'test models::loader::tests::mapped_directory_is_refused_by_custody ... FAILED' "$log"
-          grep -F 'PASS: baseline, controlled mutants, restored tests; worktree clean' "$log"
+          {
+            python3 scripts/qualification/mapped_custody_mutation.py 2>&1 | tee "$GITHUB_WORKSPACE/logs/custody-native.log"
+            grep -F 'test models::loader::tests::mapped_fifo::public_mapping_refuses_fifo_without_blocking ... FAILED' "$GITHUB_WORKSPACE/logs/custody-native.log"
+            grep -F 'MAPPED_OPEN_REACHED' "$GITHUB_WORKSPACE/logs/custody-native.log"
+            grep -F 'test models::loader::tests::mapped_directory_is_refused_by_custody ... FAILED' "$GITHUB_WORKSPACE/logs/custody-native.log"
+            grep -F 'PASS: baseline, controlled mutants, restored tests; worktree clean' "$GITHUB_WORKSPACE/logs/custody-native.log"
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs/custody.log"
 
-      - name: Switch journal under the real seccomp filter (no skip, negative control)
-        working-directory: src/core-runtime
-        run: |
-          set -euo pipefail
-          log="$GITHUB_WORKSPACE/logs/04-journal.log"
-          cargo test --locked --lib ipc::switch_journal -- --nocapture 2>&1 | tee "$log"
-          for t in journal_appends_under_the_daemon_seccomp_filter daemon_seccomp_filter_kills_a_runtime_fsync; do
-            grep -F "test ipc::switch_journal_store::seccomp_tests::$t ... ok" "$log"
-          done
-          grep -F 'parent: child reported SECCOMP_FILTER_ACTIVE and SECCOMP_JOURNAL_APPEND_OK' "$log"
-          grep -F 'parent: runtime fsync under the filter was killed by SIGSYS' "$log"
-          if grep -E '\.\.\. ignored' "$log"; then echo 'ignored journal test'; exit 1; fi
-
-      - name: Default-feature library suite
-        working-directory: src/core-runtime
-        run: |
-          set -euo pipefail
-          cargo test --locked --lib 2>&1 | tee "$GITHUB_WORKSPACE/logs/05-lib-default.log"
-
-      - name: Clippy -D warnings (default and features, all targets)
-        working-directory: src/core-runtime
-        run: |
-          set -euo pipefail
-          cargo clippy --locked --all-targets -- -D warnings 2>&1 | tee "$GITHUB_WORKSPACE/logs/02-clippy-default.log"
-          cargo clippy --locked --all-targets --features "$FEATURES" -- -D warnings 2>&1 | tee "$GITHUB_WORKSPACE/logs/03-clippy-features.log"
-
-      - name: Feature library suite (onnx,gguf,ffi; regenerates gg_core.h)
-        working-directory: src/core-runtime
-        run: |
-          set -euo pipefail
-          cargo test --locked --lib --features "$FEATURES" 2>&1 | tee "$GITHUB_WORKSPACE/logs/06-lib-features.log"
-
-      - name: Security and chart integration tests
-        working-directory: src/core-runtime
-        run: |
-          set -euo pipefail
-          cargo test --locked --features "$FEATURES" --test security_path_traversal_test --test security_containment_test 2>&1 | tee "$GITHUB_WORKSPACE/logs/07-security-it.log"
-          cargo test --locked --test k8s_chart_auth_contract --test k8s_chart_optional_monitoring 2>&1 | tee "$GITHUB_WORKSPACE/logs/08-chart-it.log"
-
-      - name: Fuzz crate compiles
-        working-directory: src/core-runtime
-        run: cargo check --locked --keep-going --manifest-path fuzz/Cargo.toml 2>&1 | tee "$GITHUB_WORKSPACE/logs/10-fuzz-check.log"
-
-      - name: Source tree unchanged
+      - name: Require exact clean source after mutation before proceeding
         working-directory: src
         run: |
           set -euo pipefail
-          git status --porcelain --untracked-files=all | tee "$GITHUB_WORKSPACE/logs/11-status.log"
+          git status --porcelain --untracked-files=all | tee "$GITHUB_WORKSPACE/logs/post-custody-status.log"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+
+      - name: Default all-targets clippy
+        id: clippy_default
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          {
+            cargo clippy --locked --all-targets -- -D warnings
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs/clippy_default.log"
+
+      - name: ONNX/GGUF/FFI library suite
+        id: feature_tests
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          {
+            cargo test --locked --lib --features "$FEATURES"
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs/feature_tests.log"
+
+      - name: ONNX/GGUF/FFI all-targets clippy
+        id: clippy_features
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          {
+            cargo clippy --locked --all-targets --features "$FEATURES" -- -D warnings
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs/clippy_features.log"
+
+      - name: GGUF advanced library suite
+        id: advanced
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          {
+            cargo test --locked --lib --features gguf,advanced
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs/advanced.log"
+
+      - name: CUDA driver-only compilation (no native device proof)
+        id: cuda_driver
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          {
+            cargo check --locked --lib --features cuda
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs/cuda_driver.log"
+
+      - name: Security integration tests
+        id: security
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          {
+            cargo test --locked --features "$FEATURES" --test security_path_traversal_test --test security_containment_test
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs/security.log"
+
+      - name: Chart integration tests
+        id: chart
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          {
+            cargo test --locked --test k8s_chart_auth_contract --test k8s_chart_optional_monitoring
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs/chart.log"
+
+      - name: Fuzz crate compilation
+        id: fuzz
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          {
+            cargo check --locked --keep-going --manifest-path fuzz/Cargo.toml
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs/fuzz.log"
+
+      - name: Source identity and generated-header boundary
+        id: source_identity
+        working-directory: src
+        run: |
+          set -euo pipefail
+          git status --porcelain --untracked-files=all | tee "$GITHUB_WORKSPACE/logs/final-status.log"
           test -z "$(git status --porcelain --untracked-files=all | grep -v '^ M core-runtime/include/gg_core.h$' || true)"
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+
+      - name: Consolidated verdict (no skipped or failed required step accepted)
+        if: always()
+        env:
+          STEP_FMT: ${{ steps.fmt.outcome }}
+          STEP_METADATA: ${{ steps.metadata.outcome }}
+          STEP_PYTHON: ${{ steps.python.outcome }}
+          STEP_DEFAULT_TESTS: ${{ steps.default_tests.outcome }}
+          STEP_JOURNAL: ${{ steps.journal.outcome }}
+          STEP_CUSTODY: ${{ steps.custody.outcome }}
+          STEP_CLIPPY_DEFAULT: ${{ steps.clippy_default.outcome }}
+          STEP_FEATURE_TESTS: ${{ steps.feature_tests.outcome }}
+          STEP_CLIPPY_FEATURES: ${{ steps.clippy_features.outcome }}
+          STEP_ADVANCED: ${{ steps.advanced.outcome }}
+          STEP_CUDA_DRIVER: ${{ steps.cuda_driver.outcome }}
+          STEP_SECURITY: ${{ steps.security.outcome }}
+          STEP_CHART: ${{ steps.chart.outcome }}
+          STEP_FUZZ: ${{ steps.fuzz.outcome }}
+          STEP_SOURCE_IDENTITY: ${{ steps.source_identity.outcome }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/logs"
+          printenv | grep '^STEP_' | sort | tee "$GITHUB_WORKSPACE/logs/verdict.log"
+          test "$(grep -c '^STEP_.*=success$' "$GITHUB_WORKSPACE/logs/verdict.log")" = "15"
 
       - name: Hash logs
         if: always()
@@ -146,7 +264,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: qual-v1-linux-fc3487d-logs
+          name: qual-v1-linux-01e2770-logs
           path: logs/
           retention-days: 90
           if-no-files-found: error
