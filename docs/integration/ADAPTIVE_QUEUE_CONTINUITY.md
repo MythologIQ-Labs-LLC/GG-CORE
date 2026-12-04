@@ -44,3 +44,14 @@ cancelled/expired work and distinguish escalation from downshift.
 
 Compile, fmt, regression execution and independent review are NOT RUN on this
 successor. Do not infer qualification from predecessor evidence.
+
+## 2026-12-04 model-free evidence
+
+The historical NOT RUN statements above predate execution. On `01e2770`,
+[Linux run 47407976500](https://github.com/MythologIQ-Labs-LLC/GG-CORE/actions/runs/47407976500)
+reported all four queue-switch tests and all three queue-pressure tests
+passing, including live/expired/cancelled work, ownership and refusal.
+The corrected formatting/import successor `cc6994c` passed targeted lint
+and source identity in [run 47413918733](https://github.com/MythologIQ-Labs-LLC/GG-CORE/actions/runs/47413918733).
+Real-model switching, installed deadline/rollback races, independent review
+and release acceptance remain outstanding. No model substitution is implied.
