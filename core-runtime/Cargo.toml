@@ -26,9 +26,6 @@ serde_json = "1.0"
 # UUID for distributed node identification
 uuid = { version = "1.6", features = ["v4", "serde"] }
 
-# Cross-platform IPC
-interprocess = { version = "2.0", features = ["tokio"] }
-
 # ONNX inference backend (Candle - pure Rust)
 candle-core = { version = "0.11", optional = true }
 candle-onnx = { version = "0.11", optional = true }
