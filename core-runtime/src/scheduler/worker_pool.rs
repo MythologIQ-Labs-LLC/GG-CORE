@@ -35,7 +35,6 @@ enum Work {
 
 /// Queue order: streaming, typed, structured, main.
 const QUEUES: usize = 4;
-const MAIN: usize = 3;
 
 /// Spawn the loops. The returned handle completes once every loop has
 /// observed `shutdown` and finished its current request.
@@ -76,7 +75,7 @@ async fn worker_loop(queue: &RequestQueue, ctx: &WorkerCtx, shutdown: Cancellati
     loop {
         // Check shutdown before taking queued work. Previously a continuously
         // ready queue prevented the shutdown branch from ever running.
-        if shutdown.is_cancelled() {
+        if shutdown.is_cancelled() || queue.is_closed() {
             drain_cancelled(queue, &mut cursor).await;
             break;
         }

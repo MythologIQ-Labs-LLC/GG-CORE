@@ -78,5 +78,9 @@ mod tests {
             enqueue_failure_code(&QueueError::QueueFull),
             InferenceErrorCode::AdmissionRejected
         );
+        assert_eq!(
+            enqueue_failure_code(&QueueError::AdaptiveSwitching),
+            InferenceErrorCode::AdmissionRejected
+        );
     }
 }

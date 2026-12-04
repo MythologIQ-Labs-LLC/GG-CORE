@@ -11,7 +11,9 @@ impl RequestQueue {
         if self.is_closed() {
             return Err(QueueError::ShuttingDown);
         }
-        self.adaptive_gate.try_read().map_err(|_| QueueError::AdaptiveSwitching)
+        self.adaptive_gate
+            .try_read()
+            .map_err(|_| QueueError::AdaptiveSwitching)
     }
 
     /// Production worker owns this through dispatch and completion.
@@ -38,9 +40,15 @@ impl RequestQueue {
         let now = Instant::now();
         let live = |deadline: Option<Instant>| deadline.is_none_or(|at| at > now);
         main.iter().any(|r| r.model_id == from && !r.is_cancelled() && live(r.deadline))
-            || streaming.iter().any(|r| r.model_id == from && !r.is_cancelled() && live(r.deadline))
-            || typed.iter().any(|r| r.model_id == from && !r.cancelled.load(Ordering::Acquire) && live(r.deadline))
-            || structured.iter().any(|r| r.request.model_id == from && !r.request.is_cancelled() && live(r.request.deadline))
+            || streaming.iter().any(|r| {
+                r.model_id == from && !r.is_cancelled() && live(r.deadline)
+            })
+            || typed.iter().any(|r| {
+                r.model_id == from && !r.cancelled.load(Ordering::Acquire) && live(r.deadline)
+            })
+            || structured.iter().any(|r| {
+                r.request.model_id == from && !r.request.is_cancelled() && live(r.request.deadline)
+            })
     }
 
     /// Sleep without holding the dispatch barrier. Register the notification
@@ -49,9 +57,12 @@ impl RequestQueue {
         loop {
             let notified = self.notify.notified();
             tokio::pin!(notified);
-            notified.as_mut().enable();
-            if self.is_closed() || self.len().await > 0 || self.streaming_len().await > 0
-                || self.typed_len().await > 0 || self.structured_len().await > 0
+            let _ = notified.as_mut().enable();
+            if self.is_closed()
+                || self.len().await > 0
+                || self.streaming_len().await > 0
+                || self.typed_len().await > 0
+                || self.structured_len().await > 0
             {
                 return;
             }

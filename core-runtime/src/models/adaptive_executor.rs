@@ -5,8 +5,9 @@
 //! re-binding), looks evidence up by the daemon's own identities only, asks
 //! the pure controller, and executes a proposal solely through
 //! `spawn_cold_switch` with an operator request (operator authority, drain
-//! before unload, digest-pinned target, verified rollback). No lock is held
-//! across the switch. Every attempt is logged on target `gg_core::adaptive`
+//! before unload, digest-pinned target, verified rollback). No lifecycle
+//! inspection lock is held across the switch; the scheduler barrier is.
+//! Every attempt is logged on target `gg_core::adaptive`
 //! with `reason="adaptive"`: the IPC switch journal is keyed by client
 //! operation IDs and has no reason field, so adaptive switches are not
 //! journaled there.
@@ -124,10 +125,15 @@ pub(crate) async fn adaptive_step_signals(
         Decision::Switch { request, to_tier } => {
             let guard = if let Some(queue) = queue {
                 match queue.try_adaptive_switch(&id).await {
-                    Some(guard) if ctx.lifecycle.resource_limits().is_some_and(|limits| limits.current_concurrent() == 0) => Some(guard),
+                    Some(guard)
+                        if ctx.lifecycle.resource_limits().is_some_and(|limits| {
+                            limits.current_concurrent() == 0
+                        }) => Some(guard),
                     _ => {
-                        if policy.tiers.iter().position(|tier| tier.id == id).is_some_and(|from| to_tier < from) {
-                            state.control.defer_downshift(handle, now);
+                        if policy.tiers.iter().position(|tier| tier.id == id)
+                            .is_some_and(|from| to_tier < from)
+                        {
+                            state.control.defer_downshift(handle, now, policy.window());
                         }
                         return StepOutcome::Held(Hold::PendingPinnedWork);
                     }
@@ -136,7 +142,8 @@ pub(crate) async fn adaptive_step_signals(
                 None
             };
             state.control.record_attempt(now);
-            let outcome = execute(ctx, request, &id, &policy.tiers[to_tier].id, guard).await;
+            let outcome = execute(ctx, request, &id, &policy.tiers[to_tier].id, guard)
+                .await;
             StepOutcome::Attempted { to_tier, outcome }
         }
     }

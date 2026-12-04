@@ -52,10 +52,9 @@ impl AdaptiveState {
         self.attempts.push_back(now);
     }
 
-    /// Preserve the original pressure observation only for this exact
-    /// resident instance and for at most one policy window.
-    pub(crate) fn defer_downshift(&mut self, handle: ModelHandle, now: Instant) {
-        if self.deferred.is_none_or(|(old, _)| old != handle) {
+    /// Retain pressure only for this exact resident and one policy window.
+    pub(crate) fn defer_downshift(&mut self, handle: ModelHandle, now: Instant, window: std::time::Duration) {
+        if !self.deferred_for(handle, now, window) {
             self.deferred = Some((handle, now));
         }
     }
@@ -136,8 +135,7 @@ pub(crate) enum Decision {
     Hold(Hold),
 }
 
-/// At most one cold-switch request; `None` means hold. Production callers
-/// use [`decide_explained`]; this is the reason-free view its tests check.
+/// Reason-free test view of the production decision.
 #[cfg(test)]
 pub(crate) fn decide(
     policy: &AdaptiveSelectionPolicy,

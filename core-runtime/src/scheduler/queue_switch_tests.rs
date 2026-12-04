@@ -46,3 +46,24 @@ async fn switch_ownership_refuses_new_admission_and_reopens_on_drop() {
     q.close().await;
     assert!(q.try_adaptive_switch("old").await.is_none());
 }
+
+#[tokio::test]
+async fn all_lanes_refuse_admission_during_transition() {
+    let q = RequestQueue::new(RequestQueueConfig::default());
+    let guard = q.try_adaptive_switch("old").await.unwrap();
+    let params = InferenceParams { timeout_ms: Some(60_000), ..Default::default() };
+    let (tx, _rx) = TokenStream::new(4, crate::engine::StreamBound::default());
+    assert!(matches!(q.enqueue_streaming("old".into(), "p".into(), InferenceConfig::default(), tx).await,
+        Err(QueueError::AdaptiveSwitching)));
+    assert!(matches!(q.enqueue_typed_controlled("old".into(), InferenceInput::Text("p".into()),
+        InferenceCapability::Embedding, params.clone(), Arc::new(AtomicBool::new(false))).await,
+        Err(QueueError::AdaptiveSwitching)));
+    let contract = crate::engine::structured::StructuredContract::compile(
+        br#"{"type":"object","properties":{"x":{"type":"integer"}},"required":["x"],"additionalProperties":false}"#
+    ).unwrap();
+    let result = q.enqueue_structured_controlled("old".into(), "p".into(), params, contract,
+        Arc::new(AtomicBool::new(false))).await;
+    assert!(matches!(result, Err(message) if message == QueueError::AdaptiveSwitching.to_string()));
+    drop(guard);
+    assert!(q.try_adaptive_switch("old").await.is_some());
+}

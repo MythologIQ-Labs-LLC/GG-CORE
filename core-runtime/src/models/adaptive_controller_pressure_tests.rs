@@ -55,3 +55,32 @@ fn invalid_limits_and_attempt_budgets_refuse() {
         assert!(AdaptiveSelectionPolicy::from_json(&serde_json::to_vec(&value).unwrap()).is_err());
     }
 }
+
+#[test]
+fn deferred_pressure_is_instance_bound_expires_and_clears_on_attempt() {
+    use std::time::Duration;
+    let now = Instant::now();
+    let window = Duration::from_millis(100);
+    let mut state = AdaptiveState::new(now);
+    let handle = ModelHandle::new(7);
+    state.defer_downshift(handle, now, window);
+    assert!(state.deferred_for(handle, now + Duration::from_millis(99), window));
+    assert!(!state.deferred_for(ModelHandle::new(8), now, window));
+    state.defer_downshift(handle, now + Duration::from_millis(50), window);
+    assert!(!state.deferred_for(handle, now + window, window));
+    state.defer_downshift(handle, now + window, window);
+    assert!(state.deferred_for(handle, now + window, window));
+    state.record_attempt(now + window);
+    assert!(!state.deferred_for(handle, now + window, window));
+}
+
+#[test]
+fn deferred_pressure_replans_downward_at_idle() {
+    let policy = policy(&policy_value(three_tiers()));
+    let signals = AdaptiveSignals {
+        now: Instant::now(), queue_depth: 0, oldest_wait_ms: 0,
+        other_pending: 0, active_work: 0,
+    };
+    assert_eq!(direction(&policy, signals, 1, false), Ok(2));
+    assert_eq!(direction(&policy, signals, 1, true), Ok(0));
+}
