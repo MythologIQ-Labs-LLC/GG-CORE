@@ -4,13 +4,13 @@ name: Qualification - Windows development package (d0fbf69)
 on:
   push:
     branches:
-      - qual/v1-windows-package-d0fbf69
+      - qual/v1-windows-package-d0fbf69-modulepath
 
 permissions:
   contents: read
 
 concurrency:
-  group: qual-v1-windows-package-d0fbf69
+  group: qual-v1-windows-package-d0fbf69-modulepath
   cancel-in-progress: false
 
 env:
@@ -74,6 +74,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $logs = Join-Path $env:GITHUB_WORKSPACE 'logs'
+          # Python launches Windows PowerShell 5.1; do not inherit PS7 module paths.
+          # https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_psmodulepath
+          $env:PSModulePath = $null
+          & powershell.exe -NoProfile -NonInteractive -Command 'Get-Command Get-FileHash -ErrorAction Stop | Select-Object Name,Source,Version' | Tee-Object "$logs/windows-powershell-preflight.log"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows PowerShell utility module unavailable' }
           python -m unittest discover -s packaging -p test_packaging_ps.py -v 2>&1 | Tee-Object "$logs/packaging-tests.log"
           if ($LASTEXITCODE -ne 0) { throw 'packaging regressions failed' }
           $report = Get-Content "$logs/packaging-tests.log" -Raw
