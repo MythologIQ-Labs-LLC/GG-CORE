@@ -181,14 +181,9 @@ async fn run_blocking(
         let _entered = span.enter();
         // The closure owns the guard even if the awaiting worker is aborted.
         let mut guard = guard;
-        let run = engine.run_scoped_admitted(
-            &model_id,
-            &prompt,
-            &params,
-            &control,
-            (max_memory, guard.as_mut()),
-            scope,
-        );
+        let budget = (max_memory, guard.as_mut());
+        let run =
+            engine.run_scoped_admitted(&model_id, &prompt, &params, &control, budget, scope);
         block_on_native(tracing::Instrument::instrument(run, span.clone()))
     })
     .await
