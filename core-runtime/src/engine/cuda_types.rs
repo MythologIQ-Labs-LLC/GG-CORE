@@ -1,4 +1,4 @@
-use super::GpuDevice;
+use crate::engine::GpuDevice;
 use thiserror::Error;
 
 /// CUDA-specific error types

@@ -53,12 +53,14 @@ impl CudaMemoryBuffer {
 
     pub fn copy_from_host(&self, data: &[u8]) -> Result<(), CudaError> {
         self.check_size(data.len())?;
-        upload(&self.stream, data, &mut self.lock()?)
+        let mut slice = self.lock()?;
+        upload(&self.stream, data, &mut slice)
     }
 
     pub fn copy_to_host(&self, dest: &mut [u8]) -> Result<(), CudaError> {
         self.check_size(dest.len())?;
-        download(&self.stream, &self.lock()?, dest)
+        let slice = self.lock()?;
+        download(&self.stream, &slice, dest)
     }
 
     pub fn copy_from_device(&self, src: &CudaMemoryBuffer) -> Result<(), CudaError> {

@@ -118,6 +118,7 @@ async fn run(
 #[cfg(feature = "gguf")]
 mod native {
     use super::{InferenceError, ResourceLimits, StopControl};
+    use crate::engine::InferenceError as EngineError;
     use crate::engine::{structured::StructuredContract, GenerationResult, GgufGenerator, Model};
     use crate::memory::ResourceGuard;
     use crate::scheduler::QueuedRequest;
@@ -157,13 +158,11 @@ mod native {
         contract: &StructuredContract,
         control: &StopControl,
         bytes: usize,
-    ) -> Result<GenerationResult, InferenceError> {
+    ) -> Result<GenerationResult, EngineError> {
         let generator = model
             .as_any()
             .downcast_ref::<GgufGenerator>()
-            .ok_or_else(|| {
-                InferenceError::InvalidParams("unsupported structured backend".into())
-            })?;
+            .ok_or_else(|| EngineError::InvalidParams("unsupported structured backend".into()))?;
         let mut config = request.params.to_config();
         config.max_memory_bytes = Some(bytes);
         let stop = || control.should_stop();

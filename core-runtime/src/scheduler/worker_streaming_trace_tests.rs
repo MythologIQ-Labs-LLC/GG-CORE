@@ -13,6 +13,7 @@ fn control(queue_id: u64, cancelled: bool) -> StreamControl {
         cancel,
         deadline: None,
         queue_id,
+        reuse_scope: None,
     }
 }
 

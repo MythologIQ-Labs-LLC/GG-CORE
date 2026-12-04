@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::GpuDevice;
 
 #[test]
 fn test_cuda_device_info_compute_check() {

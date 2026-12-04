@@ -8,6 +8,7 @@ use super::super::generator_pool::MAX_LEASE_WAIT;
 use super::super::test_fixture;
 use super::super::{GgufConfig, GgufGenerator};
 use super::*;
+use crate::engine::InferenceConfig;
 
 fn generator() -> Option<GgufGenerator> {
     let path = test_fixture::real_model()?;
