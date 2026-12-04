@@ -33,7 +33,7 @@ pub(super) fn preflight_weights(
     backend: &LlamaBackend,
     path: &Path,
     config: &GgufConfig,
-) -> Result<(), InferenceError> {
+) -> Result<usize, InferenceError> {
     let (n_layer, context_bytes) = probe_metadata(backend, path, config)?;
     let tensors = gguf_dir::read_tensor_extents(path).map_err(refused)?;
     let placement = Placement {
@@ -56,7 +56,8 @@ pub(super) fn preflight_weights(
     super::check_context_memory(demand).map_err(|error| match error {
         InferenceError::ModelError(message) => refused(message),
         other => other,
-    })
+    })?;
+    usize::try_from(projection.staging_bytes).map_err(|_| refused("staging estimate overflow"))
 }
 
 /// Layer count and one context's estimate from a `no_alloc` metadata load.

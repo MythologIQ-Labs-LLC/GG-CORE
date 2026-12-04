@@ -185,3 +185,16 @@ fn flash_attention_on_without_gpu_offload_refuses_before_model_access() {
         Ok(_) => panic!("flash attention `on` accepted without GPU offload"),
     }
 }
+
+#[test]
+fn staging_allowance_is_charged_for_every_initial_pool_slot() {
+    use super::super::offload_projection::context_with_staging;
+    let device = [(4 * GIB, 8 * GIB)];
+    let base = GIB;
+    let slot = context_with_staging(base, 256 * MIB).unwrap();
+    let old = super::pool_demand(true, base, 3).unwrap().unwrap();
+    let new = super::pool_demand(true, slot, 3).unwrap().unwrap();
+    assert_eq!(new, 3 * slot);
+    assert!(super::admit_gpu_working_set(old, &device).is_ok());
+    assert!(super::admit_gpu_working_set(new, &device).is_err());
+}

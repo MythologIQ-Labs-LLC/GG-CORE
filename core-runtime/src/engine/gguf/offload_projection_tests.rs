@@ -150,3 +150,13 @@ fn projected_weights_refuse_before_allocation_when_vram_is_short() {
     let demand = device_demand(&too_big, GIB).unwrap();
     assert!(admit_gpu_working_set(demand, &device).is_err());
 }
+
+#[test]
+fn per_slot_staging_is_retained_and_checked_for_overflow() {
+    assert_eq!(context_with_staging(100, 24), Some(124));
+    assert_eq!(context_with_staging(100, 0), Some(100));
+    assert_eq!(context_with_staging(0, 24), None);
+    assert_eq!(context_with_staging(usize::MAX, 0), None);
+    assert_eq!(context_with_staging(usize::MAX - 24, 24), None);
+    assert_eq!(context_with_staging(usize::MAX - 24, 25), None);
+}
