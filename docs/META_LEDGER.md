@@ -12023,17 +12023,17 @@ Host-only checks passed (fmt, locked metadata). The full qualification inventory
 
 ### Entry #235: VERIFY (owner-authorized qualification) — build-first candidate qualified natively; CUDA dev run
 
-**Entry ID**: `76143e3bec0f`
+**Entry ID**: `dc13f19e81f8`
 **Timestamp**: 2026-12-04 UTC
 **Phase**: VERIFY (native qualification on the offline Windows VM; CUDA development run, not gate evidence)
 **Author**: Claude
 **Risk Grade**: L3 verification
 
-**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `102df778d5c6e5324668d2a91d1cbefee5692e8727e3b66edd39b001c68f1098`
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `af44a5deac7ed26c98abceae197edfc6edd1f05c74422da9edd4e0d37b99f9ba`
 
 **Previous Hash**: `73e7e9fbfc4db315cc8277c814030a27f31fa9f168f62cb63597452cfe823c8b`
 
-**Chain Hash** (SHA256 of content + "|" + previous): `76143e3bec0f4b39440c2c5d20f7b97241c6db36ee106a8c4879d9cf0657d761`
+**Chain Hash** (SHA256 of content + "|" + previous): `dc13f19e81f8cbf87ad0973991b0bcea5744fcbffa25f91e9162cf91cbd7346f`
 
 **Decision**: Under the owner's "Authorize qualification" on develop `d56101f`, qualification found and fixed defects on `claude/v1-gpu-int`:
 - three compile-matrix passes, plus C-header export hygiene (`20ce903`, `6e84892`, `3731944`);
