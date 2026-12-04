@@ -40,6 +40,8 @@ fn result_roundtrip_preserves_output() {
         output: "greatest good".to_string(),
         tokens_generated: 2,
         finished: true,
+        prompt_tokens: None,
+        finish_reason: None,
     };
 
     let py_result = InferenceResult::from(rust_result);

@@ -38,7 +38,7 @@ impl CudaMemoryBuffer {
     /// inside `f` deadlocks, so `f` must not re-enter the buffer.
     pub fn with_slice<R>(&self, f: impl FnOnce(&CudaSlice<u8>) -> R) -> Result<R, CudaError> {
         let slice = self.lock()?;
-        Ok(f(&*slice))
+        Ok(f(&slice))
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, CudaSlice<u8>>, CudaError> {

@@ -112,6 +112,22 @@ pub(crate) enum Decision {
     Hold(Hold),
 }
 
+/// At most one cold-switch request; `None` means hold. Production callers
+/// use [`decide_explained`]; this is the reason-free view its tests check.
+#[cfg(test)]
+pub(crate) fn decide(
+    policy: &AdaptiveSelectionPolicy,
+    state: &AdaptiveState,
+    signals: AdaptiveSignals,
+    resident: ResidentView<'_>,
+    facts: &PlanningFacts<'_>,
+) -> Option<ColdSwitchRequest> {
+    match decide_explained(policy, state, signals, resident, facts) {
+        Decision::Switch { request, .. } => Some(request),
+        Decision::Hold(_) => None,
+    }
+}
+
 /// At most one cold-switch request, with the reason for holding otherwise.
 pub(crate) fn decide_explained(
     policy: &AdaptiveSelectionPolicy,

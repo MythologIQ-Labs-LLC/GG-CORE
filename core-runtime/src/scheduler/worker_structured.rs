@@ -162,7 +162,7 @@ mod native {
         let generator = model
             .as_any()
             .downcast_ref::<GgufGenerator>()
-            .ok_or_else(|| EngineError::InvalidParams("unsupported structured backend".into()))?;
+            .ok_or_else(|| EngineError::CapabilityNotSupported("structured backend".into()))?;
         let mut config = request.params.to_config();
         config.max_memory_bytes = Some(bytes);
         let stop = || control.should_stop();
