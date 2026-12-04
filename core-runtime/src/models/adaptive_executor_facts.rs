@@ -20,7 +20,7 @@ pub(super) async fn ensure_bound(
     source: Option<ModelSource>,
 ) -> Option<ModelSource> {
     let source = source?;
-    if source.artifact_set.is_some() || !state.bind_attempted.insert(handle.id()) {
+    if source.artifact_set.is_some() || !state.begin_binding(handle) {
         return Some(source);
     }
     let tiers = &ctx.loaded.policy.tiers;

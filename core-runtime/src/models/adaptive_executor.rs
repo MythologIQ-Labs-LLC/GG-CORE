@@ -12,7 +12,6 @@
 //! operation IDs and has no reason field, so adaptive switches are not
 //! journaled there.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -43,19 +42,28 @@ pub(crate) struct AdaptiveContext {
     pub(crate) environment_sha256: Option<String>,
 }
 
-/// Controller memory plus handles whose binding was already attempted (so a
-/// failing inventory is not re-hashed every evaluation).
+/// Controller memory plus the last attempted resident binding. Only one tier
+/// can be observed at a time; obsolete model handles need not be retained.
 pub(crate) struct ExecutorState {
     pub(crate) control: AdaptiveState,
-    bind_attempted: HashSet<u64>,
+    bind_attempted: Option<ModelHandle>,
 }
 
 impl ExecutorState {
     pub(crate) fn new(now: Instant) -> Self {
         Self {
             control: AdaptiveState::new(now),
-            bind_attempted: HashSet::new(),
+            bind_attempted: None,
         }
+    }
+
+    /// Remember one exact instance, never its custody or verification outcome.
+    fn begin_binding(&mut self, handle: ModelHandle) -> bool {
+        if self.bind_attempted == Some(handle) {
+            return false;
+        }
+        self.bind_attempted = Some(handle);
+        true
     }
 }
 
@@ -219,3 +227,7 @@ use facts::{budget_bytes, ensure_bound, switch_headroom, tier_evidence};
 #[cfg(all(test, feature = "gguf"))]
 #[path = "adaptive_real_tests.rs"]
 mod real_tests;
+
+#[cfg(test)]
+#[path = "adaptive_binding_memory_tests.rs"]
+mod binding_memory_tests;
