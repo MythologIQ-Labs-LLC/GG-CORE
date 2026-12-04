@@ -33,6 +33,8 @@ pub(crate) struct LeasedKv<'p> {
     lease: Lease<'p, PreparedContext>,
     /// Context tokens currently in the KV (positions `0..kv_len`).
     kv_len: usize,
+    /// The logits at index `-1` belong to the last of the `kv_len` tokens.
+    fresh: bool,
     replay: Option<Replay>,
 }
 
@@ -51,6 +53,7 @@ impl<'p> LeasedKv<'p> {
         Ok(Self {
             lease,
             kv_len: 0,
+            fresh: false,
             replay,
         })
     }
@@ -66,28 +69,32 @@ impl<'p> LeasedKv<'p> {
         out
     }
 
-    /// Prefill `prompt[..len - 1]` on the N7 schedule, polling `stop`
-    /// before every chunk. `Ok(false)`: stopped (the lease is reset on drop).
+    /// Prefill the whole prompt on the plain decoder's N7 schedule, polling
+    /// `stop` before every chunk, so the KV and the first logits match the
+    /// plain decoder's split exactly (greedy output depends on the decode
+    /// split). `Ok(false)`: stopped (the lease is reset on drop).
     pub(crate) fn prime(
         &mut self,
         prompt: &[u32],
         stop: StopCheck<'_>,
     ) -> Result<bool, InferenceError> {
-        let Some(head) = prompt.len().checked_sub(1) else {
+        if prompt.is_empty() {
             return Err(InferenceError::InputValidation(
                 "prompt must contain at least one token".into(),
             ));
-        };
-        let toks = to_llama(&prompt[..head]);
+        }
+        let toks = to_llama(prompt);
         let done = self.run(|inner, ctx| inner.prefill(ctx, &toks, stop))?;
         if done {
-            self.kv_len = head;
+            self.kv_len = prompt.len();
+            self.fresh = true;
         }
         Ok(done)
     }
 
     /// Bring the KV to exactly `context` with fresh logits at index `-1`:
-    /// reuse `[0, p-1)`, trim or extend it, then re-decode the last token.
+    /// keep them when already fresh, else reuse `[0, p-1)`, trim or extend
+    /// it, then re-decode the last token.
     fn seat(&mut self, toks: &[LlamaToken]) -> Result<(), InferenceError> {
         let Some(head) = toks.len().checked_sub(1) else {
             return Err(InferenceError::InputValidation(
@@ -95,6 +102,10 @@ impl<'p> LeasedKv<'p> {
             ));
         };
         let kv = self.kv_len;
+        if self.fresh && kv == toks.len() {
+            return Ok(());
+        }
+        self.fresh = false;
         self.run(|_inner, ctx| {
             if kv > head {
                 rollback(ctx, head)?;
@@ -104,6 +115,7 @@ impl<'p> LeasedKv<'p> {
             decode_range(ctx, &toks[head..], position(head)?, false)
         })?;
         self.kv_len = toks.len();
+        self.fresh = true;
         Ok(())
     }
 
@@ -132,6 +144,7 @@ impl<'p> LeasedKv<'p> {
             decode_range(ctx, &draft_toks, position(base)?, true)?;
             Ok(compare(&mut s, ctx, first, draft))
         })?;
+        self.fresh = false;
         self.run(|_inner, ctx| rollback(ctx, base))?;
         self.kv_len = base;
         Ok(outcome)
@@ -163,6 +176,7 @@ impl<'p> LeasedKv<'p> {
         let toks = to_llama(context);
         self.seat(&toks)?;
         let base = context.len();
+        self.fresh = false;
         let out = self.run(|inner, ctx| {
             let room = (ctx.n_ctx() as usize).saturating_sub(base + 1);
             let drafted = greedy_run(inner, ctx, base, max.min(room))?;

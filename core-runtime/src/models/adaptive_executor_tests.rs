@@ -40,13 +40,13 @@ fn make_rig(policy_json: &Value, high: Target) -> Rig {
     let workload = text_workload();
     let records = [
         RecordSpec::new('a', 6_000, 100),
-        RecordSpec::new('h', 9_000, 400),
+        RecordSpec::new('5', 9_000, 400),
     ];
     let loaded = LoadedAdaptivePolicy {
         policy: policy(policy_json),
         catalog: catalog(&records, &workload),
         workload,
-        tier_sets: vec![Some(binding('a')), Some(binding('h'))],
+        tier_sets: vec![Some(binding('a')), Some(binding('5'))],
     };
     let ctx = context(&lc, &engine, &fake, loaded);
     Rig {
