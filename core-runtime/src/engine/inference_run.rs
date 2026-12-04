@@ -20,7 +20,7 @@ impl InferenceEngine {
     /// Run inference under an explicit stop control (queue-owned cancel flag
     /// and deadline), without a reuse scope. A stopped request always
     /// returns `Cancelled` or `DeadlineExceeded`, never a partial success.
-    /// The worker calls [`Self::run_scoped`]; this form serves tests.
+    /// The worker calls [`Self::run_scoped_admitted`]; this form serves tests.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) async fn run_controlled(
         &self,
@@ -47,8 +47,15 @@ impl InferenceEngine {
         max_memory_bytes: Option<usize>,
         scope: Option<ReuseScope>,
     ) -> Result<InferenceResult, InferenceError> {
-        self.run_scoped_admitted(model_id, prompt, params, control, (max_memory_bytes, None), scope)
-            .await
+        self.run_scoped_admitted(
+            model_id,
+            prompt,
+            params,
+            control,
+            (max_memory_bytes, None),
+            scope,
+        )
+        .await
     }
 
     /// The native worker owns the existing reservation for the whole call.
@@ -75,7 +82,14 @@ impl InferenceEngine {
         // miss runs the plain path. A stop always wins over its result.
         #[cfg(all(feature = "gguf", feature = "advanced"))]
         if let Some(r) = self
-            .try_speculative_controlled(model_id, &model, prompt, params, control, (max_memory_bytes, guard))
+            .try_speculative_controlled(
+                model_id,
+                &model,
+                prompt,
+                params,
+                control,
+                (max_memory_bytes, guard),
+            )
             .await
         {
             return match control.stop_error() {

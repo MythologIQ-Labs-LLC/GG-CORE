@@ -142,6 +142,12 @@ async fn real_fenced_draft_falls_back_and_open_draft_matches_plain() {
     assert!(fenced.is_none(), "fenced draft -> plain path");
     drop(fence);
 
+    let limited = engine
+        .try_speculative_controlled("t", &target, prompt, &params, &control, (Some(0), None))
+        .await;
+    assert!(limited.is_none(), "insufficient scratch -> plain path");
+    assert_eq!(engine.speculative_snapshot().verification_steps, 0);
+
     let spec = engine
         .try_speculative_controlled("t", &target, prompt, &params, &control, (None, None))
         .await
@@ -166,7 +172,13 @@ fn speculative_scratch_pressure_falls_back_without_leaking_admission() {
     assert!(!admit_scratch(21, (Some(20), Some(&mut guard))));
     assert_eq!(limits.current_memory(), 10);
     assert!(admit_scratch(40, (Some(100), Some(&mut guard))));
-    assert_eq!((limits.current_memory(), limits.current_concurrent()), (50, 1));
+    assert_eq!(
+        (limits.current_memory(), limits.current_concurrent()),
+        (50, 1)
+    );
     drop(guard);
-    assert_eq!((limits.current_memory(), limits.current_concurrent()), (0, 0));
+    assert_eq!(
+        (limits.current_memory(), limits.current_concurrent()),
+        (0, 0)
+    );
 }

@@ -106,7 +106,8 @@ impl GgufGenerator {
     ) -> Result<Option<GenerationResult>, InferenceError> {
         config.validate()?;
         crate::engine::InferenceInput::Text(prompt.to_owned()).validate()?;
-        let Some(scratch) = self.speculative_scratch_estimate(draft, run.config.max_draft_tokens) else {
+        let Some(scratch) = self.speculative_scratch_estimate(draft, run.config.max_draft_tokens)
+        else {
             return Ok(None);
         };
         if config.max_memory_bytes.is_some_and(|cap| scratch > cap) {
@@ -164,13 +165,20 @@ impl GgufGenerator {
 
 /// Checked allowance: fixed native/sampler overhead plus context token
 /// copies, vocabulary scratch and all verification logit rows.
-fn scratch_bytes(context: usize, vocab: usize, draft_vocab: usize, max_draft: usize) -> Option<usize> {
+fn scratch_bytes(
+    context: usize,
+    vocab: usize,
+    draft_vocab: usize,
+    max_draft: usize,
+) -> Option<usize> {
     if context == 0 || vocab == 0 || draft_vocab == 0 || max_draft == 0 {
         return None;
     }
     let token_copies = context.checked_mul(64)?;
     let sampler = vocab.checked_add(draft_vocab)?.checked_mul(32)?;
-    let logits = vocab.checked_mul(max_draft.checked_add(1)?)?.checked_mul(4)?;
+    let logits = vocab
+        .checked_mul(max_draft.checked_add(1)?)?
+        .checked_mul(4)?;
     (64_usize * 1024 * 1024)
         .checked_add(token_copies)?
         .checked_add(sampler)?

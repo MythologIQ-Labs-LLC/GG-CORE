@@ -99,7 +99,8 @@ impl InferenceEngine {
         if config.temperature > 0.0 || control.should_stop() {
             return None;
         }
-        let scratch = target_gen.speculative_scratch_estimate(draft_gen, self.spec_config.max_draft_tokens)?;
+        let scratch =
+            target_gen.speculative_scratch_estimate(draft_gen, self.spec_config.max_draft_tokens)?;
         if !admit_scratch(scratch, budget) {
             return None;
         }

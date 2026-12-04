@@ -165,12 +165,21 @@ fn working_guard_growth_obeys_both_caps_and_keeps_one_slot() {
     let mut guard = limits.try_acquire_working(10).unwrap();
     assert!(guard.try_grow_working(51).is_err());
     assert!(guard.try_grow_working(41).is_err());
-    assert_eq!((limits.current_memory(), limits.current_concurrent()), (60, 1));
+    assert_eq!(
+        (limits.current_memory(), limits.current_concurrent()),
+        (60, 1)
+    );
     guard.try_grow_working(40).unwrap();
-    assert_eq!((limits.current_memory(), limits.current_concurrent()), (100, 1));
+    assert_eq!(
+        (limits.current_memory(), limits.current_concurrent()),
+        (100, 1)
+    );
     assert!(guard.try_grow_working(usize::MAX).is_err());
     drop(guard);
-    assert_eq!((limits.current_memory(), limits.current_concurrent()), (50, 0));
+    assert_eq!(
+        (limits.current_memory(), limits.current_concurrent()),
+        (50, 0)
+    );
     drop(resident);
     assert_eq!(limits.current_memory(), 0);
 }

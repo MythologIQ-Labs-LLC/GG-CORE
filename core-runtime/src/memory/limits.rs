@@ -189,7 +189,10 @@ impl ResourceGuard {
     pub(crate) fn try_grow_working(&mut self, extra: usize) -> Result<(), InferenceError> {
         let total = self.inner.config.max_total_memory;
         let new = self.memory_bytes.checked_add(extra).ok_or(
-            InferenceError::MemoryExceeded { used: usize::MAX, limit: total },
+            InferenceError::MemoryExceeded {
+                used: usize::MAX,
+                limit: total,
+            },
         )?;
         if let Some(&limit) = self.inner.per_call_ceiling.get() {
             if new > limit {
