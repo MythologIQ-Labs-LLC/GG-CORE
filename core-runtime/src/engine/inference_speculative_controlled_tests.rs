@@ -118,6 +118,7 @@ async fn plain(target: &Arc<dyn Model>, prompt: &str, params: &InferenceParams) 
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // serial guard across this test's own runtime
 async fn real_fenced_draft_falls_back_and_open_draft_matches_plain() {
     let Some(path) = crate::engine::gguf::test_fixture::real_model() else {
         return;

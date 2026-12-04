@@ -64,6 +64,7 @@ fn active() -> AdaptiveSpeculativeConfig {
 const PROMPT: &str = "List the days of the week: Monday, Tuesday, Wednesday,";
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // serial guard across this test's own runtime
 async fn speculative_output_equals_the_plain_decoder() {
     let _serial = test_fixture::serial();
     // The draft is a second instance of the same weights: every proposal
@@ -102,6 +103,7 @@ async fn speculative_output_equals_the_plain_decoder() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // serial guard across this test's own runtime
 async fn no_free_draft_slot_falls_back_to_the_plain_path() {
     let _serial = test_fixture::serial();
     let (Some(target), Some(draft)) = (generator(1), generator(1)) else {
@@ -124,6 +126,7 @@ async fn no_free_draft_slot_falls_back_to_the_plain_path() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // serial guard across this test's own runtime
 async fn sampled_requests_are_not_eligible() {
     let _serial = test_fixture::serial();
     let (Some(target), Some(draft)) = (generator(1), generator(1)) else {
@@ -142,6 +145,7 @@ async fn sampled_requests_are_not_eligible() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // serial guard across this test's own runtime
 async fn a_stop_before_start_is_cancelled_without_decoding() {
     let _serial = test_fixture::serial();
     let (Some(target), Some(draft)) = (generator(1), generator(1)) else {

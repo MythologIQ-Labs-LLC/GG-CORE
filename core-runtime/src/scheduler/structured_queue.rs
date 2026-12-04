@@ -75,7 +75,7 @@ impl RequestQueue {
 
     /// Test probe for connection-level tests outside the scheduler: queued
     /// structured work whose caller-owned stop flag is still clear.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "gguf"))]
     pub(crate) async fn structured_live_len(&self) -> usize {
         let queue = self.structured.lock().await;
         queue.iter().filter(|w| !w.request.is_cancelled()).count()

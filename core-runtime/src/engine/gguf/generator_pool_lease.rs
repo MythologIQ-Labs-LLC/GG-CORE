@@ -14,6 +14,7 @@ use crate::engine::InferenceError;
 impl GgufGenerator {
     /// A lease only if a slot is live right now (never waits, records no
     /// stop phase): the optional second model of a speculative request.
+    #[cfg(feature = "advanced")]
     pub(in crate::engine::gguf) fn try_lease_now(&self) -> Option<Lease<'_, PreparedContext>> {
         self.acquire(&|| false, Duration::ZERO, None).ok()
     }

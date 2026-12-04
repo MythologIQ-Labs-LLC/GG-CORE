@@ -41,7 +41,7 @@ fn cold_plan_tiles_the_prompt_with_schedule_chunks() {
         let mut next = 0;
         for &(start, len) in &plan {
             assert_eq!(start, next, "n={n}");
-            assert!(len >= 1 && len <= 512, "n={n}");
+            assert!((1..=512).contains(&len), "n={n}");
             next += len;
         }
         assert_eq!(next, n, "n={n}");
