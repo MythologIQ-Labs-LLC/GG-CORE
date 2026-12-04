@@ -45,3 +45,30 @@ fn oldest_age_is_maximum_and_clock_anomalies_do_not_wrap() {
     p.add(true, now + Duration::from_secs(1), now);
     assert_eq!(p, QueuePressure { matching: 3, other_pending: 1, oldest_wait_ms: 300 });
 }
+
+#[tokio::test]
+async fn structured_work_prevents_false_idle_and_expired_unary_is_excluded() {
+    use crate::engine::structured::StructuredContract;
+    use crate::scheduler::QueuedRequest;
+
+    let q = RequestQueue::new(RequestQueueConfig::default());
+    let params = InferenceParams {
+        timeout_ms: Some(60_000),
+        ..Default::default()
+    };
+    let schema = br#"{"type":"object","properties":{"x":{"type":"integer"}},"required":["x"],"additionalProperties":false}"#;
+    let contract = StructuredContract::compile(schema).unwrap();
+    let flag = Arc::new(AtomicBool::new(false));
+    let (_id, _rx) = q
+        .enqueue_structured_controlled("tier".into(), "p".into(), params.clone(), contract, flag.clone())
+        .await
+        .unwrap();
+    let mut expired = QueuedRequest::new(999, "tier".into(), "p".into(), params);
+    expired.deadline = Some(Instant::now() - Duration::from_millis(1));
+    q.queue.lock().await.push(expired, Priority::Normal);
+    let t = [tier()];
+    let pressure = q.adaptive_pressure(&t, false).await;
+    assert_eq!((pressure.matching, pressure.other_pending), (0, 1));
+    flag.store(true, Ordering::Release);
+    assert_eq!(q.adaptive_pressure(&t, false).await, QueuePressure::default());
+}

@@ -30,7 +30,10 @@ pub(super) fn plan_target(
     };
     let up = target > current;
     check_gain(policy, now, next, up)?;
-    if policy.max_candidate_p95_ms.is_some_and(|cap| next.p95_inference_ms > cap) {
+    if policy
+        .max_candidate_p95_ms
+        .is_some_and(|cap| next.p95_inference_ms > cap)
+    {
         return Err(Hold::CandidateLatency);
     };
     let (from_id, to_id) = (

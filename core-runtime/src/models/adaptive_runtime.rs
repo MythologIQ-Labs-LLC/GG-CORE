@@ -21,7 +21,7 @@ use super::transition::CanonicalPreparer;
 use super::{ModelLifecycle, ModelLoader};
 use crate::engine::InferenceEngine;
 use crate::memory::ResourceLimits;
-use crate::scheduler::RequestQueue;
+use crate::scheduler::{QueuePressure, RequestQueue};
 
 /// Load the operator policy and, when enabled, start the evaluation loop.
 /// An invalid policy is an error (fail loud); unset or disabled is `None`.
@@ -90,13 +90,17 @@ async fn run_loop(ctx: AdaptiveContext, queue: Arc<RequestQueue>, shutdown: Canc
             () = shutdown.cancelled() => return,
             _ = tick.tick() => {}
         }
-        let pressure = queue.adaptive_pressure(
-            &ctx.loaded.policy.tiers,
-            ctx.loaded.workload.is_streaming(),
-        ).await;
+        let pressure: QueuePressure = queue
+            .adaptive_pressure(
+                &ctx.loaded.policy.tiers,
+                ctx.loaded.workload.is_streaming(),
+            )
+            .await;
         let now = Instant::now();
-        let active_work = ctx.lifecycle.resource_limits()
-            .map_or(usize::MAX, |limits| limits.current_concurrent());
+        let active_work = ctx
+            .lifecycle
+            .resource_limits()
+            .map_or(usize::MAX, ResourceLimits::current_concurrent);
         let signals = AdaptiveSignals {
             now,
             queue_depth: pressure.matching,

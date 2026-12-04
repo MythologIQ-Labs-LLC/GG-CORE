@@ -34,6 +34,7 @@ impl LoadedAdaptivePolicy {
         manifests: &[Option<Vec<u8>>],
         loader: &ModelLoader,
     ) -> Result<Self, AdaptivePolicyError> {
+        policy.validate().map_err(AdaptivePolicyError::Invalid)?;
         let catalog = EvidenceCatalog::from_pinned_bytes(catalog, &policy.evidence_catalog.sha256)
             .map_err(AdaptivePolicyError::Catalog)?;
         let workload = PinnedWorkload::from_pinned_bytes(workload, &policy.workload.sha256)

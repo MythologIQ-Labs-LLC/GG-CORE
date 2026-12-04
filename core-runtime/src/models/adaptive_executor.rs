@@ -74,9 +74,18 @@ pub(crate) async fn adaptive_step(
     queue_depth: usize,
     now: Instant,
 ) -> StepOutcome {
-    adaptive_step_signals(ctx, state, AdaptiveSignals {
-        now, queue_depth, oldest_wait_ms: 0, other_pending: 0, active_work: 0,
-    }).await
+    adaptive_step_signals(
+        ctx,
+        state,
+        AdaptiveSignals {
+            now,
+            queue_depth,
+            oldest_wait_ms: 0,
+            other_pending: 0,
+            active_work: 0,
+        },
+    )
+    .await
 }
 
 /// Evaluate using a local scheduler snapshot. No client can supply this state.

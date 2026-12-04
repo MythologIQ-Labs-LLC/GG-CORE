@@ -196,7 +196,9 @@ fn direction(
     current: usize,
 ) -> Result<usize, Hold> {
     let latency_pressure = signals.queue_depth > 0
-        && policy.pressure_queue_wait_ms.is_some_and(|limit| signals.oldest_wait_ms >= limit);
+        && policy
+            .pressure_queue_wait_ms
+            .is_some_and(|limit| signals.oldest_wait_ms >= limit);
     if signals.queue_depth >= policy.pressure_queue_depth || latency_pressure {
         return current.checked_sub(1).ok_or(Hold::AtBottomTier);
     }
