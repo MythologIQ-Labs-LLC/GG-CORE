@@ -1,175 +1,201 @@
-# Owner-authorized one-allocation isolated qualification. Never merge this harness.
-name: Qualification - v1 targeted Linux (d0fbf69)
+# One owner-authorized development package allocation. Never merge this harness.
+name: Qualification - Windows development package (d0fbf69)
 
 on:
   push:
     branches:
-      - qual/v1-linux-d0fbf69
+      - qual/v1-windows-package-d0fbf69
 
 permissions:
   contents: read
 
 concurrency:
-  group: qual-v1-linux-d0fbf69
+  group: qual-v1-windows-package-d0fbf69
   cancel-in-progress: false
 
 env:
   SOURCE_SHA: d0fbf6961f472ff4c2bb890552fc3c742fe8d872
   RUST_TOOLCHAIN: 1.99.1
-  FEATURES: onnx,gguf,ffi
+  FEATURES: onnx,gguf,ffi,advanced
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
+  PYTHONDONTWRITEBYTECODE: "1"
 
 jobs:
-  v1-linux:
-    runs-on: ubuntu-24.04
+  windows-package:
+    runs-on: windows-latest
     timeout-minutes: 90
     defaults:
       run:
-        shell: bash
+        shell: pwsh
     steps:
-      - name: Check out exact integrated candidate (detached)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ env.SOURCE_SHA }}
           path: src
           persist-credentials: false
           fetch-depth: 1
+          lfs: false
 
-      - name: Install protoc (candle-onnx builds protobuf via prost-build; same as rust.yml)
-        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
-
-      - name: Pin toolchain and record environment
+      - name: Verify source and prepare toolchain
         working-directory: src/core-runtime
         run: |
-          set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/logs"
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
-          rustup override set "$RUST_TOOLCHAIN"
-          {
-            echo "source_sha_expected=$SOURCE_SHA"
-            echo "source_sha_actual=$(git rev-parse HEAD)"
-            echo "workflow_sha=$GITHUB_SHA run_id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
-            uname -a
-            rustc -Vv
-            cargo -V
-            python3 -V
-            cmake --version | head -1
-            clang --version | head -1
-            protoc --version
-            nproc
-            grep -E '^(Seccomp|NoNewPrivs)' /proc/self/status
-          } | tee "$GITHUB_WORKSPACE/logs/00-environment.log"
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          test -z "$(git status --porcelain --untracked-files=all)"
+          $ErrorActionPreference = 'Stop'
+          $logs = Join-Path $env:GITHUB_WORKSPACE 'logs'
+          New-Item -ItemType Directory -Force $logs | Out-Null
+          if ((git rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'source mismatch' }
+          if (@(git status --porcelain --untracked-files=all).Count -ne 0) { throw 'dirty checkout' }
+          if ($env:PROCESSOR_ARCHITECTURE -cne 'AMD64') { throw 'expected x64 host' }
+          $llvm = 'C:/Program Files/LLVM/bin'
+          if (!(Test-Path "$llvm/libclang.dll" -PathType Leaf)) { throw 'libclang missing' }
+          "LIBCLANG_PATH=$llvm" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'toolchain install failed' }
+          rustup override set $env:RUST_TOOLCHAIN
+          if ($LASTEXITCODE -ne 0) { throw 'toolchain selection failed' }
+          if (!(Get-Command protoc -ErrorAction SilentlyContinue)) {
+            choco install protoc --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'protoc installation failed' }
+            $env:Path += ";$env:ChocolateyInstall/bin"
+          }
+          $protoc = (Get-Command protoc -ErrorAction Stop).Source
+          "PROTOC=$protoc" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          @("source=$(git rev-parse HEAD)", "workflow=$env:GITHUB_SHA", "run=$env:GITHUB_RUN_ID", "host=$env:ImageOS", "arch=$env:PROCESSOR_ARCHITECTURE") | Tee-Object "$logs/environment.log"
+          rustc -Vv | Tee-Object "$logs/environment.log" -Append
+          if ($LASTEXITCODE -ne 0) { throw 'rustc failed' }
+          cargo -V | Tee-Object "$logs/environment.log" -Append
+          & $protoc --version | Tee-Object "$logs/environment.log" -Append
+          if ($LASTEXITCODE -ne 0) { throw 'protoc failed' }
+          python --version | Tee-Object "$logs/environment.log" -Append
 
-      - name: Formatting
-        id: fmt
-        continue-on-error: true
+      - name: Windows packaging and PE parser regressions
+        working-directory: src/scripts
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $logs = Join-Path $env:GITHUB_WORKSPACE 'logs'
+          python -m unittest discover -s packaging -p test_packaging_ps.py -v 2>&1 | Tee-Object "$logs/packaging-tests.log"
+          if ($LASTEXITCODE -ne 0) { throw 'packaging regressions failed' }
+          $report = Get-Content "$logs/packaging-tests.log" -Raw
+          if ($report -notmatch '(?m)^Ran 6 tests in ' -or $report -notmatch '(?m)^OK\r?$') { throw 'six executed Windows tests required' }
+          python test_audit_windows_pe_imports.py 2>&1 | Tee-Object "$logs/pe-parser-tests.log"
+          if ($LASTEXITCODE -ne 0) { throw 'PE parser regressions failed' }
+
+      - name: Locked CPU development build
         working-directory: src/core-runtime
         run: |
-          set -euo pipefail
-          cargo fmt --all --check 2>&1 | tee "$GITHUB_WORKSPACE/logs/fmt.log"
+          $ErrorActionPreference = 'Stop'
+          $env:GG_CORE_BUILD_COMMIT = $env:SOURCE_SHA
+          cargo build --locked --release --features $env:FEATURES 2>&1 | Tee-Object "$env:GITHUB_WORKSPACE/logs/build.log"
+          if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+          $stage = Join-Path $env:RUNNER_TEMP 'gg-core-dev-stage'
+          if (Test-Path $stage) { throw 'staging path already exists' }
+          New-Item -ItemType Directory $stage | Out-Null
+          Copy-Item -LiteralPath target/release/gg-core-cli.exe,target/release/gg_core.dll,include/gg_core.h -Destination $stage
+          "GG_STAGE=$stage" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Default all-targets strict Clippy
-        id: clippy_default
-        continue-on-error: true
-        working-directory: src/core-runtime
-        run: |
-          set -euo pipefail
-          cargo clippy --locked --all-targets -- -D warnings 2>&1 | tee "$GITHUB_WORKSPACE/logs/clippy_default.log"
-
-      - name: ONNX/GGUF/FFI all-targets strict Clippy
-        id: clippy_features
-        continue-on-error: true
-        working-directory: src/core-runtime
-        run: |
-          set -euo pipefail
-          cargo clippy --locked --all-targets --features "$FEATURES" -- -D warnings 2>&1 | tee "$GITHUB_WORKSPACE/logs/clippy_features.log"
-
-      - name: Default status regressions
-        id: status_default
-        continue-on-error: true
-        working-directory: src/core-runtime
-        run: |
-          set -euo pipefail
-          cargo test --locked --lib cli::status::tests -- --test-threads=1 2>&1 | tee "$GITHUB_WORKSPACE/logs/status_default.log"
-          grep -Eq '^test result: ok\. 11 passed; 0 failed; 0 ignored;' "$GITHUB_WORKSPACE/logs/status_default.log"
-
-      - name: Advanced status regressions
-        id: status_advanced
-        continue-on-error: true
-        working-directory: src/core-runtime
-        run: |
-          set -euo pipefail
-          cargo test --locked --lib --features advanced cli::status::tests -- --test-threads=1 2>&1 | tee "$GITHUB_WORKSPACE/logs/status_advanced.log"
-          grep -Eq '^test result: ok\. 13 passed; 0 failed; 0 ignored;' "$GITHUB_WORKSPACE/logs/status_advanced.log"
-
-      - name: External nullable consumer contract
-        id: consumer
-        continue-on-error: true
-        working-directory: src/core-runtime
-        run: |
-          set -euo pipefail
-          cargo test --locked --test public_status_quantiles_test 2>&1 | tee "$GITHUB_WORKSPACE/logs/consumer.log"
-          grep -Eq '^test result: ok\. 2 passed; 0 failed; 0 ignored;' "$GITHUB_WORKSPACE/logs/consumer.log"
-
-      - name: Bounded adaptive handle regression
-        id: binding
-        continue-on-error: true
-        working-directory: src/core-runtime
-        run: |
-          set -euo pipefail
-          cargo test --locked --lib models::adaptive_executor::binding_memory_tests::repeated_resident_does_not_retry_and_new_handles_replace_history 2>&1 | tee "$GITHUB_WORKSPACE/logs/binding.log"
-          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$GITHUB_WORKSPACE/logs/binding.log"
-
-      - name: Python packaged status checker (synthetic only)
-        id: python
-        continue-on-error: true
-        working-directory: src/scripts/qualification
-        run: |
-          set -euo pipefail
-          export PYTHONDONTWRITEBYTECODE=1
-          python3 -m unittest -v test_status_quantile_contract 2>&1 | tee "$GITHUB_WORKSPACE/logs/python.log"
-          grep -Eq '^Ran 5 tests in ' "$GITHUB_WORKSPACE/logs/python.log"
-          grep -qx OK "$GITHUB_WORKSPACE/logs/python.log"
-
-      - name: Source identity and generated-header boundary
-        id: source_identity
+      - name: Stage and verify genuine MSVC dependencies
         working-directory: src
         run: |
-          set -euo pipefail
-          git status --porcelain --untracked-files=all | tee "$GITHUB_WORKSPACE/logs/final-status.log"
-          test -z "$(git status --porcelain --untracked-files=all | grep -v '^ M core-runtime/include/gg_core.h$' || true)"
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          $ErrorActionPreference = 'Stop'
+          & ./scripts/stage-windows-msvc-runtime.ps1 -StageDirectory $env:GG_STAGE | Tee-Object "$env:GITHUB_WORKSPACE/logs/msvc-stage.log"
+          & ./scripts/verify-windows-msvc-runtime.ps1 -StageDirectory $env:GG_STAGE | Tee-Object "$env:GITHUB_WORKSPACE/logs/msvc-verify.log"
+          python scripts/audit_windows_pe_imports.py $env:GG_STAGE | Tee-Object "$env:GITHUB_WORKSPACE/logs/pe-stage.json"
+          if ($LASTEXITCODE -ne 0) { throw 'PE closure failed' }
+          $audit = Get-Content "$env:GITHUB_WORKSPACE/logs/pe-stage.json" -Raw | ConvertFrom-Json
+          if ($audit.result -cne 'PASS') { throw 'PE closure not passed' }
 
-      - name: Targeted verdict (all required outcomes must succeed)
-        if: always()
-        env:
-          STEP_FMT: ${{ steps.fmt.outcome }}
-          STEP_CLIPPY_DEFAULT: ${{ steps.clippy_default.outcome }}
-          STEP_CLIPPY_FEATURES: ${{ steps.clippy_features.outcome }}
-          STEP_STATUS_DEFAULT: ${{ steps.status_default.outcome }}
-          STEP_STATUS_ADVANCED: ${{ steps.status_advanced.outcome }}
-          STEP_CONSUMER: ${{ steps.consumer.outcome }}
-          STEP_BINDING: ${{ steps.binding.outcome }}
-          STEP_PYTHON: ${{ steps.python.outcome }}
-          STEP_SOURCE_IDENTITY: ${{ steps.source_identity.outcome }}
+      - name: Verify executable identity and build offline dev package
+        working-directory: src
         run: |
-          set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/logs"
-          printenv | grep '^STEP_' | sort | tee "$GITHUB_WORKSPACE/logs/verdict.log"
-          test "$(grep -c '^STEP_.*=success$' "$GITHUB_WORKSPACE/logs/verdict.log")" = "9"
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:GITHUB_WORKSPACE 'packages'
+          $exe = Join-Path $env:GG_STAGE 'gg-core-cli.exe'
+          $json = (& $exe version --json) -join ''
+          if ($LASTEXITCODE -ne 0) { throw 'built executable failed' }
+          $id = $json | ConvertFrom-Json
+          if ($id.name -cne 'GG-CORE' -or $id.commit -cne $env:SOURCE_SHA -or $id.version -cne '0.10.0-rc.1' -or $id.target -cne 'windows-x86_64') { throw 'built identity mismatch' }
+          foreach ($f in $env:FEATURES.Split(',')) { if ($id.features -cnotcontains $f) { throw "missing feature $f" } }
+          if ($id.features -ccontains 'gguf-cuda' -or $id.features -ccontains 'gguf-metal') { throw 'unexpected accelerator' }
+          $json | Set-Content "$env:GITHUB_WORKSPACE/logs/built-version.json" -Encoding utf8
+          $epoch = [long](git log -1 --format=%ct)
+          & ./scripts/packaging/build-release-package.ps1 -ReleaseDir $env:GG_STAGE -OutDir $out -Label dev -SourceDateEpoch $epoch | Tee-Object "$env:GITHUB_WORKSPACE/logs/package.log"
+          $archives = @(Get-ChildItem $out -Filter '*.tar.gz' -File)
+          if ($archives.Count -ne 1) { throw 'expected one package archive' }
+          $archive = $archives[0]
+          $hash = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sums = (Get-Content "$($archive.FullName).sha256" -Raw).Trim()
+          if ($sums -cne "$hash  $($archive.Name)") { throw 'archive digest mismatch' }
+          $dir = @(Get-ChildItem $out -Directory)
+          if ($dir.Count -ne 1) { throw 'expected one package directory' }
+          $manifest = Join-Path $dir[0].FullName 'gg-core-package.json'
+          $pin = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash.ToLowerInvariant()
+          "GG_ARCHIVE=$($archive.FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "GG_ARCHIVE_SHA=$hash" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "GG_MANIFEST_SHA=$pin" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "GG_PACKAGE_DIR=$($dir[0].FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "manifest_sha256=$pin" | Set-Content "$env:GITHUB_WORKSPACE/logs/package-identity.log"
+          "archive_sha256=$hash" | Add-Content "$env:GITHUB_WORKSPACE/logs/package-identity.log"
 
-      - name: Hash logs
-        if: always()
-        run: cd logs && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: Install exact archive into disposable prefix and verify identity
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prefix = Join-Path $env:RUNNER_TEMP 'gg-core-isolated-prefix'
+          $data = Join-Path $env:RUNNER_TEMP 'gg-core-isolated-data'
+          if ((Test-Path $prefix) -or (Test-Path $data)) { throw 'installation paths already exist' }
+          if ((Get-FileHash $env:GG_ARCHIVE -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:GG_ARCHIVE_SHA) { throw 'archive changed' }
+          & ./scripts/packaging/install-offline.ps1 -Package $env:GG_ARCHIVE -ManifestSha256 $env:GG_MANIFEST_SHA -Prefix $prefix -DataDir $data | Tee-Object "$env:GITHUB_WORKSPACE/logs/install.log"
+          $root = Join-Path $prefix 'gg-core'
+          $version = (Get-Content (Join-Path $root 'current.txt') -Raw).Trim()
+          if ($version -cne '0.10.0-rc.1') { throw 'wrong version pointer' }
+          $installed = Join-Path $root $version
+          Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
+          $manifest = Test-GgPackage -Directory $installed -ManifestSha256 $env:GG_MANIFEST_SHA
+          if ($manifest.label -cne 'dev' -or $manifest.commit -cne $env:SOURCE_SHA -or $manifest.authenticode -cne 'not-checked') { throw 'unexpected manifest identity' }
+          & ./scripts/verify-windows-msvc-runtime.ps1 -StageDirectory $installed | Tee-Object "$env:GITHUB_WORKSPACE/logs/msvc-installed.log"
+          python scripts/audit_windows_pe_imports.py $installed | Tee-Object "$env:GITHUB_WORKSPACE/logs/pe-installed.json"
+          if ($LASTEXITCODE -ne 0) { throw 'installed PE closure failed' }
+          foreach ($name in @('gg-core-cli.exe','gg_core.dll','gg_core.h')) {
+            if ((Get-FileHash (Join-Path $installed $name)).Hash -cne (Get-FileHash (Join-Path $env:GG_STAGE $name)).Hash) { throw "installed byte mismatch: $name" }
+          }
+          $json = (& (Join-Path $installed 'gg-core-cli.exe') version --json) -join ''
+          if ($LASTEXITCODE -ne 0) { throw 'installed executable failed' }
+          $built = Get-Content "$env:GITHUB_WORKSPACE/logs/built-version.json" -Raw
+          if ($json.Trim() -cne $built.Trim()) { throw 'installed identity differs from build' }
+          $json | Set-Content "$env:GITHUB_WORKSPACE/logs/installed-version.json" -Encoding utf8
+          & (Join-Path $installed 'gg-core-cli.exe') --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'installed help failed' }
+          if (!(Test-Path (Join-Path $root 'bin/gg-core-cli.cmd') -PathType Leaf)) { throw 'launcher missing' }
+          $receipt = [ordered]@{ source_sha=$env:SOURCE_SHA; archive_sha256=$env:GG_ARCHIVE_SHA; manifest_sha256=$env:GG_MANIFEST_SHA; installed_cli_sha256=(Get-FileHash (Join-Path $installed 'gg-core-cli.exe')).Hash.ToLowerInvariant(); scope='hosted_windows_development_install'; result='PASS'; clean_image=$false; native_inference=$false; release_qualified=$false }
+          $receipt | ConvertTo-Json | Set-Content "$env:GITHUB_WORKSPACE/logs/install-receipt.json" -Encoding utf8
 
-      - name: Retain logs
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Final source identity
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'source identity changed' }
+          $changes = @(git status --porcelain --untracked-files=all)
+          $changes | Set-Content "$env:GITHUB_WORKSPACE/logs/final-status.log"
+          if (@($changes | Where-Object { $_ -cne ' M core-runtime/include/gg_core.h' }).Count -ne 0) { throw 'unexpected source changes' }
+
+      - name: Retain development archive (not a release)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: qual-v1-linux-d0fbf69-logs
-          path: logs/
+          name: gg-core-dev-windows-d0fbf69
+          path: |
+            packages/*.tar.gz
+            packages/*.tar.gz.sha256
+            logs/package-identity.log
+            logs/install-receipt.json
           retention-days: 90
           if-no-files-found: error
+
+      - name: Retain diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: qual-v1-windows-package-d0fbf69-logs
+          path: logs/
+          retention-days: 90
+          if-no-files-found: warn
