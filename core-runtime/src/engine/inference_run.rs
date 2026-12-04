@@ -37,6 +37,7 @@ impl InferenceEngine {
     /// [`Self::run_controlled`] for a request that may reuse KV kept by an
     /// earlier request with the same `scope`. Operator speculation, when
     /// configured and eligible, runs first and never reuses.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) async fn run_scoped(
         &self,
         model_id: &str,
@@ -46,6 +47,24 @@ impl InferenceEngine {
         max_memory_bytes: Option<usize>,
         scope: Option<ReuseScope>,
     ) -> Result<InferenceResult, InferenceError> {
+        self.run_scoped_admitted(model_id, prompt, params, control, (max_memory_bytes, None), scope)
+            .await
+    }
+
+    /// The native worker owns the existing reservation for the whole call.
+    /// Speculation may extend it after admitting the exact target and draft.
+    pub(crate) async fn run_scoped_admitted(
+        &self,
+        model_id: &str,
+        prompt: &str,
+        params: &InferenceParams,
+        control: &StopControl,
+        budget: (Option<usize>, Option<&mut crate::memory::ResourceGuard>),
+        scope: Option<ReuseScope>,
+    ) -> Result<InferenceResult, InferenceError> {
+        let (max_memory_bytes, guard) = budget;
+        #[cfg(not(all(feature = "gguf", feature = "advanced")))]
+        let _ = guard;
         params.validate()?;
         if let Some(stopped) = control.stop_error() {
             return Err(stopped);
@@ -56,7 +75,7 @@ impl InferenceEngine {
         // miss runs the plain path. A stop always wins over its result.
         #[cfg(all(feature = "gguf", feature = "advanced"))]
         if let Some(r) = self
-            .try_speculative_controlled(model_id, &model, prompt, params, control)
+            .try_speculative_controlled(model_id, &model, prompt, params, control, (max_memory_bytes, guard))
             .await
         {
             return match control.stop_error() {

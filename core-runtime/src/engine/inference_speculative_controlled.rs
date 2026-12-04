@@ -88,13 +88,22 @@ impl InferenceEngine {
         prompt: &str,
         params: &InferenceParams,
         control: &StopControl,
+        budget: (Option<usize>, Option<&mut crate::memory::ResourceGuard>),
     ) -> Option<Result<InferenceResult, InferenceError>> {
         use crate::engine::gguf::{GgufGenerator, SpeculativeRun};
 
         let target_gen = target.as_any().downcast_ref::<GgufGenerator>()?;
         let draft = self.admitted_operator_draft(target_id).await?;
         let draft_gen = draft.as_any().downcast_ref::<GgufGenerator>()?;
-        let config = params.to_config();
+        let mut config = params.to_config();
+        if config.temperature > 0.0 || control.should_stop() {
+            return None;
+        }
+        let scratch = target_gen.speculative_scratch_estimate(draft_gen, self.spec_config.max_draft_tokens)?;
+        if !admit_scratch(scratch, budget) {
+            return None;
+        }
+        config.max_memory_bytes = Some(scratch);
         let check = || control.should_stop();
         let run = SpeculativeRun {
             config: &self.spec_config,
@@ -109,6 +118,18 @@ impl InferenceEngine {
             Err(e) => Some(Err(InferenceError::ExecutionFailed(e.to_string()))),
         }
     }
+}
+
+/// Additional speculative scratch allowance, not a measured native peak.
+#[cfg(feature = "gguf")]
+fn admit_scratch(
+    bytes: usize,
+    (cap, guard): (Option<usize>, Option<&mut crate::memory::ResourceGuard>),
+) -> bool {
+    if cap.is_some_and(|limit| bytes > limit) {
+        return false;
+    }
+    guard.is_none_or(|guard| guard.try_grow_working(bytes).is_ok())
 }
 
 /// Map a backend result the way `infer_controlled` does: a stopped request

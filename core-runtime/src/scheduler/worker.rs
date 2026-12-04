@@ -177,9 +177,13 @@ async fn run_blocking(
     let prompt = request.prompt.clone();
     let (params, scope) = (request.params.clone(), request.reuse_scope);
     let span = stop_scope(request.id, false);
-    run_blocking_admitted(guard, move || {
+    run_blocking_admitted(None, move || {
         let _entered = span.enter();
-        let run = engine.run_scoped(&model_id, &prompt, &params, &control, max_memory, scope);
+        // The closure owns the guard even if the awaiting worker is aborted.
+        let mut guard = guard;
+        let run = engine.run_scoped_admitted(
+            &model_id, &prompt, &params, &control, (max_memory, guard.as_mut()), scope,
+        );
         block_on_native(tracing::Instrument::instrument(run, span.clone()))
     })
     .await

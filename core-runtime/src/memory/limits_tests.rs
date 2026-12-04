@@ -152,3 +152,25 @@ fn legacy_try_acquire_keeps_the_config_per_call_cap() {
     let limits = ResourceLimits::new(config_1mb_2concurrent());
     assert!(limits.try_acquire(2 * 1024 * 1024).is_err());
 }
+
+#[test]
+fn working_guard_growth_obeys_both_caps_and_keeps_one_slot() {
+    let limits = ResourceLimits::new(ResourceLimitsConfig {
+        max_memory_per_call: 100,
+        max_total_memory: 100,
+        max_concurrent: 1,
+    });
+    limits.set_per_call_ceiling(60).unwrap();
+    let resident = limits.reserve_resident(50).unwrap();
+    let mut guard = limits.try_acquire_working(10).unwrap();
+    assert!(guard.try_grow_working(51).is_err());
+    assert!(guard.try_grow_working(41).is_err());
+    assert_eq!((limits.current_memory(), limits.current_concurrent()), (60, 1));
+    guard.try_grow_working(40).unwrap();
+    assert_eq!((limits.current_memory(), limits.current_concurrent()), (100, 1));
+    assert!(guard.try_grow_working(usize::MAX).is_err());
+    drop(guard);
+    assert_eq!((limits.current_memory(), limits.current_concurrent()), (50, 0));
+    drop(resident);
+    assert_eq!(limits.current_memory(), 0);
+}

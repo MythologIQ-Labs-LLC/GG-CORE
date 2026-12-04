@@ -82,7 +82,7 @@ async fn an_unloaded_target_falls_through_to_the_plain_path() {
         ..InferenceParams::default()
     };
     let out = engine
-        .try_speculative_controlled("t", &target, "hello", &params, &control)
+        .try_speculative_controlled("t", &target, "hello", &params, &control, (None, None))
         .await;
     assert!(out.is_none(), "not eligible -> None, never an error");
 }
@@ -137,17 +137,36 @@ async fn real_fenced_draft_falls_back_and_open_draft_matches_plain() {
 
     let fence = engine.fence_admissions("d").await.expect("fence");
     let fenced = engine
-        .try_speculative_controlled("t", &target, prompt, &params, &control)
+        .try_speculative_controlled("t", &target, prompt, &params, &control, (None, None))
         .await;
     assert!(fenced.is_none(), "fenced draft -> plain path");
     drop(fence);
 
     let spec = engine
-        .try_speculative_controlled("t", &target, prompt, &params, &control)
+        .try_speculative_controlled("t", &target, prompt, &params, &control, (None, None))
         .await
         .expect("open draft speculates")
         .expect("speculative run");
     let (text, tokens) = plain(&target, prompt, &params).await;
     assert_eq!((spec.output, spec.tokens_generated), (text, tokens));
     assert!(engine.speculative_snapshot().verification_steps > 0);
+}
+
+#[test]
+fn speculative_scratch_pressure_falls_back_without_leaking_admission() {
+    use crate::memory::{ResourceLimits, ResourceLimitsConfig};
+    let limits = ResourceLimits::new(ResourceLimitsConfig {
+        max_memory_per_call: 100,
+        max_total_memory: 100,
+        max_concurrent: 1,
+    });
+    limits.set_per_call_ceiling(50).unwrap();
+    let mut guard = limits.try_acquire_working(10).unwrap();
+    assert!(!admit_scratch(41, (Some(100), Some(&mut guard))));
+    assert!(!admit_scratch(21, (Some(20), Some(&mut guard))));
+    assert_eq!(limits.current_memory(), 10);
+    assert!(admit_scratch(40, (Some(100), Some(&mut guard))));
+    assert_eq!((limits.current_memory(), limits.current_concurrent()), (50, 1));
+    drop(guard);
+    assert_eq!((limits.current_memory(), limits.current_concurrent()), (0, 0));
 }

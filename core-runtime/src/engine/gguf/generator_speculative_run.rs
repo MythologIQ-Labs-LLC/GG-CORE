@@ -2,7 +2,7 @@
 //! `GG_CORE_SPECULATIVE=draft:<model_id>`).
 //!
 //! Both models run on slots leased from their own prepared pools, so
-//! speculation allocates nothing beyond admitted memory and never creates a
+//! speculation uses admitted contexts plus scratch and never creates a
 //! context on a request thread. The target lease waits like any request
 //! (cancel-aware); the draft lease is taken only if a slot is free *now*
 //! (never waiting for a second model while holding the first). Every
@@ -74,6 +74,26 @@ fn cancelled() -> GenerationResult {
 }
 
 impl GgufGenerator {
+    /// Conservative accounting allowance for token copies, sampler state
+    /// and verification logits. Not a measured native peak bound. The
+    /// existing OS and device containment requirements still apply.
+    pub(crate) fn speculative_scratch_estimate(
+        &self,
+        draft: &GgufGenerator,
+        max_draft: usize,
+    ) -> Option<usize> {
+        let target = self.inner.as_deref()?;
+        let draft = draft.inner.as_deref()?;
+        let vocab = usize::try_from(target.model.n_vocab()).ok()?;
+        let draft_vocab = usize::try_from(draft.model.n_vocab()).ok()?;
+        scratch_bytes(
+            target.shape.n_ctx.max(draft.shape.n_ctx) as usize,
+            vocab,
+            draft_vocab,
+            max_draft,
+        )
+    }
+
     /// Speculative unary generation with `draft`. `Ok(None)`: not eligible
     /// or no free draft slot; run the plain path instead.
     pub async fn speculative_unary(
@@ -84,6 +104,14 @@ impl GgufGenerator {
         run: SpeculativeRun<'_>,
         stop: Option<&(dyn Fn() -> bool + Send + Sync)>,
     ) -> Result<Option<GenerationResult>, InferenceError> {
+        config.validate()?;
+        crate::engine::InferenceInput::Text(prompt.to_owned()).validate()?;
+        let Some(scratch) = self.speculative_scratch_estimate(draft, run.config.max_draft_tokens) else {
+            return Ok(None);
+        };
+        if config.max_memory_bytes.is_some_and(|cap| scratch > cap) {
+            return Ok(None);
+        }
         let Some((target, ids)) = self.eligible_for(draft, prompt, config, run.config)? else {
             return Ok(None);
         };
@@ -134,6 +162,22 @@ impl GgufGenerator {
     }
 }
 
+/// Checked allowance: fixed native/sampler overhead plus context token
+/// copies, vocabulary scratch and all verification logit rows.
+fn scratch_bytes(context: usize, vocab: usize, draft_vocab: usize, max_draft: usize) -> Option<usize> {
+    if context == 0 || vocab == 0 || draft_vocab == 0 || max_draft == 0 {
+        return None;
+    }
+    let token_copies = context.checked_mul(64)?;
+    let sampler = vocab.checked_add(draft_vocab)?.checked_mul(32)?;
+    let logits = vocab.checked_mul(max_draft.checked_add(1)?)?.checked_mul(4)?;
+    (64_usize * 1024 * 1024)
+        .checked_add(token_copies)?
+        .checked_add(sampler)?
+        .checked_add(logits)
+        .filter(|bytes| *bytes != usize::MAX)
+}
+
 /// Prime the draft slot; any failure or stop leaves the drafter quiet.
 fn prime_draft<'p>(
     lease: Lease<'p, PreparedContext>,
@@ -172,3 +216,20 @@ async fn execute(
 #[cfg(test)]
 #[path = "generator_speculative_run_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod scratch_tests {
+    use super::scratch_bytes;
+
+    #[test]
+    fn scratch_estimate_scales_and_refuses_overflow() {
+        let base = scratch_bytes(1024, 32000, 32000, 4).unwrap();
+        assert!(base > 64 * 1024 * 1024);
+        assert!(scratch_bytes(2048, 32000, 32000, 8).unwrap() > base);
+        assert_eq!(scratch_bytes(0, 32000, 32000, 4), None);
+        assert_eq!(scratch_bytes(1024, 0, 32000, 4), None);
+        assert_eq!(scratch_bytes(usize::MAX, 32000, 32000, 4), None);
+        assert_eq!(scratch_bytes(1024, usize::MAX, 32000, 4), None);
+        assert_eq!(scratch_bytes(1024, 32000, 32000, usize::MAX), None);
+    }
+}

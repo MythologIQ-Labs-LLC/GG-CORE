@@ -181,6 +181,28 @@ impl std::fmt::Debug for ResourceGuard {
     }
 }
 
+impl ResourceGuard {
+    /// Extend an existing working reservation without taking a second
+    /// concurrency slot. Only for guards from try_acquire_working.
+    /// Refusal leaves both counters and the original guard unchanged.
+    #[cfg(any(test, all(feature = "gguf", feature = "advanced")))]
+    pub(crate) fn try_grow_working(&mut self, extra: usize) -> Result<(), InferenceError> {
+        let total = self.inner.config.max_total_memory;
+        let new = self.memory_bytes.checked_add(extra).ok_or(
+            InferenceError::MemoryExceeded { used: usize::MAX, limit: total },
+        )?;
+        if let Some(&limit) = self.inner.per_call_ceiling.get() {
+            if new > limit {
+                return Err(InferenceError::MemoryExceeded { used: new, limit });
+            }
+        }
+        resident::try_reserve(&self.inner.current_memory, extra, total)
+            .map_err(|used| InferenceError::MemoryExceeded { used, limit: total })?;
+        self.memory_bytes = new;
+        Ok(())
+    }
+}
+
 impl Drop for ResourceGuard {
     fn drop(&mut self) {
         self.inner
