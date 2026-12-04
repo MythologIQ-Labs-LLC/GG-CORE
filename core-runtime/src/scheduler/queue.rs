@@ -15,6 +15,10 @@ mod typed;
 #[path = "queue_enqueue.rs"]
 mod enqueue;
 
+#[path = "queue_pressure.rs"]
+mod pressure;
+pub(crate) use pressure::QueuePressure;
+
 #[path = "structured_queue.rs"]
 mod structured;
 use crate::engine::inference::InferenceResult;

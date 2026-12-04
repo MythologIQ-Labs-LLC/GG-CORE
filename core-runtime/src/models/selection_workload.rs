@@ -77,6 +77,7 @@ pub enum WorkloadError {
 pub struct PinnedWorkload {
     digest: String,
     task: InferenceTask,
+    mode: RequestMode,
 }
 
 impl PinnedWorkload {
@@ -102,6 +103,7 @@ impl PinnedWorkload {
         Ok(Self {
             digest,
             task: wire.task,
+            mode: wire.mode,
         })
     }
 
@@ -111,6 +113,12 @@ impl PinnedWorkload {
 
     pub fn task(&self) -> InferenceTask {
         self.task
+    }
+
+    /// Only the transport mode; this does not certify a live prompt matches
+    /// the benchmark dataset or its rubric.
+    pub(crate) fn is_streaming(&self) -> bool {
+        self.mode == RequestMode::Streaming
     }
 }
 

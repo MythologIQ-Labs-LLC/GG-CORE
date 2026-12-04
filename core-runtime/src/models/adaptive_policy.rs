@@ -77,6 +77,12 @@ pub struct AdaptiveSelectionPolicy {
     pub pressure_queue_depth: usize,
     /// Queue depth at or below which the controller steps one tier up.
     pub idle_queue_depth: usize,
+    /// Optional oldest matching queued-request age for pressure downshift.
+    #[serde(default)]
+    pub pressure_queue_wait_ms: Option<u64>,
+    /// Optional qualified inference p95 ceiling for any candidate tier.
+    #[serde(default)]
+    pub max_candidate_p95_ms: Option<u64>,
     pub release_wait_ms: u64,
     pub evaluate_every_ms: u64,
     pub evidence_catalog: PinnedFile,
@@ -139,8 +145,15 @@ impl AdaptiveSelectionPolicy {
 
     fn validate_limits(&self) -> Result<(), &'static str> {
         let max_wait = u64::try_from(MAX_RELEASE_WAIT.as_millis()).unwrap_or(u64::MAX);
-        if self.window_ms == 0 || self.max_switches_per_window == 0 {
-            return Err("window_ms and max_switches_per_window must be nonzero");
+        if self.window_ms == 0 || !(1..=256).contains(&self.max_switches_per_window) {
+            return Err("window_ms must be nonzero and switch budget within 1..=256");
+        }
+        if [self.pressure_queue_wait_ms, self.max_candidate_p95_ms]
+            .into_iter()
+            .flatten()
+            .any(|ms| ms == 0 || ms > crate::engine::InferenceParams::MAX_TIMEOUT_MS)
+        {
+            return Err("adaptive latency limits must be positive and within the inference timeout bound");
         }
         if self.evaluate_every_ms < 100 {
             return Err("evaluate_every_ms must be at least 100");

@@ -66,13 +66,26 @@ pub(crate) enum StepOutcome {
     },
 }
 
-/// One evaluation at `now` with the scheduler's current queue depth.
+/// Synthetic depth-only convenience for the existing model-free and real-model tests.
+#[cfg(test)]
 pub(crate) async fn adaptive_step(
     ctx: &AdaptiveContext,
     state: &mut ExecutorState,
     queue_depth: usize,
     now: Instant,
 ) -> StepOutcome {
+    adaptive_step_signals(ctx, state, AdaptiveSignals {
+        now, queue_depth, oldest_wait_ms: 0, other_pending: 0, active_work: 0,
+    }).await
+}
+
+/// Evaluate using a local scheduler snapshot. No client can supply this state.
+pub(crate) async fn adaptive_step_signals(
+    ctx: &AdaptiveContext,
+    state: &mut ExecutorState,
+    signals: AdaptiveSignals,
+) -> StepOutcome {
+    let now = signals.now;
     let (id, handle, source) = match observe_resident(ctx).await {
         Ok(found) => found,
         Err(hold) => return StepOutcome::Held(hold),
@@ -91,8 +104,8 @@ pub(crate) async fn adaptive_step(
         hardware: &hardware,
         compiled: &ctx.compiled,
         budget_bytes: budget_bytes(&ctx.lifecycle),
+        require_streaming: ctx.loaded.workload.is_streaming(),
     };
-    let signals = AdaptiveSignals { now, queue_depth };
     let policy = &ctx.loaded.policy;
     match decide_explained(policy, &state.control, signals, resident, &facts) {
         Decision::Hold(hold) => StepOutcome::Held(hold),

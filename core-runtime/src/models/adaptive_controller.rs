@@ -3,10 +3,10 @@
 //! and the evidence. The output is at most one operator cold-switch request
 //! for the existing coordinator; the planner remains the eligibility gate.
 //!
-//! Direction comes only from the scheduler queue depth (a trusted local
-//! signal): at or above `pressure_queue_depth` step one tier down, at or
-//! below `idle_queue_depth` step one tier up, otherwise hold. Dwell,
-//! cooldown and a per-window attempt budget prevent flapping.
+//! Direction comes from locally observed matching queue depth and optional
+//! queue age; unrelated or in-flight work prevents idle escalation. Dwell,
+//! cooldown and a per-window attempt budget prevent flapping. No prompt
+//! content or caller-provided benchmark identity steers the controller.
 
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -66,6 +66,9 @@ impl AdaptiveState {
 pub(crate) struct AdaptiveSignals {
     pub(crate) now: Instant,
     pub(crate) queue_depth: usize,
+    pub(crate) oldest_wait_ms: u64,
+    pub(crate) other_pending: usize,
+    pub(crate) active_work: usize,
 }
 
 /// The single resident tier as the lifecycle observed it.
@@ -82,6 +85,7 @@ pub(crate) struct PlanningFacts<'a> {
     pub(crate) hardware: &'a HardwareProfile,
     pub(crate) compiled: &'a [RuntimeBackendCapabilities],
     pub(crate) budget_bytes: u64,
+    pub(crate) require_streaming: bool,
 }
 
 /// Why no switch was proposed.
@@ -100,6 +104,8 @@ pub(crate) enum Hold {
     MissingEvidence,
     NoQualityGain,
     BelowImprovement,
+    BusyOtherWork,
+    CandidateLatency,
     Planner(String),
 }
 
@@ -137,7 +143,7 @@ pub(crate) fn decide_explained(
     facts: &PlanningFacts<'_>,
 ) -> Decision {
     let planned = gate(policy, state, signals, resident).and_then(|current| {
-        let target = direction(policy, signals.queue_depth, current)?;
+        let target = direction(policy, signals, current)?;
         plan_target(policy, resident, facts, current, target)?;
         Ok(target)
     });
@@ -186,13 +192,18 @@ fn gate(
 
 fn direction(
     policy: &AdaptiveSelectionPolicy,
-    depth: usize,
+    signals: AdaptiveSignals,
     current: usize,
 ) -> Result<usize, Hold> {
-    if depth >= policy.pressure_queue_depth {
+    let latency_pressure = signals.queue_depth > 0
+        && policy.pressure_queue_wait_ms.is_some_and(|limit| signals.oldest_wait_ms >= limit);
+    if signals.queue_depth >= policy.pressure_queue_depth || latency_pressure {
         return current.checked_sub(1).ok_or(Hold::AtBottomTier);
     }
-    if depth <= policy.idle_queue_depth {
+    if signals.queue_depth <= policy.idle_queue_depth {
+        if signals.other_pending > 0 || signals.active_work > 0 {
+            return Err(Hold::BusyOtherWork);
+        }
         let up = current + 1;
         return if up < policy.tiers.len() {
             Ok(up)
@@ -210,3 +221,7 @@ use plan::{plan_target, request_for};
 #[cfg(test)]
 #[path = "adaptive_controller_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "adaptive_controller_pressure_tests.rs"]
+mod pressure_tests;

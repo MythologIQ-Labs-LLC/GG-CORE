@@ -179,6 +179,8 @@ fn hold_reason(hold: &Hold) -> &'static str {
         Hold::MissingEvidence => "missing_evidence",
         Hold::NoQualityGain => "no_quality_gain",
         Hold::BelowImprovement => "below_improvement",
+        Hold::BusyOtherWork => "busy_other_work",
+        Hold::CandidateLatency => "candidate_latency",
         Hold::Planner(_) => "planner",
     }
 }

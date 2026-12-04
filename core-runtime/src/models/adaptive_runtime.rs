@@ -11,7 +11,8 @@ use std::time::Instant;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use super::adaptive_executor::{adaptive_step, AdaptiveContext, ExecutorState};
+use super::adaptive_controller::AdaptiveSignals;
+use super::adaptive_executor::{adaptive_step_signals, AdaptiveContext, ExecutorState};
 use super::adaptive_policy::{load_adaptive_policy_from_env, AdaptivePolicyError};
 use super::backend_capabilities::compiled_backend_capabilities;
 use super::environment_identity::cached_environment_sha256;
@@ -89,12 +90,24 @@ async fn run_loop(ctx: AdaptiveContext, queue: Arc<RequestQueue>, shutdown: Canc
             () = shutdown.cancelled() => return,
             _ = tick.tick() => {}
         }
-        let depth = queue.len().await;
+        let pressure = queue.adaptive_pressure(
+            &ctx.loaded.policy.tiers,
+            ctx.loaded.workload.is_streaming(),
+        ).await;
         let now = Instant::now();
-        let outcome = adaptive_step(&ctx, &mut state, depth, now).await;
+        let active_work = ctx.lifecycle.resource_limits()
+            .map_or(usize::MAX, |limits| limits.current_concurrent());
+        let signals = AdaptiveSignals {
+            now,
+            queue_depth: pressure.matching,
+            oldest_wait_ms: pressure.oldest_wait_ms,
+            other_pending: pressure.other_pending,
+            active_work,
+        };
+        let outcome = adaptive_step_signals(&ctx, &mut state, signals).await;
         let resident = status::resident_tier(&ctx).await;
         status::daemon_status().record_step(&outcome, resident, now);
-        tracing::debug!(target: "gg_core::adaptive", ?outcome, queue_depth = depth, "adaptive evaluation");
+        tracing::debug!(target: "gg_core::adaptive", ?outcome, queue_depth = pressure.matching, oldest_wait_ms = pressure.oldest_wait_ms, other_pending = pressure.other_pending, active_work, "adaptive evaluation");
     }
 }
 

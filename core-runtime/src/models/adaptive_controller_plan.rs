@@ -30,6 +30,9 @@ pub(super) fn plan_target(
     };
     let up = target > current;
     check_gain(policy, now, next, up)?;
+    if policy.max_candidate_p95_ms.is_some_and(|cap| next.p95_inference_ms > cap) {
+        return Err(Hold::CandidateLatency);
+    };
     let (from_id, to_id) = (
         policy.tiers[current].id.as_str(),
         policy.tiers[target].id.as_str(),
@@ -45,7 +48,8 @@ pub(super) fn plan_target(
     } else {
         policy.quality_floor_bps
     };
-    let selection = selection(policy, &allowed, from_id, floor, up, facts.budget_bytes);
+    let mut selection = selection(policy, &allowed, from_id, floor, up, facts.budget_bytes);
+    selection.require_streaming = facts.require_streaming;
     let preference = DegradedModelPreference::FastestEligible;
     let (compiled, hardware) = (facts.compiled, facts.hardware);
     let plan = plan_with_catalog_hardware_and_preference(

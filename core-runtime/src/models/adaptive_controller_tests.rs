@@ -61,10 +61,14 @@ impl Case {
             hardware: &self.hardware,
             compiled: &self.compiled,
             budget_bytes: self.budget,
+            require_streaming: false,
         };
         let signals = AdaptiveSignals {
             now: at,
             queue_depth: depth,
+            oldest_wait_ms: 0,
+            other_pending: 0,
+            active_work: 0,
         };
         decide_explained(&self.policy, state, signals, who, &facts)
     }
@@ -223,8 +227,11 @@ fn decide_is_the_explained_decision_without_the_reason() {
         hardware: &case.hardware,
         compiled: &case.compiled,
         budget_bytes: case.budget,
+        require_streaming: false,
     };
-    let signals = |queue_depth| AdaptiveSignals { now, queue_depth };
+    let signals = |queue_depth| AdaptiveSignals {
+        now, queue_depth, oldest_wait_ms: 0, other_pending: 0, active_work: 0,
+    };
     let up = decide(&case.policy, &state, signals(0), resident("low"), &facts);
     assert_eq!(up.map(|r| r.to_id), Some("mid".to_string()));
     assert!(decide(&case.policy, &state, signals(2), resident("low"), &facts).is_none());
