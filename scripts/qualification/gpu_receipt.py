@@ -6,11 +6,13 @@ MARKER = re.compile(r"GPUQUAL ([a-zA-Z0-9_.]+)=(.*)")
 SUMMARY = re.compile(r"test result: ok\. (\d+) passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;(?: finished in [0-9.]+s)?")
 
 
-def executed_tests_pass(log, returncode, names, markers):
-    """Accept exact test identities and unique required markers, not substrings."""
+def executed_tests_pass(log, returncode, names, markers, owners):
+    """Accept exact test identities and required markers from their designated tests."""
     if returncode != 0 or len(names) != len(set(names)):
         return False
     expected = set(names)
+    if set(owners) != set(markers) or not set(owners.values()) <= expected:
+        return False
     seen, values = set(), {}
     pending, summary = None, False
     for line in log.splitlines():
@@ -40,7 +42,7 @@ def executed_tests_pass(log, returncode, names, markers):
             if summary or pending is None:
                 return False
             key, value = match.groups()
-            values.setdefault(key, []).append(value)
+            values.setdefault(key, []).append((pending, value))
     if not summary or seen != expected:
         return False
     for marker in markers:
@@ -49,11 +51,14 @@ def executed_tests_pass(log, returncode, names, markers):
             return False
         key, wanted = match.groups()
         observed = values.get(key, [])
-        if len(observed) != 1 or not observed[0].strip():
+        if len(observed) != 1:
             return False
-        if wanted and observed[0] != wanted:
+        owner, value = observed[0]
+        if owner != owners[marker] or not value.strip():
+            return False
+        if wanted and value != wanted:
             return False
         if not wanted and key.endswith('.tokens'):
-            if not re.fullmatch(r'[1-9][0-9]*', observed[0]):
+            if not re.fullmatch(r'[1-9][0-9]*', value):
                 return False
     return True

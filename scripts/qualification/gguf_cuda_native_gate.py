@@ -27,20 +27,33 @@ GPU_TESTS = (
     FIXTURE_TEST,
 )
 OOM_TESTS = ("oversized_gpu_context_is_refused_then_a_normal_load_works", FIXTURE_TEST)
-GPU_MARKERS = (
-    "GPUQUAL correctness.p0.gpu=",
-    "GPUQUAL perf.cpu.run0.tokens=",
-    "GPUQUAL perf.gpu.run0.tokens=",
-    "GPUQUAL cancel.stop_observed=true",
-    "GPUQUAL vram.telemetry=AGGREGATE_DEVICE_ONLY",
-    "GPUQUAL concurrent.prepared_slots=3",
-    "GPUQUAL concurrent.round0.matches_serial=true",
-    "GPUQUAL concurrent.round1.matches_serial=true",
-    "GPUQUAL concurrent.round2.matches_serial=true",
-    "GPUQUAL correctness.release_qualification=NOT_QUALIFIED (tolerance not approved)",
-    "GPUQUAL vram.release_qualification=NOT_QUALIFIED (no process attribution or approved recovery bound)",
-)
+GPU_MARKERS_BY_TEST = {
+    GPU_TESTS[0]: (
+        "GPUQUAL correctness.p0.gpu=",
+        "GPUQUAL correctness.release_qualification=NOT_QUALIFIED (tolerance not approved)",
+    ),
+    GPU_TESTS[1]: (
+        "GPUQUAL perf.cpu.run0.tokens=",
+        "GPUQUAL perf.gpu.run0.tokens=",
+    ),
+    GPU_TESTS[2]: ("GPUQUAL cancel.stop_observed=true",),
+    GPU_TESTS[3]: (
+        "GPUQUAL vram.telemetry=AGGREGATE_DEVICE_ONLY",
+        "GPUQUAL vram.release_qualification=NOT_QUALIFIED (no process attribution or approved recovery bound)",
+    ),
+    GPU_TESTS[4]: (
+        "GPUQUAL concurrent.prepared_slots=3",
+        "GPUQUAL concurrent.round0.matches_serial=true",
+        "GPUQUAL concurrent.round1.matches_serial=true",
+        "GPUQUAL concurrent.round2.matches_serial=true",
+    ),
+}
+GPU_MARKER_OWNERS = {
+    marker: name for name, markers in GPU_MARKERS_BY_TEST.items() for marker in markers
+}
+GPU_MARKERS = tuple(GPU_MARKER_OWNERS)
 OOM_MARKERS = ("GPUQUAL oom.refusal=PASS",)
+OOM_MARKER_OWNERS = {OOM_MARKERS[0]: OOM_TESTS[0]}
 UUID = re.compile(r"GPU-[0-9A-Za-z-]{8,}")
 
 
@@ -68,7 +81,7 @@ exact_test_binary = common.exact_test_binary
 
 
 
-def run_suite(repo, evidence, target, env, binary, names, markers):
+def run_suite(repo, evidence, target, env, binary, names, markers, owners):
     # A fresh target directory alone does not prove which of several matching
     # binaries cargo test executed. Build once, select the exact Cargo artifact,
     # hash it, then execute that verified file directly (also making timeout
@@ -104,7 +117,7 @@ def run_suite(repo, evidence, target, env, binary, names, markers):
     if common.digest(executable) != executable_hash:
         raise RuntimeError(f"{binary}: test executable changed after execution")
     log = log_path.read_text(encoding="utf-8", errors="replace")
-    if not executed_tests_pass(log, code, names, markers):
+    if not executed_tests_pass(log, code, names, markers, owners):
         raise RuntimeError(f"{binary}: required real tests/markers failed; inspect {log_path.name}")
     return {
         "build_command": build_cmd, "command": cmd,
@@ -145,11 +158,11 @@ def run(repo, evidence, report, gpu_uuid, memory_mib, smi):
         "CARGO_NET_OFFLINE": "true", "GG_CORE_REQUIRE_REAL_MODEL": "1",
     }
     report["suites"] = {}
-    for name, tests, markers in (
-        ("gguf_cuda_qualification_test", GPU_TESTS, GPU_MARKERS),
-        ("gguf_cuda_oom_test", OOM_TESTS, OOM_MARKERS),
+    for name, tests, markers, owners in (
+        ("gguf_cuda_qualification_test", GPU_TESTS, GPU_MARKERS, GPU_MARKER_OWNERS),
+        ("gguf_cuda_oom_test", OOM_TESTS, OOM_MARKERS, OOM_MARKER_OWNERS),
     ):
-        report["suites"][name] = run_suite(repo, evidence, target, env, name, tests, markers)
+        report["suites"][name] = run_suite(repo, evidence, target, env, name, tests, markers, owners)
     report["result"] = "EXECUTION_PASS_RELEASE_HOLD"
     report["release_qualification"] = (
         "NOT_QUALIFIED: no approved CPU/GPU parity tolerance or performance "

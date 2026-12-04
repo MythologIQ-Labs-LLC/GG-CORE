@@ -26,3 +26,12 @@ release authority remain outstanding under #154, #112 and #161. Do not close the
 GPU issues on source evidence. Historical #224 source deltas require reconciliation
 before its PR may be retired as superseded. No CI allocation authorized by this
 commit. Hosted tests and Cargo metadata NOT RUN at authoring.
+
+## Marker attribution correction
+
+Required evidence markers must be unique and emitted during their designated
+native test, not an unrelated fixture or another passing case. A baseline
+wrong-owner receipt passed the old shared parser. Local shared-parser tests
+on the corrected source pass 7/7, including wrong-owner and incomplete owner
+contract negatives. Native and hidden-device gate callers and their synthetic
+regressions are updated; full caller suites and native execution remain NOT RUN.

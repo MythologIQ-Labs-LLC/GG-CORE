@@ -9,40 +9,49 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gguf_cuda_native_gate as gate
 
 
-def synthetic(names, markers):
-    return (
-        "running " + str(len(names)) + " tests\n"
-        + "".join(f"test {name} ... ok\n" for name in names[:-1])
-        + f"test {names[-1]} ... \n"
-        + "".join(f"{marker}{'8' if marker.endswith('=') else ''}\n" for marker in markers)
-        + "ok\n"
-        + (f"test result: ok. {len(names)} passed; 0 failed; "
-           "0 ignored; 0 measured; 0 filtered out;\n")
-    )
+def owners_for(names):
+    return gate.GPU_MARKER_OWNERS if names == gate.GPU_TESTS else gate.OOM_MARKER_OWNERS
+
+
+def synthetic(names, markers, owners=None):
+    owners = owners_for(names) if owners is None else owners
+    lines = [f"running {len(names)} tests"]
+    for name in names:
+        lines.append(f"test {name} ... ")
+        lines.extend(f"{marker}{'8' if marker.endswith('=') else ''}"
+                     for marker in markers if owners[marker] == name)
+        lines.append("ok")
+    lines.append(f"test result: ok. {len(names)} passed; 0 failed; "
+                 "0 ignored; 0 measured; 0 filtered out;")
+    return "\n".join(lines) + "\n"
+
+
+def checked(log, code, names, markers):
+    return gate.executed_tests_pass(log, code, names, markers, owners_for(names))
 
 
 class NativeReceiptNegativeControls(unittest.TestCase):
     def test_real_test_count_names_and_evidence_required(self):
         log = synthetic(gate.GPU_TESTS, gate.GPU_MARKERS)
-        self.assertTrue(gate.executed_tests_pass(log, 0, gate.GPU_TESTS, gate.GPU_MARKERS))
-        self.assertFalse(gate.executed_tests_pass(log, 101, gate.GPU_TESTS, gate.GPU_MARKERS))
-        self.assertFalse(gate.executed_tests_pass(log.replace("6 passed", "5 passed"), 0,
+        self.assertTrue(checked(log, 0, gate.GPU_TESTS, gate.GPU_MARKERS))
+        self.assertFalse(checked(log, 101, gate.GPU_TESTS, gate.GPU_MARKERS))
+        self.assertFalse(checked(log.replace("6 passed", "5 passed"), 0,
                                                    gate.GPU_TESTS, gate.GPU_MARKERS))
-        self.assertFalse(gate.executed_tests_pass(log.replace(
-            "q3_gpu_stream_cancellation_stops_and_model_stays_usable ... ok",
+        self.assertFalse(checked(log.replace(
+            "q3_gpu_stream_cancellation_stops_and_model_stays_usable ... ",
             "q3_gpu_stream_cancellation_stops_and_model_stays_usable ... ignored"
         ), 0, gate.GPU_TESTS, gate.GPU_MARKERS))
-        self.assertFalse(gate.executed_tests_pass(log.replace(
+        self.assertFalse(checked(log.replace(
             "GPUQUAL cancel.stop_observed=true", "GPUQUAL cancel.stop_observed=false"
         ), 0, gate.GPU_TESTS, gate.GPU_MARKERS))
 
     def test_oom_requires_real_refusal_and_both_executed_tests(self):
         log = synthetic(gate.OOM_TESTS, gate.OOM_MARKERS)
-        self.assertTrue(gate.executed_tests_pass(log, 0, gate.OOM_TESTS, gate.OOM_MARKERS))
-        self.assertFalse(gate.executed_tests_pass(log.replace(
+        self.assertTrue(checked(log, 0, gate.OOM_TESTS, gate.OOM_MARKERS))
+        self.assertFalse(checked(log.replace(
             "GPUQUAL oom.refusal=PASS", "GPUQUAL oom.refusal=FAIL"
         ), 0, gate.OOM_TESTS, gate.OOM_MARKERS))
-        self.assertFalse(gate.executed_tests_pass(log.replace("2 passed", "1 passed"), 0,
+        self.assertFalse(checked(log.replace("2 passed", "1 passed"), 0,
                                                    gate.OOM_TESTS, gate.OOM_MARKERS))
 
     def test_hardware_identity_and_capacity_must_match(self):
@@ -61,8 +70,15 @@ class NativeReceiptNegativeControls(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     gate.pinned_gpu_information(line, uuid, expected)
 
+    def test_fixture_cannot_supply_native_or_oom_markers(self):
+        for names, markers in ((gate.GPU_TESTS, gate.GPU_MARKERS),
+                               (gate.OOM_TESTS, gate.OOM_MARKERS)):
+            with self.subTest(names=names):
+                log = synthetic(names, markers, dict.fromkeys(markers, gate.FIXTURE_TEST))
+                self.assertFalse(checked(log, 0, names, markers))
+
     def test_markers_without_executed_cases_do_not_pass(self):
-        self.assertFalse(gate.executed_tests_pass(
+        self.assertFalse(checked(
             "\n".join(gate.GPU_MARKERS), 0, gate.GPU_TESTS, gate.GPU_MARKERS
         ))
 

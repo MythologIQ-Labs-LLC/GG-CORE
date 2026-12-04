@@ -42,6 +42,14 @@ class EvidencePassTests(unittest.TestCase):
         )
         self.assertFalse(gate.evidence_pass(fake, 0))
 
+    def test_fixture_cannot_supply_hidden_device_marker(self):
+        log = ONE_PASS.format(marker="").replace(
+            "common::fixture_integrity_tests::pinned_fixture_check_rejects_wrong_bytes_and_wrong_hash ... ok",
+            "common::fixture_integrity_tests::pinned_fixture_check_rejects_wrong_bytes_and_wrong_hash ... "
+            + gate.PASS_MARKER + "\nok",
+        )
+        self.assertFalse(gate.evidence_pass(log, 0))
+
     def test_successful_exit_without_marker_is_not_qualified(self):
         self.assertFalse(gate.evidence_pass(ONE_PASS.format(marker=""), 0))
 

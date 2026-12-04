@@ -142,7 +142,10 @@ def require_offline_windows():
 
 
 def evidence_pass(log, exit_code):
-    return executed_tests_pass(log, exit_code, EXPECTED_TESTS, (PASS_MARKER,))
+    return executed_tests_pass(
+        log, exit_code, EXPECTED_TESTS, (PASS_MARKER,),
+        {PASS_MARKER: EXPECTED_TESTS[0]},
+    )
 
 
 def run(repo, evidence, report):
