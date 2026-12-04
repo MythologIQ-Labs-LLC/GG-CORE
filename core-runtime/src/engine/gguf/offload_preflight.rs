@@ -19,7 +19,7 @@ use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::model::LlamaModel;
 
 use super::super::offload_projection::{
-    context_with_staging, gguf_dir, project, project_split_demand, Placement,
+    context_with_staging, device_demand, gguf_dir, project, project_split_demand, Placement,
 };
 use super::devices::DeviceBinding;
 use super::super::GgufConfig;
@@ -38,7 +38,7 @@ pub(super) fn preflight_weights(
     config: &GgufConfig,
     binding: &DeviceBinding,
 ) -> Result<usize, InferenceError> {
-    let (n_layer, context_bytes) = probe_metadata(backend, path, config, binding)?;
+    let (n_layer, context_bytes, split_eligible) = probe_metadata(backend, path, config, binding)?;
     let tensors = gguf_dir::read_tensor_extents(path).map_err(refused)?;
     let placement = Placement {
         n_layer,
@@ -50,14 +50,23 @@ pub(super) fn preflight_weights(
         .map_err(|_| refused("staging estimate overflow"))?;
     let slot = context_with_staging(context_bytes, staging)
         .ok_or_else(|| refused("unbounded context estimate or demand overflow"))?;
-    let demands = project_split_demand(&tensors, &placement, &binding.shares, slot)
-        .ok_or_else(|| refused("unbounded device-specific projection"))?;
+    let demands = if split_eligible {
+        project_split_demand(&tensors, &placement, &binding.shares, slot)
+            .ok_or_else(|| refused("unbounded device-specific projection"))?
+    } else {
+        // Unknown architectures, MoE and effective/total layer-count mismatch
+        // keep the established conservative all-device demand.
+        let full = device_demand(&projection, context_bytes)
+            .ok_or_else(|| refused("unbounded conservative projection"))?;
+        vec![full; binding.shares.len()]
+    };
     tracing::info!(
         target: "gg_core::gpu_admission",
         device_weight_bytes = projection.device_bytes,
         host_expert_bytes = projection.host_expert_bytes,
         staging_bytes = projection.staging_bytes,
         context_bytes,
+        split_eligible,
         device_demands = ?demands,
         "pre-weight GPU projection"
     );
@@ -78,7 +87,7 @@ fn probe_metadata(
     path: &Path,
     config: &GgufConfig,
     binding: &DeviceBinding,
-) -> Result<(u32, usize), InferenceError> {
+) -> Result<(u32, usize, bool), InferenceError> {
     let params = super::devices::model_params(
         backend,
         config.n_gpu_layers,
@@ -89,5 +98,39 @@ fn probe_metadata(
     let probe = LlamaModel::load_from_file(backend, path, &params)
         .map_err(|e| refused(format!("no_alloc metadata probe failed: {e}")))?;
     let (_, context_bytes) = super::moe::context_for(&probe, config);
-    Ok((probe.n_layer(), context_bytes))
+    let n_layer = probe.n_layer();
+    let arch = probe.meta_val_str("general.architecture").ok();
+    let total = arch.as_ref().and_then(|arch| {
+        probe.meta_val_str(&format!("{arch}.block_count"))
+            .ok()
+            .and_then(|value| value.trim().parse::<u32>().ok())
+    });
+    let eligible = split_projection_eligible(arch.as_deref(), n_layer, total)
+        && config.moe_experts == super::super::MoeExpertPlacement::Gpu;
+    Ok((n_layer, context_bytes, eligible))
+}
+
+/// The pinned native implementation uses n_layer_all, whereas the Rust
+/// accessor reports effective layers. Never distribute weights on an
+/// unmatched or unknown architecture. Extend the allowlist only with an
+/// audited native tensor placement rule and corresponding qualification.
+fn split_projection_eligible(arch: Option<&str>, effective: u32, total: Option<u32>) -> bool {
+    matches!(arch, Some("llama" | "qwen2"))
+        && effective > 0
+        && total == Some(effective)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_or_mtp_layer_counts_keep_full_conservative_demand() {
+        assert!(split_projection_eligible(Some("llama"), 32, Some(32)));
+        assert!(split_projection_eligible(Some("qwen2"), 24, Some(24)));
+        assert!(!split_projection_eligible(Some("qwen2"), 24, Some(25)));
+        assert!(!split_projection_eligible(Some("qwen2"), 24, None));
+        assert!(!split_projection_eligible(Some("other"), 24, Some(24)));
+        assert!(!split_projection_eligible(None, 24, Some(24)));
+    }
 }

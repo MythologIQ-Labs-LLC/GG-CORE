@@ -134,7 +134,6 @@ fn tied_output(tensors: &[TensorExtent]) -> u64 {
 /// Device demand of the load plus one context: weights + staging + the
 /// context working-memory estimate. `None` (refuse) on overflow or an
 /// unbounded context estimate.
-#[cfg(test)]
 pub(crate) fn device_demand(projection: &WeightProjection, context_bytes: usize) -> Option<usize> {
     let staging = usize::try_from(projection.staging_bytes).ok()?;
     let slot = context_with_staging(context_bytes, staging)?;
