@@ -1,0 +1,54 @@
+name: CUDA qualification contract (model-free)
+
+on:
+  push:
+    branches:
+      - test/gguf-cuda-qualification-harness-216-20261118-no-ci
+    paths:
+      - scripts/qualification/gguf_cuda_hidden_device_gate.py
+      - scripts/qualification/test_gguf_cuda_hidden_device_gate.py
+      - scripts/qualification/gguf_cuda_native_gate.py
+      - scripts/qualification/test_gguf_cuda_native_gate.py
+      - scripts/qualification/gpu_receipt.py
+      - scripts/qualification/test_gpu_receipt.py
+      - core-runtime/tests/gguf_cuda_qualification_test.rs
+      - core-runtime/tests/gguf_cuda_oom_test.rs
+      - core-runtime/tests/gguf_cuda_qual/**
+      - core-runtime/tests/gguf_cuda_hidden_device_test.rs
+      - .github/workflows/gguf-cuda-qualification-contract.yml
+  pull_request:
+    paths:
+      - scripts/qualification/gguf_cuda_hidden_device_gate.py
+      - scripts/qualification/test_gguf_cuda_hidden_device_gate.py
+      - scripts/qualification/gguf_cuda_native_gate.py
+      - scripts/qualification/test_gguf_cuda_native_gate.py
+      - scripts/qualification/gpu_receipt.py
+      - scripts/qualification/test_gpu_receipt.py
+      - core-runtime/tests/gguf_cuda_qualification_test.rs
+      - core-runtime/tests/gguf_cuda_oom_test.rs
+      - core-runtime/tests/gguf_cuda_qual/**
+      - core-runtime/tests/gguf_cuda_hidden_device_test.rs
+      - .github/workflows/gguf-cuda-qualification-contract.yml
+
+permissions:
+  contents: read
+
+jobs:
+  gate-negative-controls:
+    name: CUDA receipt and gate regressions (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Execute source-evidence negative controls (no CUDA or model)
+        working-directory: scripts/qualification
+        run: python -m unittest -v test_gguf_cuda_hidden_device_gate test_gguf_cuda_native_gate test_gpu_receipt
