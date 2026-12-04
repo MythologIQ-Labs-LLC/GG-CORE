@@ -1,0 +1,126 @@
+{
+ "qwen": {
+  "repository": "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+  "revision": "9217f5db79a29953eb74d5343926648285ec7e67",
+  "owner_stated_license": "Apache-2.0",
+  "model_card_license": "apache-2.0",
+  "license_tags": [
+   "license:apache-2.0"
+  ],
+  "files": {
+   "qwen/qwen2.5-0.5b-instruct-q4_k_m.gguf": {
+    "bytes": 491400032,
+    "size_ok": true,
+    "sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+    "git_blob_sha1": "db83bd5707c14084edbd8ea65b9a2c3363bb7ec3",
+    "check": "sha256",
+    "expected": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+    "verified": true
+   }
+  }
+ },
+ "phi35": {
+  "repository": "bartowski/Phi-3.5-mini-instruct-GGUF",
+  "revision": "b1693692c4758ac83f0d0e65aff9b4f945f29941",
+  "owner_stated_license": "MIT",
+  "model_card_license": null,
+  "license_tags": [],
+  "files": {
+   "phi35/Phi-3.5-mini-instruct-Q4_K_M.gguf": {
+    "bytes": 2393232672,
+    "size_ok": true,
+    "sha256": "e4165e3a71af97f1b4820da61079826d8752a2088e313af0c7d346796c38eff5",
+    "git_blob_sha1": "72c54a03101bcd417507ebd25f68e447f22c76f0",
+    "check": "sha256",
+    "expected": "e4165e3a71af97f1b4820da61079826d8752a2088e313af0c7d346796c38eff5",
+    "verified": true
+   }
+  },
+  "upstream": {
+   "repository": "microsoft/Phi-3.5-mini-instruct",
+   "license": "mit"
+  }
+ },
+ "smollm2": {
+  "repository": "bartowski/SmolLM2-1.7B-Instruct-GGUF",
+  "revision": "72da00985aa7cb57cd436a6172be99c3bd906d9c",
+  "owner_stated_license": "Apache-2.0",
+  "model_card_license": null,
+  "license_tags": [],
+  "files": {
+   "smollm2/SmolLM2-1.7B-Instruct-Q4_K_M.gguf": {
+    "bytes": 1055609824,
+    "size_ok": true,
+    "sha256": "77665ea4815999596525c636fbeb56ba8b080b46ae85efef4f0d986a139834d7",
+    "git_blob_sha1": "db7fd626efdd06ca837287676bb21ad71445dfbb",
+    "check": "sha256",
+    "expected": "77665ea4815999596525c636fbeb56ba8b080b46ae85efef4f0d986a139834d7",
+    "verified": true
+   }
+  },
+  "upstream": {
+   "repository": "HuggingFaceTB/SmolLM2-1.7B-Instruct",
+   "license": "apache-2.0"
+  }
+ },
+ "minilm": {
+  "repository": "Xenova/all-MiniLM-L6-v2",
+  "revision": "08a308f628bc9d6774b7922f319eb1b65afa1a82",
+  "owner_stated_license": "Apache-2.0",
+  "model_card_license": null,
+  "license_tags": [],
+  "files": {
+   "minilm/model.onnx": {
+    "bytes": 90387606,
+    "size_ok": true,
+    "sha256": "759c3cd2b7fe7e93933ad23c4c9181b7396442a2ed746ec7c1d46192c469c46e",
+    "git_blob_sha1": "fa8c34b4a59db042160192f947091454d6cd4ef5",
+    "check": "sha256",
+    "expected": "759c3cd2b7fe7e93933ad23c4c9181b7396442a2ed746ec7c1d46192c469c46e",
+    "verified": true
+   },
+   "minilm/tokenizer.json": {
+    "bytes": 711661,
+    "size_ok": true,
+    "sha256": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0",
+    "git_blob_sha1": "c17ed520ed8438736732a54957a69306b8822215",
+    "check": "gitblob",
+    "expected": "c17ed520ed8438736732a54957a69306b8822215",
+    "verified": true
+   }
+  },
+  "upstream": {
+   "repository": "sentence-transformers/all-MiniLM-L6-v2",
+   "license": "apache-2.0"
+  }
+ },
+ "distilbert-sst2": {
+  "repository": "distilbert/distilbert-base-uncased-finetuned-sst-2-english",
+  "revision": "4643665f84c6760e3cbf6adaace6c398592270af",
+  "owner_stated_license": "Apache-2.0",
+  "model_card_license": "apache-2.0",
+  "license_tags": [
+   "license:apache-2.0"
+  ],
+  "files": {
+   "distilbert-sst2/model.onnx": {
+    "bytes": 267955711,
+    "size_ok": true,
+    "sha256": "252cf7048af94a1599019fef35961b2bd3d6db13df0b0a4b032b92baeae31939",
+    "git_blob_sha1": "2b94ee0d769b1efdfa997baae9cfb8967b45f412",
+    "check": "sha256",
+    "expected": "252cf7048af94a1599019fef35961b2bd3d6db13df0b0a4b032b92baeae31939",
+    "verified": true
+   },
+   "distilbert-sst2/tokenizer.json": {
+    "bytes": 711396,
+    "size_ok": true,
+    "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+    "git_blob_sha1": "688882a79f44442ddc1f60d70334a7ff5df0fb47",
+    "check": "gitblob",
+    "expected": "688882a79f44442ddc1f60d70334a7ff5df0fb47",
+    "verified": true
+   }
+  }
+ }
+}
