@@ -1,20 +1,20 @@
 # Owner-authorized one-allocation isolated qualification. Never merge this harness.
-name: Qualification - v1 targeted Linux (cc6994c)
+name: Qualification - v1 targeted Linux (d0fbf69)
 
 on:
   push:
     branches:
-      - qual/v1-linux-cc6994c
+      - qual/v1-linux-d0fbf69
 
 permissions:
   contents: read
 
 concurrency:
-  group: qual-v1-linux-cc6994c
+  group: qual-v1-linux-d0fbf69
   cancel-in-progress: false
 
 env:
-  SOURCE_SHA: cc6994c5d97c26ff55fecba543d66bd764df7022
+  SOURCE_SHA: d0fbf6961f472ff4c2bb890552fc3c742fe8d872
   RUST_TOOLCHAIN: 1.99.1
   FEATURES: onnx,gguf,ffi
   CARGO_TERM_COLOR: never
@@ -23,7 +23,7 @@ env:
 jobs:
   v1-linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -87,6 +87,53 @@ jobs:
           set -euo pipefail
           cargo clippy --locked --all-targets --features "$FEATURES" -- -D warnings 2>&1 | tee "$GITHUB_WORKSPACE/logs/clippy_features.log"
 
+      - name: Default status regressions
+        id: status_default
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib cli::status::tests -- --test-threads=1 2>&1 | tee "$GITHUB_WORKSPACE/logs/status_default.log"
+          grep -Eq '^test result: ok\. 11 passed; 0 failed; 0 ignored;' "$GITHUB_WORKSPACE/logs/status_default.log"
+
+      - name: Advanced status regressions
+        id: status_advanced
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib --features advanced cli::status::tests -- --test-threads=1 2>&1 | tee "$GITHUB_WORKSPACE/logs/status_advanced.log"
+          grep -Eq '^test result: ok\. 13 passed; 0 failed; 0 ignored;' "$GITHUB_WORKSPACE/logs/status_advanced.log"
+
+      - name: External nullable consumer contract
+        id: consumer
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo test --locked --test public_status_quantiles_test 2>&1 | tee "$GITHUB_WORKSPACE/logs/consumer.log"
+          grep -Eq '^test result: ok\. 2 passed; 0 failed; 0 ignored;' "$GITHUB_WORKSPACE/logs/consumer.log"
+
+      - name: Bounded adaptive handle regression
+        id: binding
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib models::adaptive_executor::binding_memory_tests::repeated_resident_does_not_retry_and_new_handles_replace_history 2>&1 | tee "$GITHUB_WORKSPACE/logs/binding.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$GITHUB_WORKSPACE/logs/binding.log"
+
+      - name: Python packaged status checker (synthetic only)
+        id: python
+        continue-on-error: true
+        working-directory: src/scripts/qualification
+        run: |
+          set -euo pipefail
+          export PYTHONDONTWRITEBYTECODE=1
+          python3 -m unittest -v test_status_quantile_contract 2>&1 | tee "$GITHUB_WORKSPACE/logs/python.log"
+          grep -Eq '^Ran 5 tests in ' "$GITHUB_WORKSPACE/logs/python.log"
+          grep -qx OK "$GITHUB_WORKSPACE/logs/python.log"
+
       - name: Source identity and generated-header boundary
         id: source_identity
         working-directory: src
@@ -102,12 +149,17 @@ jobs:
           STEP_FMT: ${{ steps.fmt.outcome }}
           STEP_CLIPPY_DEFAULT: ${{ steps.clippy_default.outcome }}
           STEP_CLIPPY_FEATURES: ${{ steps.clippy_features.outcome }}
+          STEP_STATUS_DEFAULT: ${{ steps.status_default.outcome }}
+          STEP_STATUS_ADVANCED: ${{ steps.status_advanced.outcome }}
+          STEP_CONSUMER: ${{ steps.consumer.outcome }}
+          STEP_BINDING: ${{ steps.binding.outcome }}
+          STEP_PYTHON: ${{ steps.python.outcome }}
           STEP_SOURCE_IDENTITY: ${{ steps.source_identity.outcome }}
         run: |
           set -euo pipefail
           mkdir -p "$GITHUB_WORKSPACE/logs"
           printenv | grep '^STEP_' | sort | tee "$GITHUB_WORKSPACE/logs/verdict.log"
-          test "$(grep -c '^STEP_.*=success$' "$GITHUB_WORKSPACE/logs/verdict.log")" = "4"
+          test "$(grep -c '^STEP_.*=success$' "$GITHUB_WORKSPACE/logs/verdict.log")" = "9"
 
       - name: Hash logs
         if: always()
@@ -117,7 +169,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: qual-v1-linux-cc6994c-logs
+          name: qual-v1-linux-d0fbf69-logs
           path: logs/
           retention-days: 90
           if-no-files-found: error
