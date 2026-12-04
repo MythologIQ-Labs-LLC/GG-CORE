@@ -135,15 +135,22 @@ fn tied_output(tensors: &[TensorExtent]) -> u64 {
 /// context working-memory estimate. `None` (refuse) on overflow or an
 /// unbounded context estimate.
 pub(crate) fn device_demand(projection: &WeightProjection, context_bytes: usize) -> Option<usize> {
+    let staging = usize::try_from(projection.staging_bytes).ok()?;
+    let slot = context_with_staging(context_bytes, staging)?;
+    usize::try_from(projection.device_bytes)
+        .ok()?
+        .checked_add(slot)
+        .filter(|total| *total != usize::MAX)
+}
+
+/// Conservative allowance for each prepared context's op-offload staging.
+/// Retain this per-slot, including replacement slots, not just at weight load.
+pub(crate) fn context_with_staging(context_bytes: usize, staging_bytes: usize) -> Option<usize> {
     if context_bytes == 0 || context_bytes == usize::MAX {
         return None;
     }
-    let weights = projection
-        .device_bytes
-        .checked_add(projection.staging_bytes)?;
-    usize::try_from(weights)
-        .ok()?
-        .checked_add(context_bytes)
+    context_bytes
+        .checked_add(staging_bytes)
         .filter(|total| *total != usize::MAX)
 }
 

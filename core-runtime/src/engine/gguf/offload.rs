@@ -80,14 +80,21 @@ pub(super) fn load_weights(
     let _allocation = (config.n_gpu_layers > 0)
         .then(lock_gpu_allocation)
         .transpose()?;
-    if config.n_gpu_layers > 0 {
-        preflight::preflight_weights(backend, path, config)?;
-    }
+    let staging_bytes = if config.n_gpu_layers > 0 {
+        preflight::preflight_weights(backend, path, config)?
+    } else {
+        0
+    };
     let params = devices::model_params(backend, config.n_gpu_layers, config.moe_experts)?;
     let model = LlamaModel::load_from_file(backend, path, &params)
         .map_err(|e| InferenceError::ModelError(format!("load: {e}")))?;
-    let (shape, bytes) = moe::context_for(&model, config);
+    let (shape, mut bytes) = moe::context_for(&model, config);
     if shape.gpu_offload {
+        // Carry the same staging allowance into every prepared/refill slot.
+        // The shared working-memory estimate also reserves these bytes
+        // conservatively in the runtime's total-memory admission ledger.
+        bytes = super::offload_projection::context_with_staging(bytes, staging_bytes)
+            .ok_or_else(|| InferenceError::ModelError("GPU slot demand overflow".into()))?;
         check_context_memory(bytes)?;
     }
     Ok((model, shape, bytes))
