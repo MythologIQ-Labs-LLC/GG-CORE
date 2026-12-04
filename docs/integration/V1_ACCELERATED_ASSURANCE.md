@@ -177,3 +177,59 @@ Owner directive (build-first mode): implement and integrate all remaining v1 fun
 | ID / risk | Item | Status | Due |
 | --- | --- | --- | --- |
 | A19 L3 | Entire build-first candidate | Integrated without compilation; five cross-lane compile errors already found by reading and fixed (`6adf35a`); full compile/test/native/CUDA/Linux/packaging qualification pending owner authorization. | Owner-authorized qualification phase |
+
+## Owner-authorized qualification of the build-first candidate (2026-12-03, Claude)
+
+The owner authorized the consolidated qualification phase on develop `d56101f` ("Authorize qualification"), with fixes and re-runs until clean. Qualification found compile, lint, test-fixture and speculative-decoding defects. They are fixed on `claude/v1-gpu-int`:
+
+- `20ce903`, `6e84892`, `3731944`: three compile-matrix passes. They cover the feature-gated imports, the engine error type in the structured worker, a missing `StreamControl.reuse_scope`, test-only gating of dead code, CUDA lock-guard lifetimes, clippy `await_holding_lock` on serial real-model tests, and `RustResult` usage fields. A cbindgen export exclusion stops BPF and crypto constants from leaking into the C header.
+- `90184d3`: `include/gg_core.h` regenerated in the VM from the `3731944` ffi build.
+- `56d5fc9`: two batch findings. The adaptive tests used a non-hex catalog digest fixture (`'h'`). Speculative prime decoded the prompt with a different batch split than the plain decoder, so greedy outputs diverged. Prime now prefills exactly as the plain path does.
+
+**Compile matrix on `3731944`:** fmt, cargo-deny, clippy `-D warnings` with all targets for default, `onnx,gguf,ffi`, `python`, `gguf,advanced` and `cuda`, and the fuzz crate check all exit 0.
+
+**Native qualification on exact `56d5fc9`.** All runs used the offline VM and one release binary, `gg-core-cli.exe` sha256 `7a4016c5...77f8`, with Qwen2.5-0.5B Q4_K_M sha256 `74a4da8c...a9db`. Host copies of the evidence, with SHA256SUMS, are in `D:\ggcore-qual-evidence\fullqual-56d5fc9-20261203\`.
+
+| Gate | Result |
+| --- | --- |
+| Locks, fmt, cargo-deny, clippy default and `onnx,gguf,ffi` | PASS |
+| Library tests, `onnx,gguf,ffi`, real Qwen staged | **1663 passed / 0 failed / 1 ignored**. Includes structured generation on the fixture, prefix reuse (warm equals cold, a different scope never reuses, cross-session isolation, streaming usage), held-instance release and the HOL tests. |
+| Library tests, default | 1495 / 0 |
+| Library tests, `gguf,advanced` | **1725 / 0 / 1 ignored**. Includes the real speculative tests: speculative output equals plain, replayed chain equals plain, draft and verify rollback, and the fenced draft falls back. |
+| Security ITs; chart ITs | 2 + 9; 5 + 4 |
+| FFI typed (`ffi_typed`, `ffi`, `secure_facade_typed`); FFI typed ONNX end-to-end | 39 + 8 + 4; 1 |
+| clippy `python`; Python typed binding | PASS; 4/4 |
+| Real-model A->B->A under drain; real-model adaptive low->high->low (Qwen 0.5B -> SmolLM2 1.7B) | PASS; PASS |
+| Fuzz check; release build | PASS |
+| Switch-journal archive without `--confirm` refused; with `--confirm` on empty journal | refused (expected); PASS |
+| #186 replay; standalone journey | PASS (8 checks, synthetic flat-prompt scope); PASS (identity, probes, infer, concurrency, auth and path refusals, drain refusal, abort reclaim) |
+| **N7 packaged stop/tail matrix** (contexts 8192/16384 x threads 1/2/0 x 3 reps, P0 off/on) | **266 records, 0 not ok, 0 not quiesced, 0 late or unexpected frames, 0 dead daemons**. Max tail wall time 1108 ms. Throughput output hash `57822580A271832B` was identical in all 36 runs. |
+| **Resource reclamation probe** | PASS A-E |
+| **#219 Ctrl+Break graceful shutdown** (active stream plus admitted queued request) | harness exit 0; both admitted requests drained; 0 orphans, 0 Application Errors, 0 access violations, 0 new dumps |
+| **S1-S14 cold switch under drain** (same binary) | **14/14 PASS** |
+| Crash events and leftover processes (batch) | 0 / 0 |
+
+**Not covered by this run, recorded rather than hidden:**
+- q8_0 KV token equivalence has unit and configuration tests only, with no real-model test.
+- Structured generation is proven at engine level only. No IPC or CLI end-to-end test exists.
+- Linux, packaging clean-host install, upgrade and rollback, the maturin wheel with pytest, the C example compile, Metal, and the official offline CUDA gate were not run.
+- The speculative path is about 3x slower than plain in tests where the draft is the same 0.5B model, so there is no performance claim.
+
+**CUDA on the RTX 5070 Ti. DEV RUN, not gate evidence.** The VM built `gguf-cuda,cuda,advanced` for `120a-real`, and the test and release builds exited 0. The hash-verified binaries ran on the host from Git Bash with the network on. Evidence is in `D:\ggcore-qual-evidence\gpu-dev-56d5fc9\` and `gpu-dev-a864add\`.
+
+| Binary | `56d5fc9` | `a864add` |
+| --- | --- | --- |
+| `gguf_cuda_qualification_test` | 6/6 | 6/6. 25/25 layers offloaded. Decode 430-502 tok/s on GPU vs 74-98 tok/s on CPU (about 5.7x by mean; uncontrolled host, not a performance claim); TTFT 7-17 ms vs 41-64 ms. VRAM baseline 1433 MiB, 2112-2136 MiB loaded, 1420-1444 MiB after drop in each of 3 cycles (aggregate device telemetry only). Greedy parity is still `NOT_QUALIFIED_DIFFERENT`: shared prefix of 32-279 characters. |
+| `cuda_allocator_native_test` (new) | 4/4 | 4/4. Covers enumeration, the allocation round trip, and refusal of over-cap, zero-size and missing-device requests without allocating. |
+| `gguf_cuda_flash_attn_test` (new) | 2/2 | 2/2 |
+| `gguf_cuda_oom_test`; `gguf_cuda_projection_probe_test` | 2/2; 1/1 | 2/2; 1/1 |
+| `gguf_cuda_hidden_device_test` | 2/2 | **Not executed.** Smart App Control refused to launch this rebuilt binary (CodeIntegrity 3033/3077). The policy was left unchanged. `a864add` changes only `tests/gpu_test.rs`. |
+| lib GPU units (`engine::cuda`, `engine::gpu`, flash-attention policy, working memory, offload, `config::gguf`) | 126/0 | 126/0 |
+| `gpu_test`; `gpu_v2_test` | **15/2 FAILED**; 16/16 | **17/17**; 16/16 |
+
+The `gpu_test` failure was a test defect. Two tests asserted that a CPU config sees no GPU, which holds only on a GPU-less host. `GpuManager` correctly reported the RTX 5070 Ti. `a864add` makes those assertions hardware-independent. On `a864add`, fmt, cargo-deny, clippy `-D warnings` for default, `cuda` and `gguf,advanced`, and the fuzz check all exit 0.
+
+| ID / risk | Item | Status | Due |
+| --- | --- | --- | --- |
+| A19 L3 | Build-first candidate | Compile matrix, full library suites (1663/1495/1725, 0 failed), native P0 (N7, reclamation, shutdown), S1-S14 under drain, journey, replay and real-model switch/adaptive all PASS on exact `56d5fc9`. The CUDA dev run passes on `a864add` except the hidden-device binary, which SAC blocked. Open items: Linux, packaging clean host, wheel/pytest, C example, Metal, the official offline CUDA gate, a q8_0 real-model check, structured over IPC, and the CPU/GPU parity tolerance (owner). | C5 |
+| A05 L3 | GPU | Allocator, flash attention and the pre-weight projection probe now execute on hardware (dev run). The rest of the open GPU items are unchanged. | C5 |

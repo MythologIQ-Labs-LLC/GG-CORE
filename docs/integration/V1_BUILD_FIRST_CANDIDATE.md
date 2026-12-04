@@ -1,6 +1,15 @@
 # GG-CORE v1.0.0 build-first integrated candidate and qualification inventory
 
-**Status: INTEGRATED, NOT COMPILED, NOT QUALIFIED.** Assembled under the owner's
+**Status (2026-12-04): QUALIFICATION RUN, owner-authorized.** The candidate was
+fixed during qualification (`20ce903`..`a864add`). Compile matrix, full library suites,
+native P0 (N7, reclamation, shutdown), S1-S14 under drain, journey, replay and real-model
+switch/adaptive PASS on exact `56d5fc9`; CUDA dev run on the RTX 5070 Ti passes on
+`a864add` except one binary blocked by Smart App Control. Results and the items still not
+run (Linux, packaging clean host, wheel/pytest, C example, Metal, official offline CUDA
+gate, q8_0 real-model, structured over IPC, CPU/GPU parity tolerance) are in
+`V1_ACCELERATED_ASSURANCE.md`. Not a release; no tag.
+
+Original build-first status: **INTEGRATED, NOT COMPILED, NOT QUALIFIED.** Assembled under the owner's
 build-first directive (2026-12-03): implement and integrate first, write tests
 alongside, execute nothing until the owner authorizes the qualification phase.
 No VM work, test runs, GPU runs or hosted CI were performed for any change listed

@@ -12018,3 +12018,37 @@ No hosted CI, main merge, tag or release.
 - packaging, install and rollback.
 
 Host-only checks passed (fmt, locked metadata). The full qualification inventory is recorded in `V1_BUILD_FIRST_CANDIDATE.md` and awaits owner authorization. No main merge, tag, release, VM, CI or GPU execution.
+
+---
+
+### Entry #235: VERIFY (owner-authorized qualification) — build-first candidate qualified natively; CUDA dev run
+
+**Entry ID**: `76143e3bec0f`
+**Timestamp**: 2026-12-04 UTC
+**Phase**: VERIFY (native qualification on the offline Windows VM; CUDA development run, not gate evidence)
+**Author**: Claude
+**Risk Grade**: L3 verification
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `102df778d5c6e5324668d2a91d1cbefee5692e8727e3b66edd39b001c68f1098`
+
+**Previous Hash**: `73e7e9fbfc4db315cc8277c814030a27f31fa9f168f62cb63597452cfe823c8b`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `76143e3bec0f4b39440c2c5d20f7b97241c6db36ee106a8c4879d9cf0657d761`
+
+**Decision**: Under the owner's "Authorize qualification" on develop `d56101f`, qualification found and fixed defects on `claude/v1-gpu-int`:
+- three compile-matrix passes, plus C-header export hygiene (`20ce903`, `6e84892`, `3731944`);
+- the regenerated header (`90184d3`);
+- the adaptive fixture digest and the speculative prime split (`56d5fc9`);
+- hardware-independent `gpu_test` assertions (`a864add`).
+
+On exact `56d5fc9`, with one release binary (`7a4016c5...77f8`), the following PASS:
+- library suites: 1663/1495/1725, all with 0 failed;
+- security, chart, FFI typed, ONNX, Python, real-model switch and adaptive;
+- journey, replay, N7 (266 records, all quiesced, max tail 1.11 s), reclamation A-E, graceful shutdown;
+- S1-S14 under drain.
+
+CUDA dev run on the RTX 5070 Ti, `a864add`: all binaries pass except `gguf_cuda_hidden_device_test`, which Smart App Control blocked; it passed 2/2 on `56d5fc9`. CPU/GPU greedy parity remains not qualified.
+
+Not run: Linux, packaging clean host, wheel/pytest, C example, Metal, the official offline CUDA gate, a q8_0 real-model check and structured generation over IPC.
+
+No main merge, tag, release or hosted CI.
