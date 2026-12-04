@@ -39,7 +39,7 @@ fn destination(layer: u64, p: &Placement, points: &[f32]) -> Option<usize> {
     points.iter().position(|point| *point > fraction)
 }
 
-pub(super) fn project_split_demand(
+pub(in crate::engine::gguf) fn project_split_demand(
     tensors: &[TensorExtent],
     placement: &Placement,
     shares: &[f32],
@@ -130,4 +130,26 @@ mod tests {
         assert_eq!(project_split_demand(&tensors, &placement(4), &[1.0, 1.0], 20),
             Some(vec![120, 70]));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn split_can_fit_when_full_weights_per_device_cannot() {
+    use crate::engine::gpu_admission::admit_gpu_working_set;
+    const GIB: usize = 1024 * 1024 * 1024;
+    let tensors = [
+        TensorExtent { name: "blk.0.attn_q.weight".into(), bytes: 3 * GIB as u64 },
+        TensorExtent { name: "blk.1.attn_q.weight".into(), bytes: 3 * GIB as u64 },
+        TensorExtent { name: "blk.2.attn_q.weight".into(), bytes: 3 * GIB as u64 },
+        TensorExtent { name: "output.weight".into(), bytes: 3 * GIB as u64 },
+    ];
+    let p = Placement { n_layer: 3, n_gpu_layers: 4, moe_experts: MoeExpertPlacement::Gpu };
+    let memory = [(8 * GIB, 10 * GIB), (8 * GIB, 10 * GIB)];
+    let demands = project_split_demand(&tensors, &p, &[1.0, 1.0], GIB).unwrap();
+    assert_eq!(demands, vec![7 * GIB, 7 * GIB]);
+    assert!(admit_gpu_working_set(13 * GIB, &memory).is_err());
+    for (demand, reading) in demands.iter().zip(memory) {
+        assert!(admit_gpu_working_set(*demand, &[reading]).is_ok());
+    }
+    assert!(admit_gpu_working_set(demands[1], &[(7 * GIB, 10 * GIB)]).is_err());
 }

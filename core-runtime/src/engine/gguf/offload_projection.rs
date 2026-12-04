@@ -20,8 +20,8 @@
 //!   per-layer total is added as `staging_bytes`.
 //!
 //! Every extent is an upper bound, every sum is overflow-checked, and the
-//! result must fit on *each* eligible device (no attested split). This is a
-//! conservative refusal gate, not proof that a load fits: the post-weight
+//! total is projected onto an explicit native layer split at admission.
+//! This is a conservative refusal gate, not proof that a load fits: the post-weight
 //! check remains as the second line, and native qualification is pending.
 
 #![cfg_attr(not(feature = "gguf"), allow(dead_code))]
@@ -134,6 +134,7 @@ fn tied_output(tensors: &[TensorExtent]) -> u64 {
 /// Device demand of the load plus one context: weights + staging + the
 /// context working-memory estimate. `None` (refuse) on overflow or an
 /// unbounded context estimate.
+#[cfg(test)]
 pub(crate) fn device_demand(projection: &WeightProjection, context_bytes: usize) -> Option<usize> {
     let staging = usize::try_from(projection.staging_bytes).ok()?;
     let slot = context_with_staging(context_bytes, staging)?;

@@ -44,15 +44,9 @@ pub struct LlamaBackendInner {
 unsafe impl Send for LlamaBackendInner {}
 unsafe impl Sync for LlamaBackendInner {}
 
-/// The process-wide llama.cpp backend.
-///
-/// llama-cpp-2 permits exactly one live `LlamaBackend` and frees it on drop.
-/// Tying it to a model's lifetime made `unload` + `load` fail with
-/// `BackendAlreadyInitialized` whenever any generation thread still held the
-/// old model (for example right after a cancelled or expired stream, while the
-/// native loop winds down to its next checkpoint). Initialize once and keep it
-/// for the life of the process; model lifetimes then never depend on each
-/// other's in-flight work.
+/// The process-wide llama.cpp backend, initialized once and retained for the
+/// process lifetime. An in-flight request retaining an old model must not
+/// prevent initialization or cause backend teardown during unload/reload.
 pub(crate) fn process_backend() -> Result<&'static LlamaBackend, InferenceError> {
     static BACKEND: OnceLock<LlamaBackend> = OnceLock::new();
     static INIT: Mutex<()> = Mutex::new(());
@@ -73,7 +67,8 @@ impl LlamaBackendInner {
     pub fn load(path: &Path, config: &super::GgufConfig) -> Result<Self, InferenceError> {
         super::offload::validate_load_config(config)?;
         let backend = process_backend()?;
-        let (model, shape, working_bytes, gpu_binding) = super::offload::load_weights(backend, path, config)?;
+        let (model, shape, working_bytes, gpu_binding) =
+            super::offload::load_weights(backend, path, config)?;
         let n_threads = resolve_threads(config.n_threads);
         Ok(Self {
             backend,
@@ -146,7 +141,9 @@ impl LlamaBackendInner {
                 "prepared contexts require exactly one sequence".into(),
             ));
         }
-        let _gpu_admission = super::offload::admit_context(&self.shape, self.working_bytes, self.gpu_binding.as_ref())?;
+        let _gpu_admission = super::offload::admit_context(
+            &self.shape, self.working_bytes, self.gpu_binding.as_ref(),
+        )?;
         CONTEXTS_CREATED_HERE.with(|c| c.set(c.get() + 1));
         self.model
             .new_context(self.backend, params)

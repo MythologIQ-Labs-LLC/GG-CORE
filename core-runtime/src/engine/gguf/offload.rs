@@ -81,13 +81,20 @@ pub(super) fn load_weights(
     let _allocation = (config.n_gpu_layers > 0)
         .then(lock_gpu_allocation)
         .transpose()?;
-    let binding = (config.n_gpu_layers > 0).then(DeviceBinding::capture).transpose()?;
+    let binding = (config.n_gpu_layers > 0)
+        .then(DeviceBinding::capture)
+        .transpose()?;
     let staging_bytes = if let Some(binding) = &binding {
         preflight::preflight_weights(backend, path, config, binding)?
     } else {
         0
     };
-    let params = devices::model_params(backend, config.n_gpu_layers, config.moe_experts, binding.as_ref())?;
+    let params = devices::model_params(
+        backend,
+        config.n_gpu_layers,
+        config.moe_experts,
+        binding.as_ref(),
+    )?;
     let model = LlamaModel::load_from_file(backend, path, &params)
         .map_err(|e| InferenceError::ModelError(format!("load: {e}")))?;
     let (shape, mut bytes) = moe::context_for(&model, config);
@@ -163,14 +170,18 @@ pub(super) fn lock_gpu_allocation() -> Result<MutexGuard<'static, ()>, Inference
 
 /// Check GPU context demand before llama.cpp creates the KV/compute buffers.
 ///
-/// Model placement is restricted to the local registry allowlist. Until the
-/// selected model's exact device mapping is separately attested, conservatively
-/// require the full working set to fit on *each* eligible GPU. This also
-/// refuses drivers reporting unknown or inconsistent dedicated-memory data.
+/// Weight placement uses an explicit layer split. Context scratch and KV
+/// placement are not independently attested, so retain the full context
+/// allowance on every bound device, and refuse registry identity drift.
 /// This is a pre-allocation safety gate, not a promise that external processes
 /// cannot change free memory between sampling and allocation.
-fn check_context_memory(required_bytes: usize, binding: Option<&DeviceBinding>) -> Result<(), InferenceError> {
-    let eligible = binding.ok_or_else(|| InferenceError::ModelError("missing GPU binding".into()))?.memory_snapshot()?;
+fn check_context_memory(
+    required_bytes: usize,
+    binding: Option<&DeviceBinding>,
+) -> Result<(), InferenceError> {
+    let eligible = binding
+        .ok_or_else(|| InferenceError::ModelError("missing GPU binding".into()))?
+        .memory_snapshot()?;
     admit_gpu_working_set(required_bytes, &eligible)
 }
 

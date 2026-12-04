@@ -6,8 +6,8 @@
 //!    context working-memory dimensions) without allocating tensor data.
 //! 2. The file's tensor directory gives upper-bound byte extents.
 //! 3. `offload_projection` applies llama.cpp's layer placement rule.
-//! 4. Weights + op-offload staging + one context must fit each eligible
-//!    device under the shared reserve predicate, or the load refuses.
+//! 4. Project the explicit layer split; each device must fit its projected
+//!    weights plus the full staging and context allowance under the reserve.
 //!
 //! The post-weight context check in `offload::load_weights` stays as the
 //! second line. Neither is a hardware guarantee: external processes can
@@ -18,7 +18,9 @@ use std::path::Path;
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::model::LlamaModel;
 
-use super::super::offload_projection::{context_with_staging, gguf_dir, project, project_split_demand, Placement};
+use super::super::offload_projection::{
+    context_with_staging, gguf_dir, project, project_split_demand, Placement,
+};
 use super::devices::DeviceBinding;
 use super::super::GgufConfig;
 use crate::engine::InferenceError;
@@ -44,7 +46,8 @@ pub(super) fn preflight_weights(
         moe_experts: config.moe_experts,
     };
     let projection = project(&tensors, &placement).ok_or_else(|| refused("weight sum overflow"))?;
-    let staging = usize::try_from(projection.staging_bytes).map_err(|_| refused("staging estimate overflow"))?;
+    let staging = usize::try_from(projection.staging_bytes)
+        .map_err(|_| refused("staging estimate overflow"))?;
     let slot = context_with_staging(context_bytes, staging)
         .ok_or_else(|| refused("unbounded context estimate or demand overflow"))?;
     let demands = project_split_demand(&tensors, &placement, &binding.shares, slot)
@@ -76,8 +79,13 @@ fn probe_metadata(
     config: &GgufConfig,
     binding: &DeviceBinding,
 ) -> Result<(u32, usize), InferenceError> {
-    let params = super::devices::model_params(backend, config.n_gpu_layers, config.moe_experts, Some(binding))?
-        .with_no_alloc(true);
+    let params = super::devices::model_params(
+        backend,
+        config.n_gpu_layers,
+        config.moe_experts,
+        Some(binding),
+    )?
+    .with_no_alloc(true);
     let probe = LlamaModel::load_from_file(backend, path, &params)
         .map_err(|e| refused(format!("no_alloc metadata probe failed: {e}")))?;
     let (_, context_bytes) = super::moe::context_for(&probe, config);
