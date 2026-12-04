@@ -4,13 +4,13 @@ name: Qualification - Windows development package (d0fbf69)
 on:
   push:
     branches:
-      - qual/v1-windows-package-d0fbf69-modulepath
+      - qual/v1-windows-package-d0fbf69-python-boundary
 
 permissions:
   contents: read
 
 concurrency:
-  group: qual-v1-windows-package-d0fbf69-modulepath
+  group: qual-v1-windows-package-d0fbf69-python-boundary
   cancel-in-progress: false
 
 env:
@@ -74,12 +74,45 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $logs = Join-Path $env:GITHUB_WORKSPACE 'logs'
-          # Python launches Windows PowerShell 5.1; do not inherit PS7 module paths.
-          # https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_psmodulepath
-          $env:PSModulePath = $null
-          & powershell.exe -NoProfile -NonInteractive -Command 'Get-Command Get-FileHash -ErrorAction Stop | Select-Object Name,Source,Version' | Tee-Object "$logs/windows-powershell-preflight.log"
-          if ($LASTEXITCODE -ne 0) { throw 'Windows PowerShell utility module unavailable' }
-          python -m unittest discover -s packaging -p test_packaging_ps.py -v 2>&1 | Tee-Object "$logs/packaging-tests.log"
+          # Sanitize at the actual Python -> PowerShell process boundary.
+          # A direct PowerShell child is not a valid preflight for this path.
+          @'
+          import hashlib
+          import os
+          from pathlib import Path
+          import sys
+          import unittest
+
+          for key in tuple(os.environ):
+              if key.upper() == "PSMODULEPATH":
+                  del os.environ[key]
+          if any(key.upper() == "PSMODULEPATH" for key in os.environ):
+              raise SystemExit("child module path sanitization failed")
+          sys.path.insert(0, str(Path("packaging").resolve()))
+          import packaging_test_support as support
+
+          if not support.IS_WINDOWS or not support.POWERSHELL:
+              raise SystemExit("Windows PowerShell test host missing")
+          def quote(path):
+              return "'" + str(path).replace("'", "''") + "'"
+          module = Path("packaging/lib/GgCorePackaging.psm1").resolve()
+          fixture = Path("packaging/test_packaging_ps.py").resolve()
+          expected = hashlib.sha256(fixture.read_bytes()).hexdigest()
+          command = (
+              "$ErrorActionPreference = 'Stop'; "
+              "Import-Module " + quote(module) + " -Force -DisableNameChecking; "
+              "Get-GgSha256 " + quote(fixture)
+          )
+          result = support.run([support.POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", command])
+          print("test_shell=" + support.POWERSHELL, flush=True)
+          if result.returncode or result.stdout.strip() != expected:
+              print(result.stdout, result.stderr, file=sys.stderr)
+              raise SystemExit("same-process-chain packaging hash preflight failed")
+          print("PACKAGING_HASH_PREFLIGHT=PASS", flush=True)
+          suite = unittest.defaultTestLoader.discover("packaging", pattern="test_packaging_ps.py")
+          result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
+          raise SystemExit(0 if result.wasSuccessful() and result.testsRun == 6 and not result.skipped else 1)
+          '@ | python - | Tee-Object "$logs/packaging-tests.log"
           if ($LASTEXITCODE -ne 0) { throw 'packaging regressions failed' }
           $report = Get-Content "$logs/packaging-tests.log" -Raw
           if ($report -notmatch '(?m)^Ran 6 tests in ' -or $report -notmatch '(?m)^OK\r?$') { throw 'six executed Windows tests required' }
