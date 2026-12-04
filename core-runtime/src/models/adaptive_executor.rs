@@ -131,9 +131,13 @@ pub(crate) async fn adaptive_step_signals(
             let guard = if let Some(queue) = queue {
                 match queue.try_adaptive_switch(&id, !downshift).await {
                     Some(guard)
-                        if ctx.lifecycle.resource_limits().is_some_and(|limits| {
-                            limits.current_concurrent() == 0
-                        }) => Some(guard),
+                        if ctx
+                            .lifecycle
+                            .resource_limits()
+                            .is_some_and(|limits| limits.current_concurrent() == 0) =>
+                    {
+                        Some(guard)
+                    }
                     _ => {
                         if downshift {
                             state.control.defer_downshift(handle, now, policy.window());
@@ -146,8 +150,7 @@ pub(crate) async fn adaptive_step_signals(
                 None
             };
             state.control.record_attempt(now);
-            let outcome = execute(ctx, request, &id, &policy.tiers[to_tier].id, guard)
-                .await;
+            let outcome = execute(ctx, request, &id, &policy.tiers[to_tier].id, guard).await;
             StepOutcome::Attempted { to_tier, outcome }
         }
     }

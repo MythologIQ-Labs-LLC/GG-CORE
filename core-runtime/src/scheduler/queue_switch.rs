@@ -53,9 +53,7 @@ impl RequestQueue {
                 blocks(&r.model_id) && !r.cancelled.load(Ordering::Acquire) && live(r.deadline)
             })
             || structured.iter().any(|r| {
-                blocks(&r.request.model_id)
-                    && !r.request.is_cancelled()
-                    && live(r.request.deadline)
+                blocks(&r.request.model_id) && !r.request.is_cancelled() && live(r.request.deadline)
             })
     }
 

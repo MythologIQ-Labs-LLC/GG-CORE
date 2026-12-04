@@ -230,7 +230,11 @@ fn decide_is_the_explained_decision_without_the_reason() {
         require_streaming: false,
     };
     let signals = |queue_depth| AdaptiveSignals {
-        now, queue_depth, oldest_wait_ms: 0, other_pending: 0, active_work: 0,
+        now,
+        queue_depth,
+        oldest_wait_ms: 0,
+        other_pending: 0,
+        active_work: 0,
     };
     let up = decide(&case.policy, &state, signals(0), resident("low"), &facts);
     assert_eq!(up.map(|r| r.to_id), Some("mid".to_string()));

@@ -34,7 +34,9 @@ impl InferenceEngine {
             .map(|limits| reserve(model.as_ref(), limits, model_id))
             .transpose()?;
         let cap = limits.map(|limits| {
-            limits.per_call_ceiling().unwrap_or_else(|| limits.max_memory_per_call())
+            limits
+                .per_call_ceiling()
+                .unwrap_or_else(|| limits.max_memory_per_call())
         });
         if let Some(error) = control.stop_error() {
             return Err(error);

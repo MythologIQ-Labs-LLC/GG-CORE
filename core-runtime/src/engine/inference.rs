@@ -8,6 +8,7 @@ use crate::engine::DegradedModePolicy;
 #[cfg(feature = "gguf")]
 use crate::engine::InferenceConfig;
 use crate::engine::Model;
+#[cfg(test)]
 use crate::engine::StopControl;
 use crate::models::ModelHandle;
 

@@ -45,8 +45,10 @@ pub(in crate::engine::gguf) fn project_split_demand(
     shares: &[f32],
     slot_bytes: usize,
 ) -> Option<Vec<usize>> {
-    if placement.n_gpu_layers == 0 || placement.n_layer == 0
-        || slot_bytes == 0 || slot_bytes == usize::MAX
+    if placement.n_gpu_layers == 0
+        || placement.n_layer == 0
+        || slot_bytes == 0
+        || slot_bytes == usize::MAX
     {
         return None;
     }
@@ -55,8 +57,7 @@ pub(in crate::engine::gguf) fn project_split_demand(
     for tensor in tensors {
         let r = role(&tensor.name);
         if !on_device(r, placement)
-            || (placement.moe_experts == MoeExpertPlacement::Cpu
-                && is_expert_tensor(&tensor.name))
+            || (placement.moe_experts == MoeExpertPlacement::Cpu && is_expert_tensor(&tensor.name))
         {
             continue;
         }
@@ -89,11 +90,18 @@ mod tests {
     use super::*;
 
     fn tensor(name: &str, bytes: u64) -> TensorExtent {
-        TensorExtent { name: name.into(), bytes }
+        TensorExtent {
+            name: name.into(),
+            bytes,
+        }
     }
 
     fn placement(layers: u32) -> Placement {
-        Placement { n_layer: 3, n_gpu_layers: layers, moe_experts: MoeExpertPlacement::Gpu }
+        Placement {
+            n_layer: 3,
+            n_gpu_layers: layers,
+            moe_experts: MoeExpertPlacement::Gpu,
+        }
     }
 
     #[test]
@@ -105,13 +113,19 @@ mod tests {
             tensor("output.weight", 60),
             tensor("rope_freqs.weight", 10),
         ];
-        assert_eq!(project_split_demand(&tensors, &placement(4), &[1.0, 1.0], 20),
-            Some(vec![230, 190]));
+        assert_eq!(
+            project_split_demand(&tensors, &placement(4), &[1.0, 1.0], 20),
+            Some(vec![230, 190])
+        );
         // Partial offload: layer 2 and output only, same native rule.
-        assert_eq!(project_split_demand(&tensors, &placement(2), &[1.0, 1.0], 20),
-            Some(vec![130, 90]));
-        assert_eq!(project_split_demand(&tensors, &placement(4), &[3.0, 1.0], 20),
-            Some(vec![330, 90]));
+        assert_eq!(
+            project_split_demand(&tensors, &placement(2), &[1.0, 1.0], 20),
+            Some(vec![130, 90])
+        );
+        assert_eq!(
+            project_split_demand(&tensors, &placement(4), &[3.0, 1.0], 20),
+            Some(vec![330, 90])
+        );
     }
 
     #[test]
@@ -126,9 +140,14 @@ mod tests {
 
     #[test]
     fn tied_output_is_charged_to_output_device() {
-        let tensors = [tensor("token_embd.weight", 50), tensor("blk.0.attn_q.weight", 100)];
-        assert_eq!(project_split_demand(&tensors, &placement(4), &[1.0, 1.0], 20),
-            Some(vec![120, 70]));
+        let tensors = [
+            tensor("token_embd.weight", 50),
+            tensor("blk.0.attn_q.weight", 100),
+        ];
+        assert_eq!(
+            project_split_demand(&tensors, &placement(4), &[1.0, 1.0], 20),
+            Some(vec![120, 70])
+        );
     }
 }
 
@@ -138,12 +157,28 @@ fn split_can_fit_when_full_weights_per_device_cannot() {
     use crate::engine::gpu_admission::admit_gpu_working_set;
     const GIB: usize = 1024 * 1024 * 1024;
     let tensors = [
-        TensorExtent { name: "blk.0.attn_q.weight".into(), bytes: 3 * GIB as u64 },
-        TensorExtent { name: "blk.1.attn_q.weight".into(), bytes: 3 * GIB as u64 },
-        TensorExtent { name: "blk.2.attn_q.weight".into(), bytes: 3 * GIB as u64 },
-        TensorExtent { name: "output.weight".into(), bytes: 3 * GIB as u64 },
+        TensorExtent {
+            name: "blk.0.attn_q.weight".into(),
+            bytes: 3 * GIB as u64,
+        },
+        TensorExtent {
+            name: "blk.1.attn_q.weight".into(),
+            bytes: 3 * GIB as u64,
+        },
+        TensorExtent {
+            name: "blk.2.attn_q.weight".into(),
+            bytes: 3 * GIB as u64,
+        },
+        TensorExtent {
+            name: "output.weight".into(),
+            bytes: 3 * GIB as u64,
+        },
     ];
-    let p = Placement { n_layer: 3, n_gpu_layers: 4, moe_experts: MoeExpertPlacement::Gpu };
+    let p = Placement {
+        n_layer: 3,
+        n_gpu_layers: 4,
+        moe_experts: MoeExpertPlacement::Gpu,
+    };
     let memory = [(8 * GIB, 10 * GIB), (8 * GIB, 10 * GIB)];
     let demands = project_split_demand(&tensors, &p, &[1.0, 1.0], GIB).unwrap();
     assert_eq!(demands, vec![7 * GIB, 7 * GIB]);

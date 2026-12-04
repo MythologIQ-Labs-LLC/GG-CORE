@@ -129,7 +129,9 @@ impl DeviceBinding {
             })
             .collect::<Result<Vec<_>, InferenceError>>()?;
         if shares.is_empty() || shares.iter().any(|v| !v.is_finite() || *v <= 0.0) {
-            return Err(InferenceError::ModelError("invalid GPU split shares".into()));
+            return Err(InferenceError::ModelError(
+                "invalid GPU split shares".into(),
+            ));
         }
         Ok(Self { devices, shares })
     }

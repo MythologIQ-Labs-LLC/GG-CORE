@@ -21,8 +21,8 @@ use llama_cpp_2::model::LlamaModel;
 use super::super::offload_projection::{
     context_with_staging, device_demand, gguf_dir, project, project_split_demand, Placement,
 };
-use super::devices::DeviceBinding;
 use super::super::GgufConfig;
+use super::devices::DeviceBinding;
 use crate::engine::InferenceError;
 
 fn refused(reason: impl std::fmt::Display) -> InferenceError {
@@ -75,8 +75,7 @@ pub(super) fn preflight_weights(
         return Err(refused("GPU projection count mismatch"));
     }
     for (demand, reading) in demands.into_iter().zip(memory) {
-        crate::engine::gpu_admission::admit_gpu_working_set(demand, &[reading])
-            .map_err(refused)?;
+        crate::engine::gpu_admission::admit_gpu_working_set(demand, &[reading]).map_err(refused)?;
     }
     Ok(staging)
 }
@@ -101,7 +100,8 @@ fn probe_metadata(
     let n_layer = probe.n_layer();
     let arch = probe.meta_val_str("general.architecture").ok();
     let total = arch.as_ref().and_then(|arch| {
-        probe.meta_val_str(&format!("{arch}.block_count"))
+        probe
+            .meta_val_str(&format!("{arch}.block_count"))
             .ok()
             .and_then(|value| value.trim().parse::<u32>().ok())
     });
@@ -115,9 +115,7 @@ fn probe_metadata(
 /// unmatched or unknown architecture. Extend the allowlist only with an
 /// audited native tensor placement rule and corresponding qualification.
 fn split_projection_eligible(arch: Option<&str>, effective: u32, total: Option<u32>) -> bool {
-    matches!(arch, Some("llama" | "qwen2"))
-        && effective > 0
-        && total == Some(effective)
+    matches!(arch, Some("llama" | "qwen2")) && effective > 0 && total == Some(effective)
 }
 
 #[cfg(test)]

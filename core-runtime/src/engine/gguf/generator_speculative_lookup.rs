@@ -26,7 +26,11 @@ impl GgufGenerator {
         {
             return Ok(None);
         }
-        let ids: Vec<u32> = target.tokenize(prompt)?.iter().map(|t| t.0 as u32).collect();
+        let ids: Vec<u32> = target
+            .tokenize(prompt)?
+            .iter()
+            .map(|t| t.0 as u32)
+            .collect();
         if !fits_context(
             target.shape.n_ctx,
             ids.len(),
@@ -47,12 +51,12 @@ impl GgufGenerator {
             return Ok(Some(cancelled()));
         }
         let verifier = LeasedTarget::new(kv, target);
-        let drafter = PromptLookupDraft::new(
-            run.config.prompt_lookup_ngram,
-            run.config.max_draft_tokens,
-        );
+        let drafter =
+            PromptLookupDraft::new(run.config.prompt_lookup_ngram, run.config.max_draft_tokens);
         let (tokens, reason) = execute(&drafter, &verifier, config, run, &ids, stop).await?;
-        target.generation_result(&tokens, reason, ids.len()).map(Some)
+        target
+            .generation_result(&tokens, reason, ids.len())
+            .map(Some)
     }
 }
 
@@ -100,16 +104,23 @@ mod tests {
         config.max_memory_bytes = Some(0);
         assert!(model
             .speculative_lookup(prompt, &config, run, None)
-            .await.unwrap().is_none());
+            .await
+            .unwrap()
+            .is_none());
         config.max_memory_bytes = None;
         let before = crate::engine::gguf::backend::contexts_created_here();
         let output = model
             .speculative_lookup(prompt, &config, run, None)
-            .await.unwrap().expect("lookup eligible");
+            .await
+            .unwrap()
+            .expect("lookup eligible");
         let plain = model.run_unary(prompt, &config, None).unwrap();
         assert_eq!(output.text, plain.text);
         assert_eq!(output.tokens_generated, plain.tokens_generated);
         assert_eq!(output.finish_reason, plain.finish_reason);
-        assert_eq!(crate::engine::gguf::backend::contexts_created_here(), before);
+        assert_eq!(
+            crate::engine::gguf::backend::contexts_created_here(),
+            before
+        );
     }
 }

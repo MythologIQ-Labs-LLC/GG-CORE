@@ -142,7 +142,9 @@ impl LlamaBackendInner {
             ));
         }
         let _gpu_admission = super::offload::admit_context(
-            &self.shape, self.working_bytes, self.gpu_binding.as_ref(),
+            &self.shape,
+            self.working_bytes,
+            self.gpu_binding.as_ref(),
         )?;
         CONTEXTS_CREATED_HERE.with(|c| c.set(c.get() + 1));
         self.model

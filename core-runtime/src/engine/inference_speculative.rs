@@ -26,7 +26,6 @@ impl InferenceEngine {
     ) -> crate::engine::adaptive_speculative::telemetry::SpeculativeSessionStats {
         self.spec_telemetry.snapshot()
     }
-
 }
 
 // Operator speculation on the worker's unary path (GG_CORE_SPECULATIVE).

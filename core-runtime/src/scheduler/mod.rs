@@ -33,9 +33,9 @@ pub use continuous::{
 pub use dedup::{CachedOutput, DedupResult, OutputCache, OutputCacheConfig};
 pub use pool::ThreadPoolConfig;
 pub use priority::{Priority, PriorityQueue};
+pub(crate) use queue::QueuePressure;
 pub use queue::{QueueError, QueuedRequest, RequestQueue, RequestQueueConfig, ResponseRx};
 pub use queue::{TypedQueuedRequest, TypedResponseRx};
-pub(crate) use queue::QueuePressure;
 pub use streaming_queue::StreamingQueuedRequest;
 pub use thread_pool::{
     TaskPriority, ThreadPool, ThreadPoolConfig as TunableThreadPoolConfig, ThreadPoolStats,

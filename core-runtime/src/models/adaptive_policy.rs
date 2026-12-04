@@ -153,7 +153,9 @@ impl AdaptiveSelectionPolicy {
             .flatten()
             .any(|ms| ms == 0 || ms > crate::engine::InferenceParams::MAX_TIMEOUT_MS)
         {
-            return Err("adaptive latency limits must be positive and within the inference timeout bound");
+            return Err(
+                "adaptive latency limits must be positive and within the inference timeout bound",
+            );
         }
         if self.evaluate_every_ms < 100 {
             return Err("evaluate_every_ms must be at least 100");

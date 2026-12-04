@@ -195,7 +195,9 @@ impl std::fmt::Display for QueueError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::QueueFull => write!(f, "request queue is full"),
-            Self::AdaptiveSwitching => write!(f, "adaptive model switch in progress; retry admission"),
+            Self::AdaptiveSwitching => {
+                write!(f, "adaptive model switch in progress; retry admission")
+            }
             Self::ShuttingDown => write!(f, "request queue is shutting down"),
             Self::InvalidTimeout => write!(f, "invalid streaming timeout"),
             Self::ContextTooLarge {

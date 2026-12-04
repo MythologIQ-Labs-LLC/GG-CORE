@@ -53,16 +53,20 @@ impl AdaptiveState {
     }
 
     /// Retain pressure only for this exact resident and one policy window.
-    pub(crate) fn defer_downshift(&mut self, handle: ModelHandle, now: Instant, window: std::time::Duration) {
+    pub(crate) fn defer_downshift(
+        &mut self,
+        handle: ModelHandle,
+        now: Instant,
+        window: std::time::Duration,
+    ) {
         if !self.deferred_for(handle, now, window) {
             self.deferred = Some((handle, now));
         }
     }
 
     fn deferred_for(&self, handle: ModelHandle, now: Instant, window: std::time::Duration) -> bool {
-        self.deferred.is_some_and(|(old, at)| {
-            old == handle && now.saturating_duration_since(at) < window
-        })
+        self.deferred
+            .is_some_and(|(old, at)| old == handle && now.saturating_duration_since(at) < window)
     }
 
     fn last_attempt(&self) -> Option<Instant> {

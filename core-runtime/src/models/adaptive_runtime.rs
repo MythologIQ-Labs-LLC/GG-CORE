@@ -91,10 +91,7 @@ async fn run_loop(ctx: AdaptiveContext, queue: Arc<RequestQueue>, shutdown: Canc
             _ = tick.tick() => {}
         }
         let pressure: QueuePressure = queue
-            .adaptive_pressure(
-                &ctx.loaded.policy.tiers,
-                ctx.loaded.workload.is_streaming(),
-            )
+            .adaptive_pressure(&ctx.loaded.policy.tiers, ctx.loaded.workload.is_streaming())
             .await;
         let now = Instant::now();
         let active_work = ctx

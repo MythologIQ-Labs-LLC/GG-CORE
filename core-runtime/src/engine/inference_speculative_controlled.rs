@@ -88,7 +88,11 @@ impl InferenceEngine {
         prompt: &str,
         params: &InferenceParams,
         control: &StopControl,
-        budget: (Option<usize>, Option<&mut crate::memory::ResourceGuard>, bool),
+        budget: (
+            Option<usize>,
+            Option<&mut crate::memory::ResourceGuard>,
+            bool,
+        ),
     ) -> Option<Result<InferenceResult, InferenceError>> {
         use crate::engine::gguf::{GgufGenerator, SpeculativeRun};
 
@@ -119,12 +123,16 @@ impl InferenceEngine {
             telemetry: self.spec_telemetry.as_ref(),
         };
         let out = match draft_gen {
-            Some(draft) => target_gen
-                .speculative_unary(draft, prompt, &config, run, Some(&check))
-                .await,
-            None => target_gen
-                .speculative_lookup(prompt, &config, run, Some(&check))
-                .await,
+            Some(draft) => {
+                target_gen
+                    .speculative_unary(draft, prompt, &config, run, Some(&check))
+                    .await
+            }
+            None => {
+                target_gen
+                    .speculative_lookup(prompt, &config, run, Some(&check))
+                    .await
+            }
         };
         match out {
             Ok(None) => None,

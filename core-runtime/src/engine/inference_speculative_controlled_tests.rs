@@ -82,7 +82,14 @@ async fn an_unloaded_target_falls_through_to_the_plain_path() {
         ..InferenceParams::default()
     };
     let out = engine
-        .try_speculative_controlled("t", &target, "hello", &params, &control, (None, None, false))
+        .try_speculative_controlled(
+            "t",
+            &target,
+            "hello",
+            &params,
+            &control,
+            (None, None, false),
+        )
         .await;
     assert!(out.is_none(), "not eligible -> None, never an error");
 }
@@ -143,7 +150,14 @@ async fn real_fenced_draft_falls_back_and_open_draft_matches_plain() {
     drop(fence);
 
     let limited = engine
-        .try_speculative_controlled("t", &target, prompt, &params, &control, (Some(0), None, false))
+        .try_speculative_controlled(
+            "t",
+            &target,
+            prompt,
+            &params,
+            &control,
+            (Some(0), None, false),
+        )
         .await;
     assert!(limited.is_none(), "insufficient scratch -> plain path");
     assert_eq!(engine.speculative_snapshot().verification_steps, 0);
