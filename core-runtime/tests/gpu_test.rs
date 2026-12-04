@@ -91,9 +91,10 @@ fn test_gpu_manager_cpu_only() {
     let config = GpuConfig::cpu();
     let manager = GpuManager::new(config).unwrap();
 
+    // A CPU config keeps the CPU active even when the host has a GPU; detection
+    // still reports what the host has, so availability is not asserted here.
     assert!(manager.active_device().is_some());
     assert_eq!(manager.active_device().unwrap().backend, GpuBackend::Cpu);
-    assert!(!manager.is_gpu_available());
 }
 
 #[test]
@@ -111,9 +112,11 @@ fn test_gpu_manager_available_backends() {
     let config = GpuConfig::cpu();
     let manager = GpuManager::new(config).unwrap();
 
-    // CPU-only system should have no GPU backends
+    // Hardware-independent: the backend list agrees with GPU availability (empty on
+    // a CPU-only host, the detected GPU backends on a GPU host) and never lists CPU.
     let backends = manager.available_backends();
-    assert!(backends.is_empty());
+    assert_eq!(backends.is_empty(), !manager.is_gpu_available());
+    assert!(!backends.contains(&GpuBackend::Cpu));
 }
 
 #[test]
