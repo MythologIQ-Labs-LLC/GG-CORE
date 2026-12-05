@@ -1,20 +1,20 @@
-# Owner-authorized one-allocation isolated qualification. Never merge this harness.
-name: Qualification - v1 targeted Linux (84c0cbf-delivery)
+# Proposed one-allocation isolated qualification; requires explicit owner dispatch authorization. Never merge this harness.
+name: Qualification - v1 targeted Linux (353d880-adaptive-delivery)
 
 on:
   push:
     branches:
-      - qual/v1-linux-84c0cbf-delivery
+      - qual/v1-linux-353d880-adaptive-delivery
 
 permissions:
   contents: read
 
 concurrency:
-  group: qual-v1-linux-84c0cbf-delivery
+  group: qual-v1-linux-353d880-adaptive-delivery
   cancel-in-progress: false
 
 env:
-  SOURCE_SHA: 84c0cbf65e5f08a4e269fcdb0d0dec46ab9ba599
+  SOURCE_SHA: 353d88061b4a473371fe05d77d882492187e9178
   RUST_TOOLCHAIN: 1.99.1
   FEATURES: onnx,gguf,ffi
   CARGO_TERM_COLOR: never
@@ -137,7 +137,8 @@ jobs:
           check_suite 'models::adaptive_controller::' 19 "$GITHUB_WORKSPACE/logs/adaptive-1.log"
           check_suite 'models::adaptive_policy::tests::' 9 "$GITHUB_WORKSPACE/logs/adaptive-2.log"
           check_suite 'models::adaptive_runtime::status::tests::' 4 "$GITHUB_WORKSPACE/logs/adaptive-3.log"
-          check_suite 'models::transition::adaptive_tests::' 7 "$GITHUB_WORKSPACE/logs/adaptive-4.log"
+          check_suite 'models::transition::adaptive_tests::' 8 "$GITHUB_WORKSPACE/logs/adaptive-4.log"
+          check_suite 'models::transition::rebind_tests::' 8 "$GITHUB_WORKSPACE/logs/adaptive-rebind.log"
           check_suite 'scheduler::queue::switch::tests::' 4 "$GITHUB_WORKSPACE/logs/adaptive-5.log"
           check_suite 'scheduler::queue::pressure::tests::' 3 "$GITHUB_WORKSPACE/logs/adaptive-6.log"
 
@@ -228,7 +229,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: qual-v1-linux-84c0cbf-delivery-logs
+          name: qual-v1-linux-353d880-adaptive-delivery-logs
           path: logs/
           retention-days: 90
           if-no-files-found: error
