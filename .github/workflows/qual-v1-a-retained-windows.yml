@@ -1,0 +1,236 @@
+# Isolated model-free hosted qualification; do not merge or release.
+name: Qualification - Campaign A retained Windows package
+on:
+  push:
+    branches: [qual/v1-a-retained-windows-abi]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: qual-v1-a-retained-windows-abi
+  cancel-in-progress: false
+env:
+  TOOLING_SHA: 24fa3890fa83d2ebd752d1f460f2ff0060816649
+  PRODUCER_SHA: bc0cebd3b714e42958bb61d71e8c281acc04de4e
+  ZIP_SHA: a48f33194339de303761b94df3a779bca376306d347b2f51aa31dd5ffcdedbdd
+  ARCHIVE_SHA: f8a456da7af899d43d88eaaf70fb6fdf71c869a9a1bdf04a8978ed7ca5d83ae7
+  MANIFEST_SHA: 6c36fec417aaf0db5d187ccdcc5fbe2a309e80200f3eefc80e0fac52a671478e
+  PYTHONDONTWRITEBYTECODE: "1"
+jobs:
+  retained-package:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out exact qualification tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 24fa3890fa83d2ebd752d1f460f2ff0060816649
+          path: src
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+      - name: Host and source identity
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne $env:TOOLING_SHA) { throw 'tooling mismatch' }
+          if (@(git status --porcelain --untracked-files=all).Count -ne 0) { throw 'dirty source' }
+          if ($env:PROCESSOR_ARCHITECTURE -cne 'AMD64') { throw 'host architecture mismatch' }
+          Write-Output "tooling=$env:TOOLING_SHA harness=$env:GITHUB_SHA host=$env:ImageOS run=$env:GITHUB_RUN_ID"
+          python --version
+          if ($LASTEXITCODE -ne 0) { throw 'Python unavailable' }
+      - name: Parse native harness and execute acceptance-tool regressions
+        working-directory: src/scripts/qualification
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null; $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path n7_packaged_stop_tail.ps1).Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { throw ('PowerShell parse failure: ' + (($errors | ForEach-Object Message) -join '; ')) }
+          @'
+          import sys
+          import unittest
+          suites = {
+              "test_n7_stop_stage_report.py": 93,
+              "test_installed_runtime_pin.py": 12,
+              "test_onnx_fixture_pin.py": 5,
+              "test_standalone_journey.py": 15,
+              "test_journey_typed.py": 7,
+              "test_typed_onnx_packaged_acceptance.py": 7,
+              "test_structured_cli_gate.py": 4,
+              "test_history_replay.py": 6,
+          }
+          for pattern, expected in suites.items():
+              suite = unittest.defaultTestLoader.discover(".", pattern=pattern)
+              result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
+              if not result.wasSuccessful() or result.skipped or result.testsRun != expected:
+                  raise SystemExit("qualification failed: " + pattern)
+          print("MODEL_FREE_REGRESSIONS=PASS tests=149")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'model-free regression failure' }
+      - name: Retrieve and pin retained package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'campaign-a-retained'
+          if (Test-Path $work) { throw 'nonfresh work directory' }
+          New-Item -ItemType Directory $work | Out-Null
+          $zip = Join-Path $work 'package.zip'
+          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/MythologIQ-Labs-LLC/GG-CORE/actions/artifacts/15914244821/zip" -o $zip
+          if ($LASTEXITCODE -ne 0) { throw 'artifact download failed' }
+          if ((Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant() -cne $env:ZIP_SHA) { throw 'artifact digest mismatch' }
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $work 'download')
+          $archive = Join-Path $work 'download/packages/gg-core-v0.10.0-rc.1-windows-x86_64-offline.tar.gz'
+          if ((Get-FileHash -LiteralPath $archive).Hash.ToLowerInvariant() -cne $env:ARCHIVE_SHA) { throw 'archive digest mismatch' }
+          "GG_WORK=$work" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "GG_ARCHIVE=$archive" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Output "PACKAGE_BYTES=PASS zip=$env:ZIP_SHA archive=$env:ARCHIVE_SHA"
+      - name: Reinstall retained package and verify exact runtime
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prefix = Join-Path $env:GG_WORK 'prefix'
+          $data = Join-Path $env:GG_WORK 'data'
+          if ((Test-Path $prefix) -or (Test-Path $data)) { throw 'nonfresh install prefix' }
+          if ((Get-FileHash -LiteralPath $env:GG_ARCHIVE).Hash.ToLowerInvariant() -cne $env:ARCHIVE_SHA) { throw 'archive changed' }
+          & ./scripts/packaging/install-offline.ps1 -Package $env:GG_ARCHIVE -ManifestSha256 $env:MANIFEST_SHA -Prefix $prefix -DataDir $data
+          $root = Join-Path $prefix 'gg-core'
+          $version = (Get-Content (Join-Path $root 'current.txt') -Raw).Trim()
+          if ($version -cne '0.10.0-rc.1') { throw 'version pointer mismatch' }
+          $installed = Join-Path $root $version
+          Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
+          $m = Test-GgPackage -Directory $installed -ManifestSha256 $env:MANIFEST_SHA
+          if ($m.commit -cne $env:PRODUCER_SHA -or $m.label -cne 'dev' -or $m.authenticode -cne 'not-checked') { throw 'manifest identity mismatch' }
+          & ./scripts/verify-windows-msvc-runtime.ps1 -StageDirectory $installed
+          python scripts/audit_windows_pe_imports.py $installed
+          if ($LASTEXITCODE -ne 0) { throw 'PE import audit failed' }
+          $cli = Join-Path $installed 'gg-core-cli.exe'
+          $id = ((& $cli version --json) -join '') | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $id.commit -cne $env:PRODUCER_SHA -or $id.target -cne 'windows-x86_64') { throw 'CLI identity mismatch' }
+          foreach ($feature in @('gguf','onnx','ffi','advanced')) { if ($id.features -cnotcontains $feature) { throw "missing $feature" } }
+          "GG_INSTALLED=$installed" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Output "INSTALLED_IDENTITY=PASS producer=$env:PRODUCER_SHA manifest=$env:MANIFEST_SHA"
+      - name: Compile external typed ABI probe with native MSVC and execute
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $probe = Join-Path $env:GG_WORK 'probe'
+          New-Item -ItemType Directory $probe | Out-Null
+          $manifestPath = Join-Path $env:GG_INSTALLED 'gg-core-package.json'
+          $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+          foreach ($f in $manifest.files) {
+            if ($f.path -match '^[A-Za-z0-9._-]+\.dll$' -or $f.path -ceq 'gg-core-cli.exe' -or $f.path -ceq 'gg_core.h') {
+              Copy-Item -LiteralPath (Join-Path $env:GG_INSTALLED $f.path) -Destination $probe
+              if ((Get-FileHash -LiteralPath (Join-Path $probe $f.path)).Hash.ToLowerInvariant() -cne $f.sha256) { throw 'probe runtime changed' }
+            }
+          }
+          $env:GG_PROBE = $probe
+          $env:GG_MANIFEST_FILE = $manifestPath
+          @'
+          import os
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path("scripts/qualification").resolve()))
+          from installed_runtime_pin import verify_runtime
+          result = verify_runtime(Path(os.environ["GG_PROBE"]) / "gg-core-cli.exe", os.environ["GG_MANIFEST_FILE"], os.environ["MANIFEST_SHA"], os.environ["PRODUCER_SHA"])
+          print("PROBE_CUSTODY=PASS", len(result["runtime_files"]))
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'probe custody failed' }
+          @'
+          LIBRARY gg_core.dll
+          EXPORTS
+              core_classify
+              core_clear_last_error
+              core_config_default
+              core_embed
+              core_embed_batch
+              core_free_classification_result
+              core_free_embedding_result
+              core_get_last_error
+              core_is_alive
+              core_is_ready
+              core_runtime_create
+              core_runtime_destroy
+          '@ | Set-Content -LiteralPath (Join-Path $probe 'probe.def') -Encoding ascii
+          @'
+          #include "gg_core.h"
+          _Static_assert(sizeof(void *) == 8, "pointer width");
+          _Static_assert(sizeof(CoreErrorCode) == 4, "error width");
+          _Static_assert(sizeof(CoreConfig) == 40, "config size");
+          _Static_assert(offsetof(CoreConfig, shutdown_timeout_secs) == 32, "config layout");
+          _Static_assert(sizeof(CoreEmbeddingResult) == 24, "embedding size");
+          _Static_assert(offsetof(CoreEmbeddingResult, dimensions) == 16, "embedding layout");
+          _Static_assert(sizeof(CoreClassificationResult) == 32, "classification size");
+          _Static_assert(offsetof(CoreClassificationResult, all_labels) == 16, "classification layout");
+          _Static_assert(sizeof(CoreHealthReport) == 40, "health size");
+          _Static_assert(offsetof(CoreHealthReport, uptime_secs) == 32, "health layout");
+          static int empty_embed(const CoreEmbeddingResult *r) { return r->vectors == 0 && r->count == 0 && r->dimensions == 0; }
+          static int empty_class(const CoreClassificationResult *r) { return r->label == 0 && r->confidence == 0.0f && r->all_labels == 0 && r->label_count == 0; }
+          #define CHECK(c, n) do { if (!(c)) return n; } while (0)
+          int main(void) {
+              CoreConfig config;
+              CoreRuntime *rt = 0;
+              CoreEmbeddingResult embed;
+              CoreClassificationResult cls;
+              core_config_default(&config);
+              CHECK(config.session_timeout_secs == 3600 && config.max_context_length == 4096 && config.max_queue_depth == 1000 && config.shutdown_timeout_secs == 30, 11);
+              config.auth_token = 0;
+              CHECK(core_runtime_create(&config, &rt) == CoreErrorCode_InvalidConfig && rt == 0, 12);
+              CHECK(core_get_last_error() != 0, 13);
+              core_clear_last_error();
+              CHECK(!core_is_alive(0) && !core_is_ready(0), 14);
+              CHECK(core_embed(0, 0, "fixture", "synthetic", 0, &embed) == CoreErrorCode_NullPointer, 21);
+              CHECK(empty_embed(&embed), 22);
+              core_free_embedding_result(&embed);
+              core_free_embedding_result(&embed);
+              CHECK(empty_embed(&embed), 23);
+              CHECK(core_embed_batch(0, 0, "fixture", 0, 0, 0, &embed) == CoreErrorCode_NullPointer, 24);
+              CHECK(empty_embed(&embed), 25);
+              core_free_embedding_result(&embed);
+              CHECK(core_classify(0, 0, "fixture", "synthetic", 0, &cls) == CoreErrorCode_NullPointer, 31);
+              CHECK(empty_class(&cls), 32);
+              core_free_classification_result(&cls);
+              core_free_classification_result(&cls);
+              CHECK(empty_class(&cls), 33);
+              CHECK(core_embed(0, 0, "fixture", "synthetic", 0, 0) == CoreErrorCode_NullPointer, 41);
+              CHECK(core_classify(0, 0, "fixture", "synthetic", 0, 0) == CoreErrorCode_NullPointer, 42);
+              core_runtime_destroy(0);
+              return 0;
+          }
+          '@ | Set-Content -LiteralPath (Join-Path $probe 'abi_probe.c') -Encoding ascii
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or -not $vs) { throw 'MSVC not found' }
+          $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
+          $batch = Join-Path $probe 'build.cmd'
+          @(
+            '@echo off',
+            ('call "' + $vcvars + '"'),
+            'if errorlevel 1 exit /b 1',
+            'lib.exe /nologo /machine:x64 /def:probe.def /out:probe.lib',
+            'if errorlevel 1 exit /b 1',
+            'cl.exe /nologo /std:c11 /W4 /WX /TC abi_probe.c probe.lib /Fe:abi_probe.exe',
+            'if errorlevel 1 exit /b 1',
+            'dumpbin.exe /imports abi_probe.exe',
+            'if errorlevel 1 exit /b 1'
+          ) | Set-Content -LiteralPath $batch -Encoding ascii
+          Push-Location $probe
+          try {
+            & cmd.exe /d /c build.cmd
+            if ($LASTEXITCODE -ne 0) { throw 'native consumer build failed' }
+            $p = Start-Process -FilePath (Join-Path $probe 'abi_probe.exe') -WorkingDirectory $probe -PassThru -NoNewWindow
+            if (-not $p.WaitForExit(30000)) { $p.Kill(); throw 'ABI probe timeout' }
+            if ($p.ExitCode -ne 0) { throw "ABI probe failed code=$($p.ExitCode)" }
+            Write-Output 'NATIVE_ABI_REFUSAL_OWNERSHIP=PASS checks=14'
+            foreach ($name in @('abi_probe.c','abi_probe.exe','probe.def','probe.lib')) {
+              Write-Output "$name sha256=$((Get-FileHash -LiteralPath $name).Hash.ToLowerInvariant())"
+            }
+          } finally { Pop-Location }
+          Test-GgPackage -Directory $env:GG_INSTALLED -ManifestSha256 $env:MANIFEST_SHA | Out-Null
+      - name: Scoped qualification verdict
+        run: |
+          Write-Output 'PASS hosted Windows retained package, model-free ABI and tool regressions'
+          Write-Output 'NOT PROVEN: clean offline host, loaded-module provenance, positive inference, full ABI, cross-platform support, independent acceptance, release'
