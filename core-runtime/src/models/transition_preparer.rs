@@ -214,7 +214,9 @@ impl Preparer for AdaptivePinnedPreparer {
         expected_sha256: Option<&str>,
     ) -> Result<(PreparedModel, ModelSource), ModelOpError> {
         if path != self.path {
-            return self.inner.prepare_sourced(path, id, limits, expected_sha256);
+            return self
+                .inner
+                .prepare_sourced(path, id, limits, expected_sha256);
         }
         if expected_sha256 != Some(self.sha256.as_str()) {
             return Err(ModelOpError::Backend(
@@ -222,7 +224,8 @@ impl Preparer for AdaptivePinnedPreparer {
             ));
         }
         let (prepared, mut source) =
-            self.inner.prepare_sourced(path, id, limits, expected_sha256)?;
+            self.inner
+                .prepare_sourced(path, id, limits, expected_sha256)?;
         self.verify(&mut source)?;
         Ok((prepared, source))
     }

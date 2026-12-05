@@ -176,7 +176,13 @@ async fn execute(
     to: &str,
     guard: Option<tokio::sync::OwnedRwLockWriteGuard<()>>,
 ) -> SwitchOutcome {
-    let Some(index) = ctx.loaded.policy.tiers.iter().position(|tier| tier.id == to) else {
+    let Some(index) = ctx
+        .loaded
+        .policy
+        .tiers
+        .iter()
+        .position(|tier| tier.id == to)
+    else {
         return SwitchOutcome::Refused(super::transition::SwitchRefusal::Preflight(
             "adaptive target tier missing".into(),
         ));
