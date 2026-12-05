@@ -59,7 +59,9 @@ impl ReplyShape {
                 Ok(Self::Batch(items.len()))
             }
             (TypedTask::TextClassification, TypedInput::Single(_)) => Ok(Self::Classification),
-            _ => Err(CliError::Protocol("unsupported typed task/input shape".into())),
+            _ => Err(CliError::Protocol(
+                "unsupported typed task/input shape".into(),
+            )),
         }
     }
 

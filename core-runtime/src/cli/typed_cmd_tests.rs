@@ -273,7 +273,9 @@ fn typed_reply_rejects_bad_numeric_and_batch_shapes() {
             vector: vec![f32::NAN],
         },
     ] {
-        assert!(ReplyShape::Embedding.validate(&TypedResult::Embedding(row)).is_err());
+        assert!(ReplyShape::Embedding
+            .validate(&TypedResult::Embedding(row))
+            .is_err());
     }
     let mixed = TypedResult::EmbeddingBatch {
         items: vec![

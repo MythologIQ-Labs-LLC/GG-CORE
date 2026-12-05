@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 
 use gg_core::engine::inference::InferenceError;
 use gg_core::engine::{
-    ClassificationResult, InferenceCapability, InferenceConfig, InferenceInput, InferenceOutput,
-    Model, MAX_BATCH_SIZE,
+    ClassificationResult, InferenceCapability, InferenceConfig, InferenceError as ModelError,
+    InferenceInput, InferenceOutput, Model, MAX_BATCH_SIZE,
 };
 use gg_core::models::ModelMetadata;
 use gg_core::{Runtime, RuntimeConfig};
@@ -143,11 +143,11 @@ impl Model for Classifier {
         &self,
         _: &InferenceInput,
         _: &InferenceConfig,
-    ) -> Result<InferenceOutput, InferenceError> {
+    ) -> Result<InferenceOutput, ModelError> {
         Ok(InferenceOutput::Classification(self.0.clone()))
     }
 
-    async fn unload(&mut self) -> Result<(), InferenceError> {
+    async fn unload(&mut self) -> Result<(), ModelError> {
         Ok(())
     }
 
@@ -192,7 +192,13 @@ async fn embedded_classification_redaction_preserves_or_refuses_result_integrity
     assert_ne!(result.all_labels[0].0, result.all_labels[1].0);
     assert_eq!(result.confidence, 0.8);
 
-    load_classifier(&runtime, "collision", "first@example.com", "second@example.com").await;
+    load_classifier(
+        &runtime,
+        "collision",
+        "first@example.com",
+        "second@example.com",
+    )
+    .await;
     let error = runtime
         .infer_typed("collision", text("hello"), CLASSIFY, None)
         .await

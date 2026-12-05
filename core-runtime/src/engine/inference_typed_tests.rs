@@ -405,7 +405,8 @@ fn classification_requires_unique_labels_and_consistent_top_score() {
         InferenceCapability::TextClassification,
         &InferenceInput::Text("a".into()),
         &InferenceOutput::Classification(bad),
-    ).is_err());
+    )
+    .is_err());
     let mut tied = good;
     tied.all_labels[1].1 = 0.8;
     assert!(tied.has_valid_scores());

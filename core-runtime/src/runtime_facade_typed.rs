@@ -132,7 +132,8 @@ impl Runtime {
                 telemetry::record_output_sanitize(model_id, 0, redactions);
                 if !c.has_valid_scores() {
                     return Err(InferenceError::SecurityRejected(
-                        "classification labels violate the typed contract after sanitization".into(),
+                        "classification labels violate the typed contract after sanitization"
+                            .into(),
                     ));
                 }
                 Ok(InferenceOutput::Classification(c))

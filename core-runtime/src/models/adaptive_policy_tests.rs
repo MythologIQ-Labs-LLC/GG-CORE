@@ -183,10 +183,7 @@ fn tampered_pins_or_mismatched_tiers_are_refused() {
 #[test]
 fn downshift_cost_horizon_is_optional_and_bounded() {
     let mut value = policy_value(three_tiers());
-    assert_eq!(
-        parse(&value).unwrap().downshift_cost_horizon_requests,
-        None
-    );
+    assert_eq!(parse(&value).unwrap().downshift_cost_horizon_requests, None);
     for horizon in [1, 1024] {
         value["downshift_cost_horizon_requests"] = json!(horizon);
         assert_eq!(
