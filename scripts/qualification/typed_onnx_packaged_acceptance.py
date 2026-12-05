@@ -8,6 +8,7 @@ out of the redacted receipt. Auth is supplied to children in the environment.
 """
 
 import argparse
+from installed_runtime_pin import add_runtime_args, runtime_receipt
 import hashlib
 import json
 import math
@@ -213,6 +214,7 @@ def main(argv=None):
     parser.add_argument("--spec", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, required=True)
     parser.add_argument("--startup-timeout", type=int, default=180)
+    add_runtime_args(parser)
     args = parser.parse_args(argv)
     receipt = {"schema": 1, "status": "FAIL", "scope": "offline_packaged_typed_onnx_functional",
                "not_proven": ["sandbox_containment", "cross_platform", "long_run",
@@ -222,6 +224,7 @@ def main(argv=None):
             raise AcceptanceError("invalid-startup-timeout")
         spec = json.loads(args.spec.read_text(encoding="utf-8"))
         binary = verify_spec(spec, args.stage)
+        receipt["runtime_custody"] = runtime_receipt(args, binary, spec["source_commit"])
         receipt.update(source_commit=spec["source_commit"], binary_sha256=spec["binary_sha256"],
                        model_sha256={t: spec[t]["model_sha256"] for t in ("embedding", "classification")},
                        platform=platform.system())

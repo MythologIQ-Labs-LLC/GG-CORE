@@ -1,5 +1,6 @@
 """Synthetic #186 installed CLI replay; no real conversation data is used."""
 import argparse
+from installed_runtime_pin import add_runtime_args, runtime_receipt
 import hashlib
 import json
 import os
@@ -139,10 +140,12 @@ def main():
     parser.add_argument('--binary-sha256', required=True)
     parser.add_argument('--source', required=True)
     parser.add_argument('--receipt', required=True, type=Path)
+    add_runtime_args(parser)
     args = parser.parse_args()
     receipt = {'status': 'FAIL', 'scope': 'synthetic-flat-prompt-replay-only',
                'release_qualified': False, 'original_incident_reproduced': False}
     try:
+        receipt['runtime_custody'] = runtime_receipt(args, args.binary.absolute(), args.source)
         receipt['checks'] = run_replay(args.binary.absolute(), args.model.absolute(),
                                        args.binary_sha256, args.source)
         receipt.update(status='PASS', source=args.source, binary_sha256=args.binary_sha256,
