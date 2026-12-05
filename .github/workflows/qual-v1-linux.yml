@@ -1,0 +1,234 @@
+# Owner-authorized one-allocation isolated qualification. Never merge this harness.
+name: Qualification - v1 targeted Linux (84c0cbf-delivery)
+
+on:
+  push:
+    branches:
+      - qual/v1-linux-84c0cbf-delivery
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qual-v1-linux-84c0cbf-delivery
+  cancel-in-progress: false
+
+env:
+  SOURCE_SHA: 84c0cbf65e5f08a4e269fcdb0d0dec46ab9ba599
+  RUST_TOOLCHAIN: 1.99.1
+  FEATURES: onnx,gguf,ffi
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  v1-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out exact integrated candidate (detached)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          path: src
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Install protoc (candle-onnx builds protobuf via prost-build; same as rust.yml)
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+
+      - name: Pin toolchain and record environment
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/logs"
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
+          rustup override set "$RUST_TOOLCHAIN"
+          {
+            echo "source_sha_expected=$SOURCE_SHA"
+            echo "source_sha_actual=$(git rev-parse HEAD)"
+            echo "workflow_sha=$GITHUB_SHA run_id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
+            uname -a
+            rustc -Vv
+            cargo -V
+            python3 -V
+            cmake --version | head -1
+            clang --version | head -1
+            protoc --version
+            nproc
+            grep -E '^(Seccomp|NoNewPrivs)' /proc/self/status
+          } | tee "$GITHUB_WORKSPACE/logs/00-environment.log"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+
+      - name: Formatting
+        id: fmt
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo fmt --all --check 2>&1 | tee "$GITHUB_WORKSPACE/logs/fmt.log"
+
+      - name: Default all-targets strict Clippy
+        id: clippy_default
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo clippy --locked --all-targets -- -D warnings 2>&1 | tee "$GITHUB_WORKSPACE/logs/clippy_default.log"
+
+      - name: ONNX/GGUF/FFI all-targets strict Clippy
+        id: clippy_features
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo clippy --locked --all-targets --features "$FEATURES" -- -D warnings 2>&1 | tee "$GITHUB_WORKSPACE/logs/clippy_features.log"
+
+      - name: Default status regressions
+        id: status_default
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib cli::status::tests -- --test-threads=1 2>&1 | tee "$GITHUB_WORKSPACE/logs/status_default.log"
+          grep -Eq '^test result: ok\. 11 passed; 0 failed; 0 ignored;' "$GITHUB_WORKSPACE/logs/status_default.log"
+
+      - name: Advanced status regressions
+        id: status_advanced
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib --features advanced cli::status::tests -- --test-threads=1 2>&1 | tee "$GITHUB_WORKSPACE/logs/status_advanced.log"
+          grep -Eq '^test result: ok\. 13 passed; 0 failed; 0 ignored;' "$GITHUB_WORKSPACE/logs/status_advanced.log"
+
+      - name: External nullable consumer contract
+        id: consumer
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo test --locked --test public_status_quantiles_test 2>&1 | tee "$GITHUB_WORKSPACE/logs/consumer.log"
+          grep -Eq '^test result: ok\. 2 passed; 0 failed; 0 ignored;' "$GITHUB_WORKSPACE/logs/consumer.log"
+
+      - name: Bounded adaptive handle regression
+        id: binding
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib models::adaptive_executor::binding_memory_tests::repeated_resident_does_not_retry_and_new_handles_replace_history 2>&1 | tee "$GITHUB_WORKSPACE/logs/binding.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$GITHUB_WORKSPACE/logs/binding.log"
+
+      - name: Adaptive controller, policy and status contracts
+        id: adaptive
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          check_suite() {
+            local filter="$1" expected="$2" log="$3"
+            cargo test --locked --lib --features "$FEATURES" "$filter" -- --test-threads=1 2>&1 | tee "$log"
+            grep -Eq "^test result: ok\. ${expected} passed; 0 failed; 0 ignored;" "$log"
+          }
+          check_suite 'models::adaptive_controller::' 19 "$GITHUB_WORKSPACE/logs/adaptive-1.log"
+          check_suite 'models::adaptive_policy::tests::' 9 "$GITHUB_WORKSPACE/logs/adaptive-2.log"
+          check_suite 'models::adaptive_runtime::status::tests::' 4 "$GITHUB_WORKSPACE/logs/adaptive-3.log"
+          check_suite 'models::transition::adaptive_tests::' 7 "$GITHUB_WORKSPACE/logs/adaptive-4.log"
+          check_suite 'scheduler::queue::switch::tests::' 4 "$GITHUB_WORKSPACE/logs/adaptive-5.log"
+          check_suite 'scheduler::queue::pressure::tests::' 3 "$GITHUB_WORKSPACE/logs/adaptive-6.log"
+
+      - name: Typed engine, CLI, worker and wire contracts
+        id: typed
+        continue-on-error: true
+        working-directory: src/core-runtime
+        run: |
+          set -euo pipefail
+          check_suite() {
+            local filter="$1" expected="$2" log="$3"
+            cargo test --locked --lib --features "$FEATURES" "$filter" -- --test-threads=1 2>&1 | tee "$log"
+            grep -Eq "^test result: ok\. ${expected} passed; 0 failed; 0 ignored;" "$log"
+          }
+          check_suite 'cli::typed_cmd::' 15 "$GITHUB_WORKSPACE/logs/typed-1.log"
+          check_suite 'engine::inference::typed::tests::' 16 "$GITHUB_WORKSPACE/logs/typed-2.log"
+          check_suite 'scheduler::worker_typed::tests::' 1 "$GITHUB_WORKSPACE/logs/typed-3.log"
+          check_suite 'scheduler::worker_typed_tests::' 8 "$GITHUB_WORKSPACE/logs/typed-4.log"
+          check_suite 'ipc::protocol_typed::tests::' 9 "$GITHUB_WORKSPACE/logs/typed-5.log"
+          cargo test --locked --features "$FEATURES" --test secure_facade_typed_test -- --test-threads=1 2>&1 | tee "$GITHUB_WORKSPACE/logs/typed-facade.log"
+          grep -Eq '^test result: ok\. 5 passed; 0 failed; 0 ignored;' "$GITHUB_WORKSPACE/logs/typed-facade.log"
+
+      - name: Python packaged status checker (synthetic only)
+        id: python
+        continue-on-error: true
+        working-directory: src/scripts/qualification
+        run: |
+          set -euo pipefail
+          export PYTHONDONTWRITEBYTECODE=1
+          python3 -m unittest -v test_status_quantile_contract 2>&1 | tee "$GITHUB_WORKSPACE/logs/python.log"
+          grep -Eq '^Ran 5 tests in ' "$GITHUB_WORKSPACE/logs/python.log"
+          grep -qx OK "$GITHUB_WORKSPACE/logs/python.log"
+
+      - name: Consolidated acceptance-tool regressions (synthetic only)
+        id: acceptance_tools
+        continue-on-error: true
+        working-directory: src/scripts/qualification
+        run: |
+          set -euo pipefail
+          export PYTHONDONTWRITEBYTECODE=1
+          check_python() {
+            local suite="$1" expected="$2"
+            local log="$GITHUB_WORKSPACE/logs/$suite.log"
+            python3 -m unittest -v "$suite" 2>&1 | tee "$log"
+            grep -Eq "^Ran ${expected} tests in " "$log"
+            grep -qx OK "$log"
+          }
+          check_python test_standalone_journey 15
+          check_python test_journey_typed 7
+          check_python test_structured_cli_gate 4
+          check_python test_conformance_receipts 12
+
+      - name: Source identity and generated-header boundary
+        id: source_identity
+        working-directory: src
+        run: |
+          set -euo pipefail
+          git status --porcelain --untracked-files=all | tee "$GITHUB_WORKSPACE/logs/final-status.log"
+          test -z "$(git status --porcelain --untracked-files=all | grep -v '^ M core-runtime/include/gg_core.h$' || true)"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+
+      - name: Targeted verdict (all required outcomes must succeed)
+        if: always()
+        env:
+          STEP_FMT: ${{ steps.fmt.outcome }}
+          STEP_CLIPPY_DEFAULT: ${{ steps.clippy_default.outcome }}
+          STEP_CLIPPY_FEATURES: ${{ steps.clippy_features.outcome }}
+          STEP_STATUS_DEFAULT: ${{ steps.status_default.outcome }}
+          STEP_STATUS_ADVANCED: ${{ steps.status_advanced.outcome }}
+          STEP_CONSUMER: ${{ steps.consumer.outcome }}
+          STEP_BINDING: ${{ steps.binding.outcome }}
+          STEP_ADAPTIVE: ${{ steps.adaptive.outcome }}
+          STEP_TYPED: ${{ steps.typed.outcome }}
+          STEP_PYTHON: ${{ steps.python.outcome }}
+          STEP_ACCEPTANCE_TOOLS: ${{ steps.acceptance_tools.outcome }}
+          STEP_SOURCE_IDENTITY: ${{ steps.source_identity.outcome }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/logs"
+          printenv | grep '^STEP_' | sort | tee "$GITHUB_WORKSPACE/logs/verdict.log"
+          test "$(grep -c '^STEP_.*=success$' "$GITHUB_WORKSPACE/logs/verdict.log")" = "12"
+
+      - name: Hash logs
+        if: always()
+        run: cd logs && sha256sum * > SHA256SUMS && cat SHA256SUMS
+
+      - name: Retain logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qual-v1-linux-84c0cbf-delivery-logs
+          path: logs/
+          retention-days: 90
+          if-no-files-found: error
