@@ -1,0 +1,294 @@
+# One owner-authorized development package allocation. Never merge this harness.
+name: Qualification - Windows development package (bc0cebd)
+
+on:
+  push:
+    branches:
+      - qual/v1-windows-package-bc0cebd-acl-mask
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qual-v1-windows-package-bc0cebd-acl-mask
+  cancel-in-progress: false
+
+env:
+  SOURCE_SHA: bc0cebd3b714e42958bb61d71e8c281acc04de4e
+  RUST_TOOLCHAIN: 1.99.1
+  FEATURES: onnx,gguf,ffi,advanced
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  windows-package:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          path: src
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+
+      - name: Verify exact source and host
+        working-directory: src/core-runtime
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $logs = Join-Path $env:GITHUB_WORKSPACE 'logs'
+          New-Item -ItemType Directory -Force $logs | Out-Null
+          if ((git rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'source mismatch' }
+          if (@(git status --porcelain --untracked-files=all).Count -ne 0) { throw 'dirty checkout' }
+          if ($env:PROCESSOR_ARCHITECTURE -cne 'AMD64') { throw 'expected x64 host' }
+          @("source=$(git rev-parse HEAD)", "workflow=$env:GITHUB_SHA", "run=$env:GITHUB_RUN_ID", "host=$env:ImageOS", "arch=$env:PROCESSOR_ARCHITECTURE") | Tee-Object "$logs/environment.log"
+
+      - name: Windows packaging and PE parser regressions
+        working-directory: src/scripts
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $logs = Join-Path $env:GITHUB_WORKSPACE 'logs'
+          # Sanitize at the actual Python -> PowerShell process boundary.
+          # A direct PowerShell child is not a valid preflight for this path.
+          @'
+          import hashlib
+          import os
+          from pathlib import Path
+          import sys
+          import unittest
+
+          for key in tuple(os.environ):
+              if key.upper() == "PSMODULEPATH":
+                  del os.environ[key]
+          if any(key.upper() == "PSMODULEPATH" for key in os.environ):
+              raise SystemExit("child module path sanitization failed")
+          sys.path.insert(0, str(Path("packaging").resolve()))
+          import packaging_test_support as support
+
+          import shutil
+          if not support.IS_WINDOWS:
+              raise SystemExit("Windows test host missing")
+          def quote(path):
+              return "'" + str(path).replace("'", "''") + "'"
+          module = Path("packaging/lib/GgCorePackaging.psm1").resolve()
+          fixture = Path("packaging/test_packaging_ps.py").resolve()
+          acl_probe = Path("packaging/test-windows-acl-compat.ps1").resolve()
+          expected = hashlib.sha256(fixture.read_bytes()).hexdigest()
+          command = (
+              "$ErrorActionPreference = 'Stop'; "
+              "Import-Module " + quote(module) + " -Force -DisableNameChecking; "
+              "Get-GgSha256 " + quote(fixture)
+          )
+          for name in ("powershell.exe", "pwsh.exe"):
+              shell = shutil.which(name)
+              if not shell:
+                  raise SystemExit("required shell missing: " + name)
+              support.POWERSHELL = shell
+              print("test_shell=" + shell, flush=True)
+              result = support.run([shell, "-NoProfile", "-NonInteractive", "-Command", command])
+              if result.returncode or result.stdout.strip() != expected:
+                  print(result.stdout, result.stderr, file=sys.stderr)
+                  raise SystemExit("same-process-chain hash preflight failed: " + name)
+              result = support.run([shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", acl_probe])
+              print(result.stdout, end="", flush=True)
+              if result.stderr:
+                  print(result.stderr, flush=True)
+              expected_major = "5.1." if name == "powershell.exe" else "7."
+              markers = [line for line in result.stdout.splitlines() if line.startswith("PACKAGING_ACL_COMPAT=PASS shell=")]
+              if result.returncode or len(markers) != 1 or not markers[0].startswith("PACKAGING_ACL_COMPAT=PASS shell=" + expected_major):
+                  raise SystemExit("native ACL regression failed: " + name)
+              if result.stdout.splitlines().count("PACKAGING_ACL_DESCRIPTOR_CASES=11") != 1:
+                  raise SystemExit("missing descriptor regression evidence: " + name)
+              suite = unittest.defaultTestLoader.discover("packaging", pattern="test_packaging_ps.py")
+              result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
+              if not result.wasSuccessful() or result.testsRun != 6 or result.skipped:
+                  raise SystemExit("packaging regressions failed: " + name)
+              print("PACKAGING_SHELL_GATE=PASS " + name, flush=True)
+          '@ | python - | Tee-Object "$logs/packaging-tests.log"
+          if ($LASTEXITCODE -ne 0) { throw 'packaging regressions failed' }
+          $report = Get-Content "$logs/packaging-tests.log" -Raw
+          if ([regex]::Matches($report, '(?m)^Ran 6 tests in ').Count -ne 2 -or [regex]::Matches($report, '(?m)^OK\r?$').Count -ne 2) { throw 'six executed tests per shell required' }
+          foreach ($shell in @('powershell.exe','pwsh.exe')) {
+            if ([regex]::Matches($report, "(?m)^PACKAGING_SHELL_GATE=PASS $([regex]::Escape($shell))\r?$").Count -ne 1) { throw "missing shell gate $shell" }
+          }
+          if ([regex]::Matches($report, '(?m)^PACKAGING_ACL_DESCRIPTOR_CASES=11\r?$').Count -ne 2) { throw 'descriptor cases required per shell' }
+          python test_audit_windows_pe_imports.py 2>&1 | Tee-Object "$logs/pe-parser-tests.log"
+          if ($LASTEXITCODE -ne 0) { throw 'PE parser regressions failed' }
+
+      - name: Standalone journey harness regressions
+        working-directory: src/scripts/qualification
+        run: |
+          $ErrorActionPreference = 'Stop'
+          @'
+          import sys
+          import unittest
+          suite = unittest.defaultTestLoader.discover(".", pattern="test_standalone_journey.py")
+          result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.testsRun != 15 or result.skipped:
+              raise SystemExit("expected 15 executed journey regressions")
+          print("STANDALONE_JOURNEY_REGRESSIONS=PASS tests=15", flush=True)
+          '@ | python - | Tee-Object "$env:GITHUB_WORKSPACE/logs/journey-regressions.log"
+          if ($LASTEXITCODE -ne 0) { throw 'journey harness regressions failed' }
+          $report = Get-Content "$env:GITHUB_WORKSPACE/logs/journey-regressions.log" -Raw
+          if ([regex]::Matches($report, '(?m)^STANDALONE_JOURNEY_REGRESSIONS=PASS tests=15\r?$').Count -ne 1) { throw 'journey gate missing' }
+
+      - name: Prepare toolchain after regression gates
+        working-directory: src/core-runtime
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $logs = Join-Path $env:GITHUB_WORKSPACE 'logs'
+          $llvm = 'C:/Program Files/LLVM/bin'
+          if (!(Test-Path "$llvm/libclang.dll" -PathType Leaf)) { throw 'libclang missing' }
+          "LIBCLANG_PATH=$llvm" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'toolchain install failed' }
+          rustup override set $env:RUST_TOOLCHAIN
+          if ($LASTEXITCODE -ne 0) { throw 'toolchain selection failed' }
+          if (!(Get-Command protoc -ErrorAction SilentlyContinue)) {
+            choco install protoc --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'protoc installation failed' }
+            $env:Path += ";$env:ChocolateyInstall/bin"
+          }
+          $protoc = (Get-Command protoc -ErrorAction Stop).Source
+          "PROTOC=$protoc" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          rustc -Vv | Tee-Object "$logs/environment.log" -Append
+          if ($LASTEXITCODE -ne 0) { throw 'rustc failed' }
+          cargo -V | Tee-Object "$logs/environment.log" -Append
+          & $protoc --version | Tee-Object "$logs/environment.log" -Append
+          if ($LASTEXITCODE -ne 0) { throw 'protoc failed' }
+          python --version | Tee-Object "$logs/environment.log" -Append
+
+      - name: Locked CPU development build
+        working-directory: src/core-runtime
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:GG_CORE_BUILD_COMMIT = $env:SOURCE_SHA
+          cargo build --locked --release --features $env:FEATURES 2>&1 | Tee-Object "$env:GITHUB_WORKSPACE/logs/build.log"
+          if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+          $stage = Join-Path $env:RUNNER_TEMP 'gg-core-dev-stage'
+          if (Test-Path $stage) { throw 'staging path already exists' }
+          New-Item -ItemType Directory $stage | Out-Null
+          Copy-Item -LiteralPath target/release/gg-core-cli.exe,target/release/gg_core.dll,include/gg_core.h -Destination $stage
+          "GG_STAGE=$stage" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Stage and verify genuine MSVC dependencies
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./scripts/stage-windows-msvc-runtime.ps1 -StageDirectory $env:GG_STAGE | Tee-Object "$env:GITHUB_WORKSPACE/logs/msvc-stage.log"
+          & ./scripts/verify-windows-msvc-runtime.ps1 -StageDirectory $env:GG_STAGE | Tee-Object "$env:GITHUB_WORKSPACE/logs/msvc-verify.log"
+          python scripts/audit_windows_pe_imports.py $env:GG_STAGE | Tee-Object "$env:GITHUB_WORKSPACE/logs/pe-stage.json"
+          if ($LASTEXITCODE -ne 0) { throw 'PE closure failed' }
+          $audit = Get-Content "$env:GITHUB_WORKSPACE/logs/pe-stage.json" -Raw | ConvertFrom-Json
+          if ($audit.result -cne 'PASS') { throw 'PE closure not passed' }
+
+      - name: Verify executable identity and build offline dev package
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:GITHUB_WORKSPACE 'packages'
+          $exe = Join-Path $env:GG_STAGE 'gg-core-cli.exe'
+          $json = (& $exe version --json) -join ''
+          if ($LASTEXITCODE -ne 0) { throw 'built executable failed' }
+          $id = $json | ConvertFrom-Json
+          if ($id.name -cne 'GG-CORE' -or $id.commit -cne $env:SOURCE_SHA -or $id.version -cne '0.10.0-rc.1' -or $id.target -cne 'windows-x86_64') { throw 'built identity mismatch' }
+          foreach ($f in $env:FEATURES.Split(',')) { if ($id.features -cnotcontains $f) { throw "missing feature $f" } }
+          if ($id.features -ccontains 'gguf-cuda' -or $id.features -ccontains 'gguf-metal') { throw 'unexpected accelerator' }
+          $json | Set-Content "$env:GITHUB_WORKSPACE/logs/built-version.json" -Encoding utf8
+          $epoch = [long](git log -1 --format=%ct)
+          & ./scripts/packaging/build-release-package.ps1 -ReleaseDir $env:GG_STAGE -OutDir $out -Label dev -SourceDateEpoch $epoch | Tee-Object "$env:GITHUB_WORKSPACE/logs/package.log"
+          $archives = @(Get-ChildItem $out -Filter '*.tar.gz' -File)
+          if ($archives.Count -ne 1) { throw 'expected one package archive' }
+          $archive = $archives[0]
+          $hash = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sums = (Get-Content "$($archive.FullName).sha256" -Raw).Trim()
+          if ($sums -cne "$hash  $($archive.Name)") { throw 'archive digest mismatch' }
+          $dir = @(Get-ChildItem $out -Directory)
+          if ($dir.Count -ne 1) { throw 'expected one package directory' }
+          $manifest = Join-Path $dir[0].FullName 'gg-core-package.json'
+          $pin = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash.ToLowerInvariant()
+          "GG_ARCHIVE=$($archive.FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "GG_ARCHIVE_SHA=$hash" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "GG_MANIFEST_SHA=$pin" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "GG_PACKAGE_DIR=$($dir[0].FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "manifest_sha256=$pin" | Set-Content "$env:GITHUB_WORKSPACE/logs/package-identity.log"
+          "archive_sha256=$hash" | Add-Content "$env:GITHUB_WORKSPACE/logs/package-identity.log"
+
+      - name: Install exact archive into disposable prefix and verify identity
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prefix = Join-Path $env:RUNNER_TEMP 'gg-core-isolated-prefix'
+          $data = Join-Path $env:RUNNER_TEMP 'gg-core-isolated-data'
+          if ((Test-Path $prefix) -or (Test-Path $data)) { throw 'installation paths already exist' }
+          if ((Get-FileHash $env:GG_ARCHIVE -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:GG_ARCHIVE_SHA) { throw 'archive changed' }
+          & ./scripts/packaging/install-offline.ps1 -Package $env:GG_ARCHIVE -ManifestSha256 $env:GG_MANIFEST_SHA -Prefix $prefix -DataDir $data | Tee-Object "$env:GITHUB_WORKSPACE/logs/install.log"
+          $root = Join-Path $prefix 'gg-core'
+          $version = (Get-Content (Join-Path $root 'current.txt') -Raw).Trim()
+          if ($version -cne '0.10.0-rc.1') { throw 'wrong version pointer' }
+          $installed = Join-Path $root $version
+          Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
+          $manifest = Test-GgPackage -Directory $installed -ManifestSha256 $env:GG_MANIFEST_SHA
+          if ($manifest.label -cne 'dev' -or $manifest.commit -cne $env:SOURCE_SHA -or $manifest.authenticode -cne 'not-checked') { throw 'unexpected manifest identity' }
+          & ./scripts/verify-windows-msvc-runtime.ps1 -StageDirectory $installed | Tee-Object "$env:GITHUB_WORKSPACE/logs/msvc-installed.log"
+          python scripts/audit_windows_pe_imports.py $installed | Tee-Object "$env:GITHUB_WORKSPACE/logs/pe-installed.json"
+          if ($LASTEXITCODE -ne 0) { throw 'installed PE closure failed' }
+          foreach ($name in @('gg-core-cli.exe','gg_core.dll','gg_core.h')) {
+            if ((Get-FileHash (Join-Path $installed $name)).Hash -cne (Get-FileHash (Join-Path $env:GG_STAGE $name)).Hash) { throw "installed byte mismatch: $name" }
+          }
+          $json = (& (Join-Path $installed 'gg-core-cli.exe') version --json) -join ''
+          if ($LASTEXITCODE -ne 0) { throw 'installed executable failed' }
+          $built = Get-Content "$env:GITHUB_WORKSPACE/logs/built-version.json" -Raw
+          if ($json.Trim() -cne $built.Trim()) { throw 'installed identity differs from build' }
+          $json | Set-Content "$env:GITHUB_WORKSPACE/logs/installed-version.json" -Encoding utf8
+          & (Join-Path $installed 'gg-core-cli.exe') --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'installed help failed' }
+          if (!(Test-Path (Join-Path $root 'bin/gg-core-cli.cmd') -PathType Leaf)) { throw 'launcher missing' }
+          $recover = Join-Path $installed 'tools/recover-state.ps1'
+          if (!(Test-Path -LiteralPath $recover -PathType Leaf)) { throw 'packaged recovery tool missing' }
+          $state = Join-Path $data 'state'
+          if (!(Test-Path -LiteralPath $state -PathType Container)) { throw 'installed state directory missing' }
+          $account = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+          $shell = (Get-Process -Id $PID).Path
+          $output = @(& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $recover -DataDir $data -ServiceAccount $account)
+          $code = $LASTEXITCODE
+          $output | Tee-Object "$env:GITHUB_WORKSPACE/logs/installed-recovery.log"
+          if ($code -ne 0 -or $output -notcontains 'recover-state: no problems found') { throw 'installed recovery verification failed' }
+          $receipt = [ordered]@{ source_sha=$env:SOURCE_SHA; archive_sha256=$env:GG_ARCHIVE_SHA; manifest_sha256=$env:GG_MANIFEST_SHA; installed_cli_sha256=(Get-FileHash (Join-Path $installed 'gg-core-cli.exe')).Hash.ToLowerInvariant(); scope='hosted_windows_development_install'; recovery_dacl_verified=$true; result='PASS'; clean_image=$false; native_inference=$false; release_qualified=$false }
+          $receipt | ConvertTo-Json | Set-Content "$env:GITHUB_WORKSPACE/logs/install-receipt.json" -Encoding utf8
+
+      - name: Final source identity
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'source identity changed' }
+          $changes = @(git status --porcelain --untracked-files=all)
+          $changes | Set-Content "$env:GITHUB_WORKSPACE/logs/final-status.log"
+          if (@($changes | Where-Object { $_ -cne ' M core-runtime/include/gg_core.h' }).Count -ne 0) { throw 'unexpected source changes' }
+
+      - name: Retain development archive (not a release)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gg-core-dev-windows-bc0cebd
+          path: |
+            packages/*.tar.gz
+            packages/*.tar.gz.sha256
+            logs/package-identity.log
+            logs/install-receipt.json
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Retain diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: qual-v1-windows-package-bc0cebd-logs
+          path: logs/
+          retention-days: 90
+          if-no-files-found: warn
