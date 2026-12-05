@@ -303,3 +303,49 @@ fn missing_or_ambiguous_resident_clears_stale_pressure_and_restarts_dwell() {
     state.observe_resident(Some(ModelHandle::new(8)), again);
     assert!(!state.deferred_for(handle, again, window));
 }
+
+#[test]
+fn downshift_must_recover_cold_load_within_operator_horizon() {
+    let mut case = Case::new();
+    case.records[0].p95_cold_load_ms = Some(400);
+    // Current 200 ms, target 100 ms per request. Four requests only
+    // break even; five achieve the configured 10% component-cost gain.
+    for horizon in [1, 4] {
+        case.policy.downshift_cost_horizon_requests = Some(horizon);
+        assert_eq!(held(case.decide(9, "mid")), Hold::TransitionCost);
+    }
+    case.policy.downshift_cost_horizon_requests = Some(5);
+    assert!(matches!(
+        case.decide(9, "mid"),
+        Decision::Switch { to_tier: 0, .. }
+    ));
+    case.policy.min_improvement_bps = 1001;
+    assert_eq!(held(case.decide(9, "mid")), Hold::TransitionCost);
+}
+
+#[test]
+fn cost_gate_does_not_invent_measurements_or_change_idle_escalation() {
+    let mut case = Case::new();
+    case.policy.downshift_cost_horizon_requests = Some(1);
+    case.records[0].p95_cold_load_ms = None;
+    assert_eq!(held(case.decide(9, "mid")), Hold::MissingEvidence);
+    assert!(matches!(
+        case.decide(0, "mid"),
+        Decision::Switch { to_tier: 2, .. }
+    ));
+    case.records[0].p95_cold_load_ms = Some(400);
+    case.policy.downshift_cost_horizon_requests = None;
+    assert!(matches!(
+        case.decide(9, "mid"),
+        Decision::Switch { to_tier: 0, .. }
+    ));
+}
+
+#[test]
+fn cost_gate_rejects_break_even_even_with_zero_required_gain() {
+    let mut case = Case::new();
+    case.policy.min_improvement_bps = 0;
+    case.policy.downshift_cost_horizon_requests = Some(4);
+    case.records[0].p95_cold_load_ms = Some(400);
+    assert_eq!(held(case.decide(9, "mid")), Hold::TransitionCost);
+}

@@ -74,5 +74,6 @@ fn switch_outcomes_use_the_switch_phase_vocabulary() {
     let unknown = SwitchOutcome::Unknown { reason: "r".into() };
     assert_eq!(outcome_name(&unknown), "unknown");
     assert_eq!(hold_reason(&Hold::Cooldown), "cooldown");
+    assert_eq!(hold_reason(&Hold::TransitionCost), "transition_cost");
     assert_eq!(hold_reason(&Hold::NoResidentTier), "no_resident_tier");
 }

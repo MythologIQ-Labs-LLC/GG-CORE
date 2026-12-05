@@ -179,3 +179,23 @@ fn tampered_pins_or_mismatched_tiers_are_refused() {
         Err(AdaptivePolicyError::Invalid(_) | AdaptivePolicyError::TierPath(1))
     ));
 }
+
+#[test]
+fn downshift_cost_horizon_is_optional_and_bounded() {
+    let mut value = policy_value(three_tiers());
+    assert_eq!(
+        parse(&value).unwrap().downshift_cost_horizon_requests,
+        None
+    );
+    for horizon in [1, 1024] {
+        value["downshift_cost_horizon_requests"] = json!(horizon);
+        assert_eq!(
+            parse(&value).unwrap().downshift_cost_horizon_requests,
+            Some(horizon)
+        );
+    }
+    for horizon in [0, 1025] {
+        value["downshift_cost_horizon_requests"] = json!(horizon);
+        refused(&value, "invalid cost horizon");
+    }
+}

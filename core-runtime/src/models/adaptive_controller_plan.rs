@@ -7,7 +7,7 @@
 //! custody, task/target, compiled path, quality floor, memory and headroom).
 //! A step up raises the floor to the target's measured quality and is the only
 //! case that consents to quality escalation; a step down must meet the
-//! operator's minimum p95 improvement.
+//! operator's minimum p95 improvement and optional cold-load payback gate.
 
 use super::{
     plan_with_catalog_hardware_and_preference, AdaptiveSelectionPolicy, ColdSwitchRequest,
@@ -80,8 +80,37 @@ fn check_gain(
         next.p95_inference_ms,
         policy.min_improvement_bps,
     );
-    if !up && !faster {
-        return Err(Hold::BelowImprovement);
+    if !up {
+        if !faster {
+            return Err(Hold::BelowImprovement);
+        }
+        if let Some(horizon) = policy.downshift_cost_horizon_requests {
+            check_cold_load_gain(now, next, horizon, policy.min_improvement_bps)?;
+        }
+    }
+    Ok(())
+}
+
+/// Compare component-cost estimates, never claim a measured aggregate p95.
+/// The horizon is an operator assumption, not live queued work or a promise
+/// of subsequent requests. The existing lifecycle/admission gates still apply.
+fn check_cold_load_gain(
+    now: &EvidenceRecord,
+    next: &EvidenceRecord,
+    horizon: u16,
+    minimum_bps: u16,
+) -> Result<(), Hold> {
+    let load = next
+        .p95_cold_load_ms
+        .filter(|ms| *ms > 0)
+        .ok_or(Hold::MissingEvidence)?;
+    let n = u128::from(horizon);
+    let incumbent = u128::from(now.p95_inference_ms) * n;
+    let candidate = u128::from(next.p95_inference_ms) * n + u128::from(load);
+    if candidate >= incumbent
+        || (incumbent - candidate) * 10_000 < incumbent * u128::from(minimum_bps)
+    {
+        return Err(Hold::TransitionCost);
     }
     Ok(())
 }

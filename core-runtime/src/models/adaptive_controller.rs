@@ -139,6 +139,7 @@ pub(crate) enum Hold {
     MissingEvidence,
     NoQualityGain,
     BelowImprovement,
+    TransitionCost,
     BusyOtherWork,
     CandidateLatency,
     PendingPinnedWork,

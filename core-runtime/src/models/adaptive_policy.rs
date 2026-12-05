@@ -28,6 +28,7 @@ pub const ADAPTIVE_POLICY_ENV: &str = "GG_CORE_ADAPTIVE_POLICY";
 pub const MAX_POLICY_BYTES: usize = 65_536;
 const SCHEMA_VERSION: u16 = 1;
 const MAX_TIERS: usize = 8;
+const MAX_DOWNSHIFT_HORIZON: u16 = 1024;
 
 /// A file the operator pinned by SHA-256.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -70,6 +71,11 @@ pub struct AdaptiveSelectionPolicy {
     pub max_switches_per_window: u32,
     /// Required relative p95 gain for a step down, 0..=10000.
     pub min_improvement_bps: u16,
+    /// Optional operator-assumed number of future comparable requests over
+    /// which cold-load cost must be recovered at the required relative gain.
+    /// Omitted retains the existing warm-inference-only improvement rule.
+    #[serde(default)]
+    pub downshift_cost_horizon_requests: Option<u16>,
     pub quality_floor_bps: u16,
     #[serde(default = "yes")]
     pub require_custody: bool,
@@ -156,6 +162,12 @@ impl AdaptiveSelectionPolicy {
             return Err(
                 "adaptive latency limits must be positive and within the inference timeout bound",
             );
+        }
+        if self
+            .downshift_cost_horizon_requests
+            .is_some_and(|n| !(1..=MAX_DOWNSHIFT_HORIZON).contains(&n))
+        {
+            return Err("downshift cost horizon must be within 1..=1024 requests");
         }
         if self.evaluate_every_ms < 100 {
             return Err("evaluate_every_ms must be at least 100");
