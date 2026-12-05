@@ -200,3 +200,28 @@ fn canonical_preparer_re_verifies_staged_assets() {
     assert!(prep.rebind_artifact_set(&mut source, &pinned).is_err());
     assert_eq!(source.artifact_set, None, "fail closed");
 }
+
+#[tokio::test]
+async fn adaptive_target_inventory_refusal_preserves_incumbent() {
+    let (lc, limits) = lifecycle(1_000);
+    let fake = Fake::with(&[
+        ("a.gguf", target(400, "sha-a")),
+        ("b.gguf", target(300, "sha-b")),
+    ]);
+    let a = operator_load(&lc, &fake, "a.gguf", "a").await;
+    let inner: Arc<dyn Preparer> = Arc::new(Rebinding {
+        inner: Arc::clone(&fake),
+        accept: false,
+    });
+    let prep = adaptive_pinned_preparer(inner, "b.gguf".into(), "sha-b".into(), binding());
+    let req = request("a", a, "b.gguf", "b").expecting_target_sha256("sha-b".into());
+    let out = run_switch(&lc, prep, req).await;
+    assert!(matches!(
+        out,
+        SwitchOutcome::Refused(SwitchRefusal::Preflight(_))
+    ));
+    assert_eq!(lc.get_handle("a").await, Some(a));
+    assert!(!lc.is_loaded("b").await);
+    assert_eq!(limits.current_memory(), 400);
+    assert!(fake.holders.lock().unwrap().is_empty());
+}

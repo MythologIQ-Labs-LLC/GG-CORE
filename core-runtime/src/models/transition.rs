@@ -27,7 +27,9 @@ use super::registry::ModelHandle;
 use crate::engine::InferenceCapability;
 
 pub(crate) use close::ReleasePolicy;
-pub(crate) use preparer::{CanonicalPreparer, Preparer, TargetFacts, SOURCE_CHANGED};
+pub(crate) use preparer::{
+    adaptive_pinned_preparer, CanonicalPreparer, Preparer, TargetFacts, SOURCE_CHANGED,
+};
 
 #[path = "transition_request.rs"]
 mod request;

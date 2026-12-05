@@ -159,3 +159,97 @@ pub(crate) const SOURCE_CHANGED: &str =
 fn backend_err(e: crate::engine::InferenceError) -> ModelOpError {
     ModelOpError::Backend(e.to_string())
 }
+
+/// Adaptive targets use the exact boot-verified inventory, not a newly read
+/// policy manifest. Verify before disruption and again before registration.
+struct AdaptivePinnedPreparer {
+    inner: Arc<dyn Preparer>,
+    path: String,
+    sha256: String,
+    binding: ArtifactSetBinding,
+}
+
+impl AdaptivePinnedPreparer {
+    fn verify(&self, source: &mut ModelSource) -> Result<(), ModelOpError> {
+        if source.backend != ModelBackend::Gguf
+            || source.relative_path != self.path
+            || source.sha256 != self.sha256
+        {
+            return Err(ModelOpError::Backend(
+                "adaptive target identity mismatch".into(),
+            ));
+        }
+        self.inner
+            .rebind_artifact_set(source, &self.binding)
+            .map_err(ModelOpError::Backend)?;
+        if source.artifact_set.as_ref() != Some(&self.binding) {
+            return Err(ModelOpError::Backend(
+                "adaptive target inventory mismatch".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Preparer for AdaptivePinnedPreparer {
+    fn preflight(&self, path: &str) -> Result<TargetFacts, ModelOpError> {
+        let facts = self.inner.preflight(path)?;
+        if path == self.path {
+            let mut expected = ModelSource {
+                relative_path: self.path.clone(),
+                sha256: self.sha256.clone(),
+                backend: ModelBackend::Gguf,
+                artifact_set: None,
+            };
+            self.verify(&mut expected)?;
+        }
+        Ok(facts)
+    }
+
+    fn prepare_sourced(
+        &self,
+        path: &str,
+        id: Option<String>,
+        limits: Option<&ResourceLimits>,
+        expected_sha256: Option<&str>,
+    ) -> Result<(PreparedModel, ModelSource), ModelOpError> {
+        if path != self.path {
+            return self.inner.prepare_sourced(path, id, limits, expected_sha256);
+        }
+        if expected_sha256 != Some(self.sha256.as_str()) {
+            return Err(ModelOpError::Backend(
+                "adaptive target weights pin missing or mismatched".into(),
+            ));
+        }
+        let (prepared, mut source) =
+            self.inner.prepare_sourced(path, id, limits, expected_sha256)?;
+        self.verify(&mut source)?;
+        Ok((prepared, source))
+    }
+
+    fn verify_ready(&self, model: &Arc<dyn Model>) -> Result<(), String> {
+        self.inner.verify_ready(model)
+    }
+
+    fn rebind_artifact_set(
+        &self,
+        source: &mut ModelSource,
+        binding: &ArtifactSetBinding,
+    ) -> Result<(), String> {
+        self.inner.rebind_artifact_set(source, binding)
+    }
+}
+
+pub(crate) fn adaptive_pinned_preparer(
+    inner: Arc<dyn Preparer>,
+    path: String,
+    sha256: String,
+    binding: ArtifactSetBinding,
+) -> Arc<dyn Preparer> {
+    Arc::new(AdaptivePinnedPreparer {
+        inner,
+        path,
+        sha256,
+        binding,
+    })
+}
