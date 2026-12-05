@@ -45,7 +45,7 @@ class TestAcceptanceProbe(unittest.TestCase):
             model = root / "model.onnx"
             model.write_bytes(b"sample-weights")
             digest = hashlib.sha256(b"sample-weights").hexdigest()
-            self.assertEqual(a.checked_file(root, "model.onnx", digest), model)
+            self.assertEqual(a.checked_file(root, "model.onnx", digest), model.resolve(strict=True))
             with self.assertRaises(a.AcceptanceError):
                 a.checked_file(root, "../outside", digest)
             with self.assertRaises(a.AcceptanceError):
