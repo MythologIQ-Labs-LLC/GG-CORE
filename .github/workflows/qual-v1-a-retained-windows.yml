@@ -1,13 +1,13 @@
-# Isolated model-free hosted qualification; do not merge or release.
-name: Qualification - Campaign A retained Windows package
+# Isolated pinned single-model hosted qualification; do not merge or release.
+name: Qualification - Campaign A retained Windows real model
 on:
   push:
-    branches: [qual/v1-a-retained-windows-abi-msvc]
+    branches: [qual/v1-a-retained-windows-real-model]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: qual-v1-a-retained-windows-abi-msvc
+  group: qual-v1-a-retained-windows-real-model
   cancel-in-progress: false
 env:
   TOOLING_SHA: 1828e40e8a0c7a144030785539cb76f4cb14fcc3
@@ -19,7 +19,7 @@ env:
 jobs:
   retained-package:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 35
     defaults:
       run:
         shell: pwsh
@@ -113,142 +113,136 @@ jobs:
           foreach ($feature in @('gguf','onnx','ffi','advanced')) { if ($id.features -cnotcontains $feature) { throw "missing $feature" } }
           "GG_INSTALLED=$installed" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           Write-Output "INSTALLED_IDENTITY=PASS producer=$env:PRODUCER_SHA manifest=$env:MANIFEST_SHA"
-      - name: Compile external typed ABI probe with native MSVC and execute
+      - name: Acquire only the previously approved release fixture
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fixture = Join-Path $env:GG_WORK 'qwen2.5-0.5b-instruct-q4_k_m.gguf'
+          if (Test-Path $fixture) { throw 'fixture already exists' }
+          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 300 --max-filesize 491400032 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf' -o $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'approved fixture download failed' }
+          if ((Get-Item -LiteralPath $fixture).Length -ne 491400032) { throw 'fixture size mismatch' }
+          $sha = '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db'
+          if ((Get-FileHash -LiteralPath $fixture).Hash.ToLowerInvariant() -cne $sha) { throw 'fixture hash mismatch' }
+          "GG_FIXTURE=$fixture" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "GG_FIXTURE_SHA=$sha" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Output "APPROVED_FIXTURE=PASS bytes=491400032 sha256=$sha"
+      - name: Execute separate installed history and structured generation gates
         working-directory: src
         run: |
           $ErrorActionPreference = 'Stop'
-          $probe = Join-Path $env:GG_WORK 'probe'
-          New-Item -ItemType Directory $probe | Out-Null
-          $manifestPath = Join-Path $env:GG_INSTALLED 'gg-core-package.json'
-          $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-          foreach ($f in $manifest.files) {
-            if ($f.path -match '^[A-Za-z0-9._-]+\.dll$' -or $f.path -ceq 'gg-core-cli.exe' -or $f.path -ceq 'gg_core.h') {
-              Copy-Item -LiteralPath (Join-Path $env:GG_INSTALLED $f.path) -Destination $probe
-              if ((Get-FileHash -LiteralPath (Join-Path $probe $f.path)).Hash.ToLowerInvariant() -cne $f.sha256) { throw 'probe runtime changed' }
-            }
-          }
-          $env:GG_PROBE = $probe
-          $env:GG_MANIFEST_FILE = $manifestPath
+          $env:GG_MANIFEST_FILE = Join-Path $env:GG_INSTALLED 'gg-core-package.json'
           @'
+          import hashlib
+          import json
           import os
-          import sys
           from pathlib import Path
+          import shutil
+          import subprocess
+          import sys
+
+          work = Path(os.environ["GG_WORK"])
+          installed = Path(os.environ["GG_INSTALLED"])
+          manifest = Path(os.environ["GG_MANIFEST_FILE"])
+          manifest_pin = os.environ["MANIFEST_SHA"]
+          model_pin = os.environ["GG_FIXTURE_SHA"]
+          producer = os.environ["PRODUCER_SHA"]
+          binary_pin = "1be1e1694610c0cc800e1dfe5dc6a5f205754085c90fbd5447d517a7ec971fb2"
+          doc = json.loads(manifest.read_bytes())
           sys.path.insert(0, str(Path("scripts/qualification").resolve()))
           from installed_runtime_pin import verify_runtime
-          result = verify_runtime(Path(os.environ["GG_PROBE"]) / "gg-core-cli.exe", os.environ["GG_MANIFEST_FILE"], os.environ["MANIFEST_SHA"], os.environ["PRODUCER_SHA"])
-          print("PROBE_CUSTODY=PASS", len(result["runtime_files"]))
+          from structured_cli_gate import STEPS
+          from history_replay import MODEL_SHA, MODEL_BYTES
+          if MODEL_SHA != model_pin or MODEL_BYTES != 491400032:
+              raise SystemExit("fixture contract mismatch")
+          def digest(path):
+              with path.open("rb") as f:
+                  return hashlib.file_digest(f, "sha256").hexdigest()
+          def stage(name):
+              root = work / name
+              root.mkdir()
+              for entry in doc["files"]:
+                  n = entry["path"]
+                  if n == "gg-core-cli.exe" or n.lower().endswith(".dll"):
+                      if Path(n).name != n:
+                          raise SystemExit("nested runtime entry")
+                      shutil.copyfile(installed / n, root / n)
+              binary = root / "gg-core-cli.exe"
+              verify_runtime(binary, manifest, manifest_pin, producer)
+              if digest(binary) != binary_pin:
+                  raise SystemExit("CLI mismatch")
+              model = root / "models" / "qwen2.5-0.5b-instruct-q4_k_m.gguf"
+              model.parent.mkdir()
+              shutil.copyfile(os.environ["GG_FIXTURE"], model)
+              if model.stat().st_size != MODEL_BYTES or digest(model) != model_pin:
+                  raise SystemExit("staged model mismatch")
+              return root, binary, model
+          def run(name, script, args, verdict_key, expected_keys, expected_values):
+              root, binary, model = stage(name)
+              receipt = work / (name + ".json")
+              common = ["--installed-manifest", str(manifest),
+                        "--installed-manifest-sha256", manifest_pin,
+                        "--receipt", str(receipt)]
+              cmd = [sys.executable, str(Path("scripts/qualification", script).resolve()),
+                     *args(root, binary, model), *common]
+              # No workflow credential or inherited runtime configuration in child.
+              env = {k:v for k,v in os.environ.items()
+                     if not k.upper().startswith(("GG_CORE_", "ACTIONS_", "GITHUB_", "GH_"))
+                     and k.upper() != "CORE_AUTH_TOKEN"}
+              result = subprocess.run(cmd, env=env, timeout=900, capture_output=True, check=False)
+              if not receipt.is_file():
+                  print(name + ": FAIL no receipt; exit=" + str(result.returncode), flush=True)
+                  return False
+              raw = receipt.read_bytes()
+              data = json.loads(raw)
+              # Only authored, redacted receipt fields; never emit captured model output.
+              print(name + " receipt_sha256=" + hashlib.sha256(raw).hexdigest(), flush=True)
+              print(json.dumps(data, sort_keys=True), flush=True)
+              custody = data.get("runtime_custody", {})
+              expected = verify_runtime(binary, manifest, manifest_pin, producer)
+              cells = data.get("checks" if name == "history" else "steps", {})
+              return (result.returncode == 0 and data.get(verdict_key) == "PASS"
+                      and custody == {"custody":"pinned-installed-package", **expected}
+                      and data.get("source" if name == "history" else "source_commit") == producer
+                      and data.get("binary_sha256") == binary_pin
+                      and data.get("model_sha256") == model_pin
+                      and set(cells) == expected_keys and all(expected_values(k,v) for k,v in cells.items())
+                      and digest(model) == model_pin)
+          def history_args(root, binary, model):
+              return ["--binary", str(binary), "--model", str(model), "--binary-sha256",
+                      binary_pin, "--source", producer]
+          def structured_args(root, binary, model):
+              rel = model.relative_to(root).as_posix()
+              # Existing single-model structured gate requires model_b in its shared spec.
+              # It never loads B. The alias is not cross-model evidence.
+              a = {"id":"qa", "path":rel, "sha256":model_pin}
+              spec = {"source_commit":producer, "binary":binary.name, "binary_sha256":binary_pin,
+                      "model_a":a, "model_b":dict(a, id="unused-single-model-alias")}
+              path = root / "spec.json"
+              path.write_text(json.dumps(spec), encoding="utf-8")
+              return ["--spec", str(path)]
+          history_keys = {mode + "-" + case for mode in ("unary","stream")
+                          for case in ("clean","benign-history","quoted-history","spoofed-role","recovery")}
+          def history_value(k,v):
+              return v == ("expected-refusal" if k.endswith(("quoted-history","spoofed-role")) else "generated")
+          outcomes = {}
+          for name, script, args, key, keys, values in (
+              ("history", "history_replay.py", history_args, "status", history_keys, history_value),
+              ("structured", "structured_cli_gate.py", structured_args, "verdict", set(STEPS), lambda k,v:v=="PASS"),
+          ):
+              try:
+                  outcomes[name] = run(name, script, args, key, keys, values)
+              except (OSError, ValueError, subprocess.SubprocessError, KeyError) as exc:
+                  outcomes[name] = False
+                  print(name + ": FAIL " + type(exc).__name__, flush=True)
+              # A timed-out gate may have left a daemon; do not launch another.
+              if not outcomes[name]:
+                  break
+          print("SINGLE_MODEL_OUTCOMES=" + json.dumps(outcomes, sort_keys=True), flush=True)
+          if outcomes != {"history":True, "structured":True}:
+              raise SystemExit("required single-model gate failed or not run")
           '@ | python -
-          if ($LASTEXITCODE -ne 0) { throw 'probe custody failed' }
-          @'
-          LIBRARY gg_core.dll
-          EXPORTS
-              core_classify
-              core_clear_last_error
-              core_config_default
-              core_embed
-              core_embed_batch
-              core_free_classification_result
-              core_free_embedding_result
-              core_get_last_error
-              core_is_alive
-              core_is_ready
-              core_runtime_create
-              core_runtime_destroy
-          '@ | Set-Content -LiteralPath (Join-Path $probe 'probe.def') -Encoding ascii
-          @'
-          #include <windows.h>
-          #include <wchar.h>
-          #include "gg_core.h"
-          _Static_assert(sizeof(void *) == 8, "pointer width");
-          _Static_assert(sizeof(CoreErrorCode) == 4, "error width");
-          _Static_assert(sizeof(CoreConfig) == 40, "config size");
-          _Static_assert(offsetof(CoreConfig, shutdown_timeout_secs) == 32, "config layout");
-          _Static_assert(sizeof(CoreEmbeddingResult) == 24, "embedding size");
-          _Static_assert(offsetof(CoreEmbeddingResult, dimensions) == 16, "embedding layout");
-          _Static_assert(sizeof(CoreClassificationResult) == 32, "classification size");
-          _Static_assert(offsetof(CoreClassificationResult, all_labels) == 16, "classification layout");
-          _Static_assert(sizeof(CoreHealthReport) == 40, "health size");
-          _Static_assert(offsetof(CoreHealthReport, uptime_secs) == 32, "health layout");
-          static int empty_embed(const CoreEmbeddingResult *r) { return r->vectors == 0 && r->count == 0 && r->dimensions == 0; }
-          static int empty_class(const CoreClassificationResult *r) { return r->label == 0 && r->confidence == 0.0f && r->all_labels == 0 && r->label_count == 0; }
-          static int local_module(const wchar_t *name) {
-              wchar_t expected[MAX_PATH], actual[MAX_PATH];
-              HMODULE module = GetModuleHandleW(name);
-              DWORD n = GetFullPathNameW(name, MAX_PATH, expected, NULL);
-              DWORD m = module ? GetModuleFileNameW(module, actual, MAX_PATH) : 0;
-              return n > 0 && n < MAX_PATH && m > 0 && m < MAX_PATH && _wcsicmp(expected, actual) == 0;
-          }
-          #define CHECK(c, n) do { if (!(c)) return n; } while (0)
-          int main(void) {
-              CoreConfig config;
-              CoreRuntime *rt = 0;
-              CoreEmbeddingResult embed;
-              CoreClassificationResult cls;
-              CHECK(local_module(L"gg_core.dll"), 51);
-              CHECK(local_module(L"msvcp140.dll"), 52);
-              CHECK(local_module(L"vcomp140.dll"), 53);
-              CHECK(local_module(L"vcruntime140.dll"), 54);
-              CHECK(local_module(L"vcruntime140_1.dll"), 55);
-              core_config_default(&config);
-              CHECK(config.session_timeout_secs == 3600 && config.max_context_length == 4096 && config.max_queue_depth == 1000 && config.shutdown_timeout_secs == 30, 11);
-              config.auth_token = 0;
-              CHECK(core_runtime_create(&config, &rt) == CoreErrorCode_InvalidConfig && rt == 0, 12);
-              CHECK(core_get_last_error() != 0, 13);
-              core_clear_last_error();
-              CHECK(!core_is_alive(0) && !core_is_ready(0), 14);
-              CHECK(core_embed(0, 0, "fixture", "synthetic", 0, &embed) == CoreErrorCode_NullPointer, 21);
-              CHECK(empty_embed(&embed), 22);
-              core_free_embedding_result(&embed);
-              core_free_embedding_result(&embed);
-              CHECK(empty_embed(&embed), 23);
-              CHECK(core_embed_batch(0, 0, "fixture", 0, 0, 0, &embed) == CoreErrorCode_NullPointer, 24);
-              CHECK(empty_embed(&embed), 25);
-              core_free_embedding_result(&embed);
-              CHECK(core_classify(0, 0, "fixture", "synthetic", 0, &cls) == CoreErrorCode_NullPointer, 31);
-              CHECK(empty_class(&cls), 32);
-              core_free_classification_result(&cls);
-              core_free_classification_result(&cls);
-              CHECK(empty_class(&cls), 33);
-              CHECK(core_embed(0, 0, "fixture", "synthetic", 0, 0) == CoreErrorCode_NullPointer, 41);
-              CHECK(core_classify(0, 0, "fixture", "synthetic", 0, 0) == CoreErrorCode_NullPointer, 42);
-              core_runtime_destroy(0);
-              return 0;
-          }
-          '@ | Set-Content -LiteralPath (Join-Path $probe 'abi_probe.c') -Encoding ascii
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if ($LASTEXITCODE -ne 0 -or -not $vs) { throw 'MSVC not found' }
-          $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
-          $batch = Join-Path $probe 'build.cmd'
-          @(
-            '@echo off',
-            ('call "' + $vcvars + '"'),
-            'if errorlevel 1 exit /b 1',
-            'lib.exe /nologo /machine:x64 /def:probe.def /out:probe.lib',
-            'if errorlevel 1 exit /b 1',
-            'cl.exe /nologo /std:c11 /W4 /WX /TC /c abi_probe.c /Fo:abi_probe.obj',
-            'if errorlevel 1 exit /b 1',
-            'link.exe /nologo /out:abi_probe.exe abi_probe.obj probe.lib',
-            'if errorlevel 1 exit /b 1',
-            'dumpbin.exe /imports abi_probe.exe',
-            'if errorlevel 1 exit /b 1'
-          ) | Set-Content -LiteralPath $batch -Encoding ascii
-          Push-Location $probe
-          try {
-            & cmd.exe /d /c build.cmd
-            if ($LASTEXITCODE -ne 0) { throw 'native consumer build failed' }
-            $p = Start-Process -FilePath (Join-Path $probe 'abi_probe.exe') -WorkingDirectory $probe -PassThru -NoNewWindow
-            if (-not $p.WaitForExit(30000)) { $p.Kill(); throw 'ABI probe timeout' }
-            if ($p.ExitCode -ne 0) { throw "ABI probe failed code=$($p.ExitCode)" }
-            Write-Output 'NATIVE_ABI_REFUSAL_OWNERSHIP=PASS checks=14'
-            Write-Output 'APP_LOCAL_LOADED_MODULE_PATHS=PASS checks=5'
-            foreach ($name in @('abi_probe.c','abi_probe.exe','probe.def','probe.lib')) {
-              Write-Output "$name sha256=$((Get-FileHash -LiteralPath $name).Hash.ToLowerInvariant())"
-            }
-          } finally { Pop-Location }
+          if ($LASTEXITCODE -ne 0) { throw 'real-model gate failed' }
           Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
           Test-GgPackage -Directory $env:GG_INSTALLED -ManifestSha256 $env:MANIFEST_SHA | Out-Null
-      - name: Scoped qualification verdict
-        run: |
-          Write-Output 'PASS hosted Windows retained package, model-free ABI and tool regressions'
-          Write-Output 'NOT PROVEN: clean offline host, complete dynamic loader closure, positive inference, full ABI, cross-platform support, independent acceptance, release'
+          Write-Output 'PASS scoped installed single-Qwen history and structured generation'
+          Write-Output 'NOT PROVEN: original incident causality, multiple model families, cancellation matrix, real adaptive switching, clean offline host, independent acceptance, release'
