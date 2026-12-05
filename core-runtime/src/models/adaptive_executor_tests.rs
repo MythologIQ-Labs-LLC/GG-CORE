@@ -257,3 +257,45 @@ async fn operator_reload_restarts_dwell_in_actual_executor() {
     assert_eq!(rig.lc.get_handle("high").await.map(|h| h.id()), Some(high));
     assert_eq!(rig.limits.current_memory(), 500);
 }
+
+#[tokio::test]
+async fn resident_policy_identity_mismatch_never_switches() {
+    for mismatch in 0..5 {
+        let mut rig = make_rig(&two_tiers(), target(500, &fill('2')));
+        let low = operator_load(&rig.lc, &rig.fake, LOW, "low").await;
+        let mut source = rig.lc.source(low).expect("recorded source");
+        source.artifact_set = Some(binding('a'));
+        match mismatch {
+            0 => source.relative_path = "models/alternate.gguf".into(),
+            1 => source.sha256 = fill('7'),
+            2 => source.backend = ModelBackend::Onnx,
+            3 => {
+                source.artifact_set = Some(binding('5'));
+                rig.ctx.loaded.tier_sets[0] = Some(binding('a'));
+                // Alternate evidence also permits escalation.
+                rig.ctx.loaded.catalog = catalog(
+                    &[
+                        RecordSpec::new('5', 6_000, 100),
+                        RecordSpec::new('a', 9_000, 400),
+                    ],
+                    &rig.ctx.loaded.workload,
+                );
+                rig.ctx.loaded.tier_sets[1] = Some(binding('a'));
+            }
+            4 => rig.ctx.loaded.tier_sets[0] = None,
+            _ => unreachable!(),
+        }
+        assert!(rig.lc.record_source(low, source.clone()).await);
+        let mut state = ExecutorState::new(Instant::now());
+        let outcome = step(&rig, &mut state, 0).await;
+        assert!(
+            matches!(outcome, StepOutcome::Held(Hold::MissingEvidence)),
+            "{outcome:?}"
+        );
+        assert_eq!(rig.lc.get_handle("low").await, Some(low));
+        assert_eq!(rig.lc.source(low), Some(source));
+        assert_eq!(rig.lc.count().await, 1);
+        assert_eq!(rig.limits.current_memory(), 300);
+        assert!(rig.fake.holders.lock().unwrap().is_empty());
+    }
+}
