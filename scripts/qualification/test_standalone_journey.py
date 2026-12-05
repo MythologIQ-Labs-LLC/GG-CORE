@@ -2,6 +2,7 @@
 import json
 import subprocess
 import unittest
+from unittest.mock import Mock, patch
 
 import journey_cli as cli
 import standalone_journey as sj
@@ -54,9 +55,36 @@ class WaitReady(unittest.TestCase):
 
 class Verdict(unittest.TestCase):
     def test_not_run_is_not_pass(self):
-        self.assertEqual(sj.verdict({"a": "PASS", "b": "NOT_RUN:no-onnx-fixture"}), "INCOMPLETE")
-        self.assertEqual(sj.verdict({"a": "PASS", "b": "FAIL:x"}), "FAIL")
-        self.assertEqual(sj.verdict({"a": "PASS"}), "PASS")
+        complete = dict.fromkeys(sj.SEQUENCE, "PASS")
+        self.assertEqual(sj.verdict(complete), "PASS")
+        self.assertEqual(sj.verdict(dict(complete, typed_onnx="NOT_RUN:no-onnx-fixture")), "INCOMPLETE")
+        self.assertEqual(sj.verdict(dict(complete, typed_onnx="FAIL:x")), "FAIL")
+
+    def test_missing_or_extra_steps_are_not_pass(self):
+        complete = dict.fromkeys(sj.SEQUENCE, "PASS")
+        self.assertEqual(sj.verdict({}), "INCOMPLETE")
+        self.assertEqual(sj.verdict({"identity": "PASS"}), "INCOMPLETE")
+        for missing in sj.SEQUENCE:
+            with self.subTest(missing=missing):
+                self.assertEqual(sj.verdict({k: v for k, v in complete.items() if k != missing}), "INCOMPLETE")
+        self.assertEqual(sj.verdict(dict(complete, unexpected="PASS")), "INCOMPLETE")
+        self.assertEqual(sj.verdict({"identity": "FAIL:x"}), "FAIL")
+
+
+class Identity(unittest.TestCase):
+    def test_malformed_or_mismatched_identity_fails(self):
+        j = sj.Journey.__new__(sj.Journey)
+        j.binary, j.env, j.spec = None, {}, {"source_commit": "expected"}
+        for rc, payload in ((0, b"[]"), (0, b"null"), (0, b'{"commit":"wrong"}'),
+                            (1, b'{"commit":"expected"}'), (0, b"not json")):
+            with self.subTest(rc=rc, payload=payload):
+                j.results = {}
+                with patch.object(cli, "invoke", return_value=subprocess.CompletedProcess([], rc, payload, b"")):
+                    j.run("identity", j.identity)
+                self.assertTrue(j.results["identity"].startswith("FAIL:"))
+        with patch.object(cli, "invoke", return_value=subprocess.CompletedProcess([], 0, b'{"commit":"expected"}', b"")):
+            j.run("identity", j.identity)
+        self.assertEqual(j.results["identity"], "PASS")
 
 
 class ClientEnv(unittest.TestCase):
@@ -91,6 +119,18 @@ class Gating(unittest.TestCase):
         cli.require_infer = lambda *a, **k: None
         self.addCleanup(setattr, cli, "require_infer", cli_require)
         return j
+
+    def test_failed_identity_prevents_all_dependent_execution(self):
+        j = self.journey(failing=("identity",))
+        j.serve = Mock(side_effect=AssertionError("unverified producer must not start"))
+        with patch.object(j, "run", wraps=j.run) as run:
+            r = j.run_all()
+        j.serve.assert_not_called()
+        self.assertEqual([call.args[0] for call in run.call_args_list], ["identity"])
+        self.assertEqual(r["identity"], "FAIL:boom")
+        self.assertEqual(set(r), set(sj.SEQUENCE))
+        self.assertTrue(all(r[name] == "NOT_RUN:needs-identity" for name in sj.SEQUENCE[1:]))
+        self.assertEqual(sj.verdict(r), "FAIL")
 
     def test_failed_switch_blocks_dependents_as_not_run(self):
         r = self.journey(failing=("switch",)).run_all()

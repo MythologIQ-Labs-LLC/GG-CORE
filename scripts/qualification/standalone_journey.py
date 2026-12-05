@@ -56,7 +56,7 @@ class Journey:
     def identity(self):
         out = cli.invoke(self.binary, self.env, ["version", "--json"], timeout=15)
         report = json.loads(out.stdout) if out.returncode == 0 else {}
-        if report.get("commit") != self.spec["source_commit"]:
+        if not isinstance(report, dict) or report.get("commit") != self.spec["source_commit"]:
             raise JourneyError("producer-commit-mismatch")
 
     def probes(self):
@@ -162,7 +162,9 @@ class Journey:
                  "drain_refusal": ("switch_from_onnx",)}
         for name in SEQUENCE:
             blocked = [d for d in needs.get(name, ()) if self.results.get(d) != "PASS"]
-            if name != "identity" and self.results.get("ready", "PASS") != "PASS":
+            if name != "identity" and self.results.get("identity") != "PASS":
+                self.results[name] = "NOT_RUN:needs-identity"
+            elif name not in ("identity", "ready") and self.results.get("ready") != "PASS":
                 self.results[name] = "NOT_RUN:daemon-not-ready"
             elif blocked:
                 self.results[name] = "NOT_RUN:needs-" + blocked[0]
@@ -195,6 +197,8 @@ def client_env(temp):
 def verdict(results):
     if any(v.startswith("FAIL") for v in results.values()):
         return "FAIL"
+    if set(results) != set(SEQUENCE):
+        return "INCOMPLETE"
     return "PASS" if all(v == "PASS" for v in results.values()) else "INCOMPLETE"
 
 
