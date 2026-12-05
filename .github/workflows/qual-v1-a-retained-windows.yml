@@ -156,6 +156,8 @@ jobs:
               core_runtime_destroy
           '@ | Set-Content -LiteralPath (Join-Path $probe 'probe.def') -Encoding ascii
           @'
+          #include <windows.h>
+          #include <wchar.h>
           #include "gg_core.h"
           _Static_assert(sizeof(void *) == 8, "pointer width");
           _Static_assert(sizeof(CoreErrorCode) == 4, "error width");
@@ -169,12 +171,24 @@ jobs:
           _Static_assert(offsetof(CoreHealthReport, uptime_secs) == 32, "health layout");
           static int empty_embed(const CoreEmbeddingResult *r) { return r->vectors == 0 && r->count == 0 && r->dimensions == 0; }
           static int empty_class(const CoreClassificationResult *r) { return r->label == 0 && r->confidence == 0.0f && r->all_labels == 0 && r->label_count == 0; }
+          static int local_module(const wchar_t *name) {
+              wchar_t expected[MAX_PATH], actual[MAX_PATH];
+              HMODULE module = GetModuleHandleW(name);
+              DWORD n = GetFullPathNameW(name, MAX_PATH, expected, NULL);
+              DWORD m = module ? GetModuleFileNameW(module, actual, MAX_PATH) : 0;
+              return n > 0 && n < MAX_PATH && m > 0 && m < MAX_PATH && _wcsicmp(expected, actual) == 0;
+          }
           #define CHECK(c, n) do { if (!(c)) return n; } while (0)
           int main(void) {
               CoreConfig config;
               CoreRuntime *rt = 0;
               CoreEmbeddingResult embed;
               CoreClassificationResult cls;
+              CHECK(local_module(L"gg_core.dll"), 51);
+              CHECK(local_module(L"msvcp140.dll"), 52);
+              CHECK(local_module(L"vcomp140.dll"), 53);
+              CHECK(local_module(L"vcruntime140.dll"), 54);
+              CHECK(local_module(L"vcruntime140_1.dll"), 55);
               core_config_default(&config);
               CHECK(config.session_timeout_secs == 3600 && config.max_context_length == 4096 && config.max_queue_depth == 1000 && config.shutdown_timeout_secs == 30, 11);
               config.auth_token = 0;
@@ -225,12 +239,14 @@ jobs:
             if (-not $p.WaitForExit(30000)) { $p.Kill(); throw 'ABI probe timeout' }
             if ($p.ExitCode -ne 0) { throw "ABI probe failed code=$($p.ExitCode)" }
             Write-Output 'NATIVE_ABI_REFUSAL_OWNERSHIP=PASS checks=14'
+            Write-Output 'APP_LOCAL_LOADED_MODULE_PATHS=PASS checks=5'
             foreach ($name in @('abi_probe.c','abi_probe.exe','probe.def','probe.lib')) {
               Write-Output "$name sha256=$((Get-FileHash -LiteralPath $name).Hash.ToLowerInvariant())"
             }
           } finally { Pop-Location }
+          Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
           Test-GgPackage -Directory $env:GG_INSTALLED -ManifestSha256 $env:MANIFEST_SHA | Out-Null
       - name: Scoped qualification verdict
         run: |
           Write-Output 'PASS hosted Windows retained package, model-free ABI and tool regressions'
-          Write-Output 'NOT PROVEN: clean offline host, loaded-module provenance, positive inference, full ABI, cross-platform support, independent acceptance, release'
+          Write-Output 'NOT PROVEN: clean offline host, complete dynamic loader closure, positive inference, full ABI, cross-platform support, independent acceptance, release'
