@@ -32,6 +32,32 @@ function Invoke-Recovery([string]$Root, [string]$Account) {
   [pscustomobject]@{ Code = $LASTEXITCODE; Text = $output -join "`n" }
 }
 
+# Exercise dangerous ACL shapes in memory, never lock the test account out of
+# a real directory. The real filesystem positive and foreign-ACE cases follow.
+function Assert-StateDescriptor([string]$Sddl, [string]$Expected = '') {
+  $descriptor = [System.Security.AccessControl.RawSecurityDescriptor]::new($Sddl)
+  $sid = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-21-100-200-300-1001')
+  $problems = @(Get-GgStateAclProblem -Descriptor $descriptor -Sid $sid)
+  if ($Expected) {
+    if ($problems -notcontains $Expected) { throw "descriptor was not rejected as expected: $Sddl ($problems)" }
+  } elseif ($problems.Count -ne 0) { throw "valid descriptor rejected: $problems" }
+}
+
+$testSid = 'S-1-5-21-100-200-300-1001'
+$validAce = "(A;OICI;FA;;;$testSid)"
+Assert-StateDescriptor "D:P$validAce"
+Assert-StateDescriptor 'D:P' 'expected exactly one state ACE'
+Assert-StateDescriptor 'O:SY' 'missing or null DACL'
+Assert-StateDescriptor "D:$validAce" 'DACL inherits from its parent (must be protected)'
+Assert-StateDescriptor "D:P(D;OICI;FA;;;$testSid)" 'state ACE must allow access'
+Assert-StateDescriptor "D:P(A;OICI;FR;;;$testSid)" 'state ACE must grant FullControl'
+Assert-StateDescriptor "D:P(A;;FA;;;$testSid)" 'state ACE must apply to directory and descendants without restriction'
+Assert-StateDescriptor "D:P(A;OICIIO;FA;;;$testSid)" 'state ACE must apply to directory and descendants without restriction'
+Assert-StateDescriptor "D:P(A;OICIID;FA;;;$testSid)" 'state ACE must apply to directory and descendants without restriction'
+Assert-StateDescriptor "D:P$validAce(A;OICI;FR;;;WD)" 'extra access for S-1-1-0'
+Assert-StateDescriptor "D:P$validAce$validAce" 'expected exactly one state ACE'
+Write-Output 'PACKAGING_ACL_DESCRIPTOR_CASES=11'
+
 $root = Join-Path ([System.IO.Path]::GetTempPath()) ("gg-core-acl-test-" + [guid]::NewGuid())
 $state = Join-Path $root 'state'
 try {

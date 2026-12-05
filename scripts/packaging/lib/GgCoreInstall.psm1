@@ -107,6 +107,46 @@ function Set-GgDataAcl([string]$DataDir, [string]$Account, [string]$AccountRight
 
 <#
 .SYNOPSIS
+  Return diagnostic codes for a state directory DACL that differs from the
+  single inheritable FullControl allow ACE created by the installer/runtime.
+  This is a DACL shape check, not an effective-access or owner/SACL audit.
+#>
+function Get-GgStateAclProblem(
+  [System.Security.AccessControl.RawSecurityDescriptor]$Descriptor,
+  [System.Security.Principal.SecurityIdentifier]$Sid
+) {
+  $flags = $Descriptor.ControlFlags
+  if (-not ($flags -band [System.Security.AccessControl.ControlFlags]::DiscretionaryAclProtected)) {
+    'DACL inherits from its parent (must be protected)'
+  }
+  $dacl = $Descriptor.DiscretionaryAcl
+  if (-not ($flags -band [System.Security.AccessControl.ControlFlags]::DiscretionaryAclPresent) -or $null -eq $dacl) {
+    'missing or null DACL'; return
+  }
+  if ($dacl.Count -ne 1) { 'expected exactly one state ACE' }
+  $expectedFlags = [System.Security.AccessControl.AceFlags]::ContainerInherit -bor
+    [System.Security.AccessControl.AceFlags]::ObjectInherit
+  foreach ($ace in $dacl) {
+    if ($ace -isnot [System.Security.AccessControl.CommonAce] -or $ace.IsCallback) {
+      'unsupported state ACE'; continue
+    }
+    if (-not $Sid.Equals($ace.SecurityIdentifier)) {
+      "extra access for $($ace.SecurityIdentifier.Value)"; continue
+    }
+    if ($ace.AceQualifier -ne [System.Security.AccessControl.AceQualifier]::AccessAllowed) {
+      'state ACE must allow access'
+    }
+    if ($ace.AccessMask -ne [int][System.Security.AccessControl.FileSystemRights]::FullControl) {
+      'state ACE must grant FullControl'
+    }
+    if ($ace.AceFlags -ne $expectedFlags) {
+      'state ACE must apply to directory and descendants without restriction'
+    }
+  }
+}
+
+<#
+.SYNOPSIS
   '' when $Path carries a valid Authenticode signature whose signer common
   name is exactly 'MythologIQ Labs, LLC'; otherwise the reason it does not.
 #>
@@ -139,4 +179,4 @@ function Get-GgReleaseSignatureProblem([string]$Directory) {
 }
 
 Export-ModuleMember -Function Get-GgPointer, Set-GgPointer, Write-GgLauncher, Resolve-GgAccount,
-  Set-GgDataAcl, Get-GgSignatureProblem, Get-GgReleaseSignatureProblem
+  Set-GgDataAcl, Get-GgStateAclProblem, Get-GgSignatureProblem, Get-GgReleaseSignatureProblem

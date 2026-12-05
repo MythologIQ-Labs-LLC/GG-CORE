@@ -4,8 +4,9 @@
   Operator recovery for a stopped GG-CORE daemon (Windows).
 .DESCRIPTION
   Always reports whether <DataDir>\state is a real directory with a
-  protected DACL granting only -ServiceAccount (what the daemon creates for
-  its switch journal).
+  protected DACL with exactly one inheritable FullControl allow ACE for
+  -ServiceAccount (what the daemon creates for its switch journal). This is
+  a DACL shape check, not an effective-access or owner/SACL audit.
   -VerifyModels (read-only) refuses reparse points under models\ and
   tokenizers\ and checks every model that has a sibling <file>.manifest.json
   (or legacy manifest.json) against its sha256 and size_bytes.
@@ -46,12 +47,11 @@ function Test-StateDir {
     $acl = $item.GetAccessControl()
   }
   $sid = (Resolve-GgAccount $ServiceAccount).Translate([System.Security.Principal.SecurityIdentifier])
-  if (-not $acl.AreAccessRulesProtected) { Write-Problem 'state: FAIL DACL inherits from its parent (must be protected)' }
-  $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
-  foreach ($rule in $rules) {
-    if ($rule.IdentityReference -ne $sid) { Write-Problem "state: FAIL extra access for $($rule.IdentityReference.Value)" }
+  $descriptor = [System.Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+  foreach ($problem in (Get-GgStateAclProblem -Descriptor $descriptor -Sid $sid)) {
+    Write-Problem "state: FAIL $problem"
   }
-  Write-Output "state: $state checked against $ServiceAccount ($($rules.Count) rule(s))"
+  Write-Output "state: $state checked against $ServiceAccount"
 }
 
 function Get-ModelManifest([System.IO.FileInfo]$File) {
