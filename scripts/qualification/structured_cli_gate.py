@@ -13,7 +13,7 @@ import tempfile
 
 import journey_cli as cli
 from journey_spec import verify_spec
-from standalone_journey import Journey, client_env, verdict
+from standalone_journey import Journey, client_env
 
 SCHEMA = {"type": "object", "properties": {"color": {"type": "string", "enum": ["blue"]}},
           "required": ["color"], "additionalProperties": False}
@@ -120,7 +120,7 @@ def gate_verdict(results):
         return "FAIL"
     if set(results) != set(STEPS):
         return "INCOMPLETE"
-    return verdict(results)
+    return "PASS" if all(value == "PASS" for value in results.values()) else "INCOMPLETE"
 
 
 def main(argv=None):
