@@ -2,6 +2,68 @@
 //!
 //! Each output variant maps to a specific inference capability.
 
+use std::collections::BTreeSet;
+
+const MAX_EMBEDDING_DIM: usize = 16_384;
+const MAX_CLASS_LABELS: usize = 2_048;
+const MAX_CLASS_LABEL_BYTES: usize = 256;
+
+pub(crate) fn valid_embedding(vector: &[f32], dimensions: usize) -> bool {
+    (1..=MAX_EMBEDDING_DIM).contains(&dimensions)
+        && vector.len() == dimensions
+        && vector.iter().all(|value| value.is_finite())
+}
+
+/// Shared producer/consumer invariant: unique bounded labels, valid scores,
+/// and a predicted label with the maximum score. Ties are permitted.
+pub(crate) fn valid_classification<'a>(
+    label: &str,
+    confidence: f32,
+    scores: impl ExactSizeIterator<Item = (&'a str, f32)>,
+) -> bool {
+    if !(1..=MAX_CLASS_LABELS).contains(&scores.len())
+        || !valid_label(label)
+        || !valid_score(confidence)
+    {
+        return false;
+    }
+    let mut seen = BTreeSet::new();
+    let mut top_found = false;
+    for (candidate, score) in scores {
+        if !valid_label(candidate)
+            || !valid_score(score)
+            || score > confidence
+            || !seen.insert(candidate)
+        {
+            return false;
+        }
+        if candidate == label {
+            top_found = score == confidence;
+        }
+    }
+    top_found
+}
+
+fn valid_label(label: &str) -> bool {
+    !label.is_empty() && label.len() <= MAX_CLASS_LABEL_BYTES
+}
+
+fn valid_score(score: f32) -> bool {
+    score.is_finite() && (0.0..=1.0).contains(&score)
+}
+
+impl ClassificationResult {
+    pub(crate) fn has_valid_scores(&self) -> bool {
+        valid_classification(
+            &self.label,
+            self.confidence,
+            self.all_labels
+                .iter()
+                .map(|(label, score)| (label.as_str(), *score)),
+        )
+    }
+}
+
 /// Output variants for inference operations.
 #[derive(Debug, Clone)]
 pub enum InferenceOutput {
