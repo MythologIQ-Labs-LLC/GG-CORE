@@ -1,20 +1,20 @@
 # Proposed one-allocation isolated qualification; requires explicit owner dispatch authorization. Never merge this harness.
-name: Qualification - v1 targeted Linux (353d880-adaptive-delivery)
+name: Qualification - v1 targeted Linux (159f29c-adaptive-delivery)
 
 on:
   push:
     branches:
-      - qual/v1-linux-353d880-adaptive-delivery
+      - qual/v1-linux-159f29c-adaptive-delivery
 
 permissions:
   contents: read
 
 concurrency:
-  group: qual-v1-linux-353d880-adaptive-delivery
+  group: qual-v1-linux-159f29c-adaptive-delivery
   cancel-in-progress: false
 
 env:
-  SOURCE_SHA: 353d88061b4a473371fe05d77d882492187e9178
+  SOURCE_SHA: 159f29c2901ca94fc27f4d1c4685dae2513ca5f4
   RUST_TOOLCHAIN: 1.99.1
   FEATURES: onnx,gguf,ffi
   CARGO_TERM_COLOR: never
@@ -229,7 +229,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: qual-v1-linux-353d880-adaptive-delivery-logs
+          name: qual-v1-linux-159f29c-adaptive-delivery-logs
           path: logs/
           retention-days: 90
           if-no-files-found: error
