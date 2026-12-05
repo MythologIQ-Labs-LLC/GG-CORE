@@ -115,17 +115,18 @@ function Get-GgStateAclProblem(
   [System.Security.AccessControl.RawSecurityDescriptor]$Descriptor,
   [System.Security.Principal.SecurityIdentifier]$Sid
 ) {
-  $flags = $Descriptor.ControlFlags
-  if (-not ($flags -band [System.Security.AccessControl.ControlFlags]::DiscretionaryAclProtected)) {
+  $flags = [int]$Descriptor.ControlFlags
+  if (-not ($flags -band [int][System.Security.AccessControl.ControlFlags]::DiscretionaryAclProtected)) {
     'DACL inherits from its parent (must be protected)'
   }
   $dacl = $Descriptor.DiscretionaryAcl
-  if (-not ($flags -band [System.Security.AccessControl.ControlFlags]::DiscretionaryAclPresent) -or $null -eq $dacl) {
+  if (-not ($flags -band [int][System.Security.AccessControl.ControlFlags]::DiscretionaryAclPresent) -or $null -eq $dacl) {
     'missing or null DACL'; return
   }
   if ($dacl.Count -ne 1) { 'expected exactly one state ACE' }
-  $expectedFlags = [System.Security.AccessControl.AceFlags]::ContainerInherit -bor
-    [System.Security.AccessControl.AceFlags]::ObjectInherit
+  # AceFlags is byte-backed; Windows PowerShell 5.1 cannot reliably apply
+  # bitwise operators directly to that enum. Compare integral masks instead.
+  $expectedFlags = ([int][System.Security.AccessControl.AceFlags]::ContainerInherit) -bor ([int][System.Security.AccessControl.AceFlags]::ObjectInherit)
   foreach ($ace in $dacl) {
     if ($ace -isnot [System.Security.AccessControl.CommonAce] -or $ace.IsCallback) {
       'unsupported state ACE'; continue
@@ -139,7 +140,7 @@ function Get-GgStateAclProblem(
     if ($ace.AccessMask -ne [int][System.Security.AccessControl.FileSystemRights]::FullControl) {
       'state ACE must grant FullControl'
     }
-    if ($ace.AceFlags -ne $expectedFlags) {
+    if ([int]$ace.AceFlags -ne $expectedFlags) {
       'state ACE must apply to directory and descendants without restriction'
     }
   }
