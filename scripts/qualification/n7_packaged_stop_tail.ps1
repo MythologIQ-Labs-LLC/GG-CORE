@@ -346,7 +346,7 @@ foreach ($pair in $Daemons) {
             @{ path = $_.path; sha256 = (Get-GgSha256 (Join-Path $root $_.path)); size = $_.size }
         })
     }
-    Rec @{ kind = 'identity'; label = $label; exe = $exe; exe_sha256 = (Get-FileHash "$root\gg-core-cli.exe").Hash.ToLower(); model_sha256 = $sha; custody = $custody; manifest_sha256 = $ManifestSha256; producer = $producer; runtime_files = $stagedRuntime }
+    Rec @{ kind = 'identity'; label = $label; exe = $exe; exe_sha256 = (Get-FileHash "$root\gg-core-cli.exe").Hash.ToLower(); model_sha256 = $sha; custody = $custody; manifest_sha256 = $ManifestSha256; producer = $producer; runtime_files = $stagedRuntime; trace_enabled = ($TraceLabels -contains $label) }
     $staged += , @($label, $root)
 }
 foreach ($ctx in $Contexts) { foreach ($t in $Threads) {

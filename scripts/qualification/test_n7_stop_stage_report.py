@@ -100,6 +100,75 @@ class Gate(unittest.TestCase):
             for j, tag in enumerate((TAG_OFF, TAG_ON))
         ]
 
+    def installed_case(self, mutation=None):
+        rows, events = evidence()
+        rows += self.stream_rows()
+        files = [{"path": name, "sha256": "a" * 64, "size": 123}
+                 for name in ("gg-core-cli.exe", "gg_core.dll", "msvcp140.dll",
+                              "vcomp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")]
+        doc = {"schema": "gg-core-offline-package/v1", "name": "GG-CORE",
+               "target": "windows-x86_64", "commit": "b" * 40, "files": files}
+        raw = json.dumps(doc).encode()
+        digest = gate.hashlib.sha256(raw).hexdigest()
+        for label in ("newoff", "newon"):
+            rows.append({"kind": "identity", "label": label,
+                         "custody": "pinned-installed-package",
+                         "manifest_sha256": digest, "producer": doc["commit"],
+                         "model_sha256": gate.APPROVED_MODEL_SHA,
+                         "exe_sha256": "a" * 64, "trace_enabled": label == "newon",
+                         "runtime_files": [dict(entry) for entry in files]})
+        with tempfile.TemporaryDirectory() as d:
+            manifest = pathlib.Path(d) / "manifest.json"
+            manifest.write_bytes(raw)
+            args = ["--installed-manifest", f"newoff={digest}={manifest}",
+                    "--installed-manifest", f"newon={digest}={manifest}"]
+            if mutation:
+                mutation(rows, args, manifest)
+            return run(rows, events, args)
+
+    def test_installed_identity_positive_control_requires_stream(self):
+        code, detail = self.installed_case()
+        self.assertEqual(code, 0, detail)
+        self.assertIn("PINNED INSTALLED RECEIPTS", detail)
+        self.assertIn("PASS R8", detail)
+
+    def test_installed_identity_mutations_fail_closed(self):
+        def identity(rows):
+            return next(row for row in rows if row["kind"] == "identity")
+        mutations = (
+            lambda rows, args, path: rows.remove(identity(rows)),
+            lambda rows, args, path: rows.append(dict(identity(rows))),
+            lambda rows, args, path: identity(rows).update(custody="historical-unpinned"),
+            lambda rows, args, path: identity(rows).update(producer="c" * 40),
+            lambda rows, args, path: identity(rows).update(exe_sha256="c" * 64),
+            lambda rows, args, path: identity(rows).update(model_sha256="c" * 64),
+            lambda rows, args, path: identity(rows).update(trace_enabled=True),
+            lambda rows, args, path: identity(rows)["runtime_files"].pop(),
+            lambda rows, args, path: identity(rows)["runtime_files"][0].update(sha256="c" * 64),
+            lambda rows, args, path: identity(rows)["runtime_files"][0].update(size=True),
+            lambda rows, args, path: identity(rows)["runtime_files"].append(
+                dict(identity(rows)["runtime_files"][0])),
+            lambda rows, args, path: args.__delitem__(slice(2, 4)),
+            lambda rows, args, path: path.write_bytes(b"{}"),
+        )
+        for index, mutate in enumerate(mutations):
+            with self.subTest(index=index):
+                code, detail = self.installed_case(mutate)
+                self.assertEqual(code, 2, detail)
+
+    def test_installed_missing_stream_cannot_pass(self):
+        code, detail = self.installed_case(
+            lambda rows, args, path: rows.remove(next(
+                row for row in rows if row["kind"] == "streamCancel")))
+        self.assertEqual(code, 1, detail)
+        self.assertIn("FAIL R8", detail)
+
+    def test_historical_output_explicitly_not_installed_acceptance(self):
+        rows, events = evidence()
+        code, detail = run(rows, events)
+        self.assertEqual(code, 0, detail)
+        self.assertIn("HISTORICAL/DIAGNOSTIC ONLY", detail)
+
     def test_r8_active_stream_receipts_pass_only_when_required(self):
         rows, events = evidence()
         code, detail = run(rows + self.stream_rows(), events, ["--require-stream"])
