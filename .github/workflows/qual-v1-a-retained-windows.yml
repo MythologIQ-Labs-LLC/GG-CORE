@@ -1,13 +1,13 @@
 # Isolated pinned single-model hosted qualification; do not merge or release.
-name: Qualification - Campaign A retained Windows real model
+name: Qualification - Campaign A retained Windows typed ONNX
 on:
   push:
-    branches: [qual/v1-a-retained-windows-real-model]
+    branches: [qual/v1-a-retained-windows-onnx]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: qual-v1-a-retained-windows-real-model
+  group: qual-v1-a-retained-windows-onnx
   cancel-in-progress: false
 env:
   TOOLING_SHA: 1828e40e8a0c7a144030785539cb76f4cb14fcc3
@@ -19,7 +19,7 @@ env:
 jobs:
   retained-package:
     runs-on: windows-2025
-    timeout-minutes: 35
+    timeout-minutes: 25
     defaults:
       run:
         shell: pwsh
@@ -113,20 +113,62 @@ jobs:
           foreach ($feature in @('gguf','onnx','ffi','advanced')) { if ($id.features -cnotcontains $feature) { throw "missing $feature" } }
           "GG_INSTALLED=$installed" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           Write-Output "INSTALLED_IDENTITY=PASS producer=$env:PRODUCER_SHA manifest=$env:MANIFEST_SHA"
-      - name: Acquire only the previously approved release fixture
+      - name: Acquire exact previously approved ONNX fixture data
+        working-directory: src
         run: |
           $ErrorActionPreference = 'Stop'
-          $fixture = Join-Path $env:GG_WORK 'qwen2.5-0.5b-instruct-q4_k_m.gguf'
-          if (Test-Path $fixture) { throw 'fixture already exists' }
-          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 300 --max-filesize 491400032 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf' -o $fixture
-          if ($LASTEXITCODE -ne 0) { throw 'approved fixture download failed' }
-          if ((Get-Item -LiteralPath $fixture).Length -ne 491400032) { throw 'fixture size mismatch' }
-          $sha = '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db'
-          if ((Get-FileHash -LiteralPath $fixture).Hash.ToLowerInvariant() -cne $sha) { throw 'fixture hash mismatch' }
-          "GG_FIXTURE=$fixture" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-          "GG_FIXTURE_SHA=$sha" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Output "APPROVED_FIXTURE=PASS bytes=491400032 sha256=$sha"
-      - name: Execute separate installed history and structured generation gates
+          @'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          work = Path(os.environ["GG_WORK"])
+          root = work / "onnx-inputs"
+          root.mkdir()
+          fixtures = {
+              "embedding": {
+                  "id": "minilm", "repo": "Xenova/all-MiniLM-L6-v2",
+                  "revision": "08a308f628bc9d6774b7922f319eb1b65afa1a82",
+                  "model": ("onnx/model.onnx", 90387606, "759c3cd2b7fe7e93933ad23c4c9181b7396442a2ed746ec7c1d46192c469c46e"),
+                  "tokenizer": ("tokenizer.json", 711661, "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"),
+                  "blob": "c17ed520ed8438736732a54957a69306b8822215",
+              },
+              "classification": {
+                  "id": "distilbert-sst2", "repo": "distilbert/distilbert-base-uncased-finetuned-sst-2-english",
+                  "revision": "4643665f84c6760e3cbf6adaace6c398592270af",
+                  "model": ("onnx/model.onnx", 267955711, "252cf7048af94a1599019fef35961b2bd3d6db13df0b0a4b032b92baeae31939"),
+                  "tokenizer": ("onnx/tokenizer.json", 711396, "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"),
+                  "blob": "688882a79f44442ddc1f60d70334a7ff5df0fb47",
+              },
+          }
+          def sha(path):
+              with path.open("rb") as f:
+                  return hashlib.file_digest(f, "sha256").hexdigest()
+          for task, info in fixtures.items():
+              dest = root / info["id"]
+              dest.mkdir()
+              for kind in ("model", "tokenizer"):
+                  remote, size, digest = info[kind]
+                  target = dest / ("model.onnx" if kind == "model" else "tokenizer.json")
+                  url = "https://huggingface.co/" + info["repo"] + "/resolve/" + info["revision"] + "/" + remote
+                  subprocess.run(["curl.exe","--fail","--silent","--show-error","--location","--proto","=https",
+                                  "--proto-redir","=https","--max-time","300","--max-filesize",str(size),
+                                  url,"-o",str(target)], check=True, timeout=310)
+                  if target.stat().st_size != size or sha(target) != digest:
+                      raise SystemExit("fixture identity mismatch: " + task + "/" + kind)
+                  if kind == "tokenizer":
+                      raw = target.read_bytes()
+                      git_blob = hashlib.sha1(("blob " + str(len(raw)) + "\0").encode() + raw).hexdigest()
+                      if git_blob != info["blob"]:
+                          raise SystemExit("tokenizer git blob mismatch")
+                  print(task + "/" + kind + " verified bytes=" + str(size) + " sha256=" + digest, flush=True)
+          (root / "provenance.json").write_text(json.dumps(fixtures,sort_keys=True),encoding="utf-8")
+          print("APPROVED_ONNX_INPUTS=PASS files=4",flush=True)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'fixture acquisition failed' }
+      - name: Execute typed ONNX functional acceptance on retained package
         working-directory: src
         run: |
           $ErrorActionPreference = 'Stop'
@@ -143,106 +185,85 @@ jobs:
           work = Path(os.environ["GG_WORK"])
           installed = Path(os.environ["GG_INSTALLED"])
           manifest = Path(os.environ["GG_MANIFEST_FILE"])
-          manifest_pin = os.environ["MANIFEST_SHA"]
-          model_pin = os.environ["GG_FIXTURE_SHA"]
+          pin = os.environ["MANIFEST_SHA"]
           producer = os.environ["PRODUCER_SHA"]
-          binary_pin = "1be1e1694610c0cc800e1dfe5dc6a5f205754085c90fbd5447d517a7ec971fb2"
-          doc = json.loads(manifest.read_bytes())
-          sys.path.insert(0, str(Path("scripts/qualification").resolve()))
+          cli_pin = "1be1e1694610c0cc800e1dfe5dc6a5f205754085c90fbd5447d517a7ec971fb2"
+          inputs = work / "onnx-inputs"
+          provenance = json.loads((inputs / "provenance.json").read_text(encoding="utf-8"))
+          root = work / "typed-stage"
+          root.mkdir()
+          sys.path.insert(0,str(Path("scripts/qualification").resolve()))
           from installed_runtime_pin import verify_runtime
-          from structured_cli_gate import STEPS
-          from history_replay import MODEL_SHA, MODEL_BYTES
-          if MODEL_SHA != model_pin or MODEL_BYTES != 491400032:
-              raise SystemExit("fixture contract mismatch")
-          def digest(path):
+          def sha(path):
               with path.open("rb") as f:
-                  return hashlib.file_digest(f, "sha256").hexdigest()
-          def stage(name):
-              root = work / name
-              root.mkdir()
-              for entry in doc["files"]:
-                  n = entry["path"]
-                  if n == "gg-core-cli.exe" or n.lower().endswith(".dll"):
-                      if Path(n).name != n:
-                          raise SystemExit("nested runtime entry")
-                      shutil.copyfile(installed / n, root / n)
-              binary = root / "gg-core-cli.exe"
-              verify_runtime(binary, manifest, manifest_pin, producer)
-              if digest(binary) != binary_pin:
-                  raise SystemExit("CLI mismatch")
-              model = root / "models" / "qwen2.5-0.5b-instruct-q4_k_m.gguf"
-              model.parent.mkdir()
-              shutil.copyfile(os.environ["GG_FIXTURE"], model)
-              if model.stat().st_size != MODEL_BYTES or digest(model) != model_pin:
-                  raise SystemExit("staged model mismatch")
-              return root, binary, model
-          def run(name, script, args, verdict_key, expected_keys, expected_values):
-              root, binary, model = stage(name)
-              receipt = work / (name + ".json")
-              common = ["--installed-manifest", str(manifest),
-                        "--installed-manifest-sha256", manifest_pin,
-                        "--receipt", str(receipt)]
-              cmd = [sys.executable, str(Path("scripts/qualification", script).resolve()),
-                     *args(root, binary, model), *common]
-              # No workflow credential or inherited runtime configuration in child.
-              env = {k:v for k,v in os.environ.items()
-                     if not k.upper().startswith(("GG_CORE_", "ACTIONS_", "GITHUB_", "GH_"))
-                     and k.upper() != "CORE_AUTH_TOKEN"}
-              result = subprocess.run(cmd, env=env, timeout=900, capture_output=True, check=False)
-              if not receipt.is_file():
-                  print(name + ": FAIL no receipt; exit=" + str(result.returncode), flush=True)
-                  return False
-              raw = receipt.read_bytes()
-              data = json.loads(raw)
-              # Only authored, redacted receipt fields; never emit captured model output.
-              print(name + " receipt_sha256=" + hashlib.sha256(raw).hexdigest(), flush=True)
-              print(json.dumps(data, sort_keys=True), flush=True)
-              custody = data.get("runtime_custody", {})
-              expected = verify_runtime(binary, manifest, manifest_pin, producer)
-              cells = data.get("checks" if name == "history" else "steps", {})
-              return (result.returncode == 0 and data.get(verdict_key) == "PASS"
-                      and custody == {"custody":"pinned-installed-package", **expected}
-                      and data.get("source" if name == "history" else "source_commit") == producer
-                      and data.get("binary_sha256") == binary_pin
-                      and data.get("model_sha256") == model_pin
-                      and set(cells) == expected_keys and all(expected_values(k,v) for k,v in cells.items())
-                      and digest(model) == model_pin)
-          def history_args(root, binary, model):
-              return ["--binary", str(binary), "--model", str(model), "--binary-sha256",
-                      binary_pin, "--source", producer]
-          def structured_args(root, binary, model):
-              rel = model.relative_to(root).as_posix()
-              # Existing single-model structured gate requires model_b in its shared spec.
-              # It never loads B. The alias is not cross-model evidence.
-              a = {"id":"qa", "path":rel, "sha256":model_pin}
-              spec = {"source_commit":producer, "binary":binary.name, "binary_sha256":binary_pin,
-                      "model_a":a, "model_b":dict(a, id="unused-single-model-alias")}
-              path = root / "spec.json"
-              path.write_text(json.dumps(spec), encoding="utf-8")
-              return ["--spec", str(path)]
-          history_keys = {mode + "-" + case for mode in ("unary","stream")
-                          for case in ("clean","benign-history","quoted-history","spoofed-role","recovery")}
-          def history_value(k,v):
-              return v == ("expected-refusal" if k.endswith(("quoted-history","spoofed-role")) else "generated")
-          outcomes = {}
-          for name, script, args, key, keys, values in (
-              ("history", "history_replay.py", history_args, "status", history_keys, history_value),
-              ("structured", "structured_cli_gate.py", structured_args, "verdict", set(STEPS), lambda k,v:v=="PASS"),
-          ):
-              try:
-                  outcomes[name] = run(name, script, args, key, keys, values)
-              except (OSError, ValueError, subprocess.SubprocessError, KeyError) as exc:
-                  outcomes[name] = False
-                  print(name + ": FAIL " + type(exc).__name__, flush=True)
-              # A timed-out gate may have left a daemon; do not launch another.
-              if not outcomes[name]:
-                  break
-          print("SINGLE_MODEL_OUTCOMES=" + json.dumps(outcomes, sort_keys=True), flush=True)
-          if outcomes != {"history":True, "structured":True}:
-              raise SystemExit("required single-model gate failed or not run")
+                  return hashlib.file_digest(f,"sha256").hexdigest()
+          for entry in json.loads(manifest.read_bytes())["files"]:
+              name = entry["path"]
+              if name == "gg-core-cli.exe" or name.lower().endswith(".dll"):
+                  if Path(name).name != name:
+                      raise SystemExit("nested runtime entry")
+                  shutil.copyfile(installed / name, root / name)
+          binary = root / "gg-core-cli.exe"
+          expected = verify_runtime(binary,manifest,pin,producer)
+          if sha(binary) != cli_pin:
+              raise SystemExit("CLI mismatch")
+          spec = {"source_commit":producer,"binary":binary.name,"binary_sha256":cli_pin}
+          pinned = {}
+          for task, info in provenance.items():
+              model_id = info["id"]
+              dest = root / "models" / model_id
+              dest.mkdir(parents=True)
+              model, tokenizer = dest / "model.onnx", dest / "tokenizer.json"
+              for kind, target in (("model",model),("tokenizer",tokenizer)):
+                  shutil.copyfile(inputs / model_id / target.name,target)
+                  _, size, digest = info[kind]
+                  if target.stat().st_size != size or sha(target) != digest:
+                      raise SystemExit("staged fixture mismatch")
+                  pinned[target] = digest
+              model_manifest = dest / "model.onnx.manifest.json"
+              doc = {"model_id":model_id,"name":info["repo"],"version":"1.0.0",
+                     "architecture":"onnx","license":"Apache-2.0",
+                     "capabilities":["embedding" if task=="embedding" else "text_classification"],
+                     "sha256":info["model"][2],"size_bytes":info["model"][1]}
+              if task=="classification":
+                  doc["labels"]=["NEGATIVE","POSITIVE"]
+              model_manifest.write_bytes((json.dumps(doc,sort_keys=True)+"\n").encode())
+              pinned[model_manifest]=sha(model_manifest)
+              spec[task]={"id":model_id,"revision":info["revision"],"license":"Apache-2.0"}
+              for kind,target in (("model",model),("tokenizer",tokenizer),("manifest",model_manifest)):
+                  spec[task][kind]=target.relative_to(root).as_posix()
+                  spec[task][kind+"_sha256"]=pinned[target]
+              print(task+" generated_manifest_sha256="+pinned[model_manifest],flush=True)
+          spec_path = root / "spec.json"
+          spec_path.write_bytes((json.dumps(spec,sort_keys=True)+"\n").encode())
+          receipt = work / "typed-receipt.json"
+          env = {k:v for k,v in os.environ.items()
+                 if not k.upper().startswith(("GG_CORE_","ACTIONS_","GITHUB_","GH_"))
+                 and k.upper()!="CORE_AUTH_TOKEN"}
+          result = subprocess.run([sys.executable,str(Path("scripts/qualification/typed_onnx_packaged_acceptance.py").resolve()),
+                                   "--stage",str(root),"--spec",str(spec_path),"--receipt",str(receipt),
+                                   "--installed-manifest",str(manifest),"--installed-manifest-sha256",pin],
+                                  env=env,timeout=900,capture_output=True,check=False)
+          if not receipt.is_file():
+              raise SystemExit("typed gate produced no receipt")
+          raw = receipt.read_bytes()
+          data = json.loads(raw)
+          print("typed receipt_sha256="+hashlib.sha256(raw).hexdigest(),flush=True)
+          print(json.dumps(data,sort_keys=True),flush=True)
+          checks={"typed_embedding","similarity_order","typed_classification","wrong_task","wrong_auth","missing_auth"}
+          if (result.returncode!=0 or data.get("status")!="PASS"
+              or data.get("runtime_custody")!={"custody":"pinned-installed-package",**expected}
+              or data.get("source_commit")!=producer or data.get("binary_sha256")!=cli_pin
+              or data.get("platform")!="Windows"
+              or data.get("model_sha256")!={t:spec[t]["model_sha256"] for t in provenance}
+              or set(data.get("checks",{}))!=checks or any(v!="pass" for v in data["checks"].values())):
+              raise SystemExit("typed acceptance failed")
+          if any(sha(p)!=h for p,h in pinned.items()) or verify_runtime(binary,manifest,pin,producer)!=expected:
+              raise SystemExit("post-use fixture/runtime mutation")
+          print("TYPED_ONNX_FUNCTIONAL=PASS checks=6",flush=True)
           '@ | python -
-          if ($LASTEXITCODE -ne 0) { throw 'real-model gate failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'typed ONNX acceptance failed' }
           Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
           Test-GgPackage -Directory $env:GG_INSTALLED -ManifestSha256 $env:MANIFEST_SHA | Out-Null
-          Write-Output 'PASS scoped installed single-Qwen history and structured generation'
-          Write-Output 'NOT PROVEN: original incident causality, multiple model families, cancellation matrix, real adaptive switching, clean offline host, independent acceptance, release'
+          Write-Output 'PASS scoped hosted Windows real typed ONNX functional gate'
+          Write-Output 'NOT PROVEN: clean offline host, cancellation, long-run stress, load/unload or cross-backend switching, full SDK conformance, independent acceptance, release'
