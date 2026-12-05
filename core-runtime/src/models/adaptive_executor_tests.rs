@@ -2,7 +2,7 @@
 //! preparer (model-free). Evidence and identities are synthetic.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -219,4 +219,41 @@ async fn failed_or_substituted_target_rolls_back_to_the_verified_low_tier() {
         assert_eq!(restored.sha256, fill('1'));
         assert_eq!(rig.limits.current_memory(), 300, "only low is charged");
     }
+}
+
+#[tokio::test]
+async fn operator_reload_restarts_dwell_in_actual_executor() {
+    let mut value = two_tiers();
+    value["dwell_ms"] = json!(1_000);
+    let rig = make_rig(&value, target(500, &fill('2')));
+    let original = operator_load(&rig.lc, &rig.fake, LOW, "low").await;
+    let start = Instant::now();
+    let mut state = ExecutorState::new(start);
+    let observed = start + Duration::from_secs(10);
+
+    // First observation starts dwell even when the controller is old.
+    let first = adaptive_step(&rig.ctx, &mut state, 0, observed).await;
+    assert!(matches!(first, StepOutcome::Held(Hold::Dwell)), "{first:?}");
+
+    // The operator replaces the exact instance, without changing its ID.
+    // No intervening empty-resident observation is needed to detect it.
+    rig.lc.unload("low").await.expect("operator unload");
+    assert_eq!(
+        rig.lc.wait_released("low", Duration::from_secs(5)).await,
+        (true, 0)
+    );
+    let replacement = operator_load(&rig.lc, &rig.fake, LOW, "low").await;
+    assert_ne!(original, replacement);
+    let later = observed + Duration::from_secs(10);
+    let held = adaptive_step(&rig.ctx, &mut state, 0, later).await;
+    assert!(matches!(held, StepOutcome::Held(Hold::Dwell)), "{held:?}");
+    assert_eq!(rig.lc.get_handle("low").await, Some(replacement));
+    assert_eq!(rig.limits.current_memory(), 300);
+
+    let after_dwell = later + Duration::from_secs(1);
+    let high = switched(adaptive_step(&rig.ctx, &mut state, 0, after_dwell).await);
+    rig.fake.release(HIGH);
+    assert!(!rig.lc.is_loaded("low").await);
+    assert_eq!(rig.lc.get_handle("high").await.map(|h| h.id()), Some(high));
+    assert_eq!(rig.limits.current_memory(), 500);
 }
