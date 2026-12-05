@@ -240,3 +240,66 @@ fn decide_is_the_explained_decision_without_the_reason() {
     assert_eq!(up.map(|r| r.to_id), Some("mid".to_string()));
     assert!(decide(&case.policy, &state, signals(2), resident("low"), &facts).is_none());
 }
+
+// A controller that has been alive for hours must not treat a freshly
+// operator-loaded model as if it had already satisfied its dwell period.
+#[test]
+fn exact_resident_change_restarts_dwell_without_resetting_attempt_budget() {
+    let mut case = Case::new();
+    case.policy.dwell_ms = 1_000;
+    case.policy.cooldown_ms = 5_000;
+    case.policy.max_switches_per_window = 1;
+    let start = Instant::now();
+    let mut state = AdaptiveState::new(start);
+    let at = start + Duration::from_secs(60);
+    let handle = ModelHandle::new(7);
+    state.observe_resident(Some(handle), at);
+    assert_eq!(held(case.decide_at(&state, 0, at, "low")), Hold::Dwell);
+    let settled = at + Duration::from_secs(1);
+    state.observe_resident(Some(handle), settled);
+    assert!(matches!(
+        case.decide_at(&state, 0, settled, "low"),
+        Decision::Switch { .. }
+    ));
+    state.record_attempt(settled);
+    let replaced = settled + Duration::from_secs(2);
+    let replacement = ModelHandle::new(8);
+    state.observe_resident(Some(replacement), replaced);
+    let evidence: Vec<_> = case.records.iter().map(Some).collect();
+    let decide_replacement = |at| {
+        let who = ResidentView {
+            handle: replacement,
+            ..resident("low")
+        };
+        held(case.decide_with(&evidence, &state, 0, at, who))
+    };
+    assert_eq!(decide_replacement(replaced), Hold::Dwell);
+    assert_eq!(
+        decide_replacement(replaced + Duration::from_secs(1)),
+        Hold::Cooldown
+    );
+    assert_eq!(
+        decide_replacement(replaced + Duration::from_secs(6)),
+        Hold::WindowBudget
+    );
+}
+
+#[test]
+fn missing_or_ambiguous_resident_clears_stale_pressure_and_restarts_dwell() {
+    let now = Instant::now();
+    let mut state = AdaptiveState::new(now);
+    let handle = ModelHandle::new(7);
+    let window = Duration::from_secs(60);
+    state.observe_resident(Some(handle), now);
+    state.defer_downshift(handle, now, window);
+    assert!(state.deferred_for(handle, now, window));
+    state.observe_resident(None, now + Duration::from_secs(1));
+    assert!(!state.deferred_for(handle, now + Duration::from_secs(1), window));
+    let again = now + Duration::from_secs(2);
+    state.observe_resident(Some(handle), again);
+    assert_eq!(state.entered, again);
+    assert!(!state.deferred_for(handle, again, window));
+    state.defer_downshift(handle, again, window);
+    state.observe_resident(Some(ModelHandle::new(8)), again);
+    assert!(!state.deferred_for(handle, again, window));
+}

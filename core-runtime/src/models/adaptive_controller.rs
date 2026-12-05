@@ -24,10 +24,11 @@ use super::transition::ColdSwitchRequest;
 
 const MAX_REMEMBERED_ATTEMPTS: usize = 256;
 
-/// Anti-flap memory: when the current tier was entered, and recent attempts.
+/// Anti-flap memory: exact resident observation, dwell and recent attempts.
 #[derive(Debug, Clone)]
 pub(crate) struct AdaptiveState {
     entered: Instant,
+    observed: Option<ModelHandle>,
     attempts: VecDeque<Instant>,
     deferred: Option<(ModelHandle, Instant)>,
 }
@@ -36,8 +37,22 @@ impl AdaptiveState {
     pub(crate) fn new(now: Instant) -> Self {
         Self {
             entered: now,
+            observed: None,
             attempts: VecDeque::new(),
             deferred: None,
+        }
+    }
+
+    /// Start a fresh dwell on the first observation of an exact model
+    /// instance, including an operator reload of the same logical tier.
+    /// Losing sight of a unique resident invalidates deferred pressure.
+    /// Never clear the attempt history: operator activity cannot reset
+    /// the controller's cooldown or per-window budget.
+    pub(crate) fn observe_resident(&mut self, resident: Option<ModelHandle>, now: Instant) {
+        if self.observed != resident {
+            self.observed = resident;
+            self.entered = now;
+            self.deferred = None;
         }
     }
 
