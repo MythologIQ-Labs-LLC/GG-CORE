@@ -80,7 +80,13 @@ function Set-GgProtectedAcl([string]$Path, $Rules) {
   $acl = New-Object System.Security.AccessControl.DirectorySecurity
   $acl.SetAccessRuleProtection($true, $false)
   foreach ($rule in $Rules) { $acl.AddAccessRule($rule) }
-  (Get-Item -LiteralPath $Path -Force).SetAccessControl($acl)
+  $directory = Get-Item -LiteralPath $Path -Force
+  # .NET Framework exposes an instance method; modern .NET uses extensions.
+  if ($PSVersionTable.PSVersion.Major -ge 6) {
+    [System.IO.FileSystemAclExtensions]::SetAccessControl($directory, $acl)
+  } else {
+    $directory.SetAccessControl($acl)
+  }
 }
 
 <#
@@ -97,6 +103,47 @@ function Set-GgDataAcl([string]$DataDir, [string]$Account, [string]$AccountRight
   Set-GgProtectedAcl $DataDir @((New-GgRule $system 'FullControl'), (New-GgRule $admins 'FullControl'),
     (New-GgRule $svc $AccountRights))
   Set-GgProtectedAcl (Join-Path $DataDir 'state') @((New-GgRule $svc 'FullControl'))
+}
+
+<#
+.SYNOPSIS
+  Return diagnostic codes for a state directory DACL that differs from the
+  single inheritable FullControl allow ACE created by the installer/runtime.
+  This is a DACL shape check, not an effective-access or owner/SACL audit.
+#>
+function Get-GgStateAclProblem(
+  [System.Security.AccessControl.RawSecurityDescriptor]$Descriptor,
+  [System.Security.Principal.SecurityIdentifier]$Sid
+) {
+  $flags = [int]$Descriptor.ControlFlags
+  if (-not ($flags -band [int][System.Security.AccessControl.ControlFlags]::DiscretionaryAclProtected)) {
+    'DACL inherits from its parent (must be protected)'
+  }
+  $dacl = $Descriptor.DiscretionaryAcl
+  if (-not ($flags -band [int][System.Security.AccessControl.ControlFlags]::DiscretionaryAclPresent) -or $null -eq $dacl) {
+    'missing or null DACL'; return
+  }
+  if ($dacl.Count -ne 1) { 'expected exactly one state ACE' }
+  # AceFlags is byte-backed; Windows PowerShell 5.1 cannot reliably apply
+  # bitwise operators directly to that enum. Compare integral masks instead.
+  $expectedFlags = ([int][System.Security.AccessControl.AceFlags]::ContainerInherit) -bor ([int][System.Security.AccessControl.AceFlags]::ObjectInherit)
+  foreach ($ace in $dacl) {
+    if ($ace -isnot [System.Security.AccessControl.CommonAce] -or $ace.IsCallback) {
+      'unsupported state ACE'; continue
+    }
+    if (-not $Sid.Equals($ace.SecurityIdentifier)) {
+      "extra access for $($ace.SecurityIdentifier.Value)"; continue
+    }
+    if ($ace.AceQualifier -ne [System.Security.AccessControl.AceQualifier]::AccessAllowed) {
+      'state ACE must allow access'
+    }
+    if ($ace.AccessMask -ne [int][System.Security.AccessControl.FileSystemRights]::FullControl) {
+      'state ACE must grant FullControl'
+    }
+    if ([int]$ace.AceFlags -ne $expectedFlags) {
+      'state ACE must apply to directory and descendants without restriction'
+    }
+  }
 }
 
 <#
@@ -133,4 +180,4 @@ function Get-GgReleaseSignatureProblem([string]$Directory) {
 }
 
 Export-ModuleMember -Function Get-GgPointer, Set-GgPointer, Write-GgLauncher, Resolve-GgAccount,
-  Set-GgDataAcl, Get-GgSignatureProblem, Get-GgReleaseSignatureProblem
+  Set-GgDataAcl, Get-GgStateAclProblem, Get-GgSignatureProblem, Get-GgReleaseSignatureProblem
