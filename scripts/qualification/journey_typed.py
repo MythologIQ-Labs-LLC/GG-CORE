@@ -5,27 +5,77 @@ stable code. ``journey`` is a ``standalone_journey.Journey``. A missing
 optional fixture is ``NOT_RUN``, never a pass.
 """
 import json
+import math
 import secrets
 
 import journey_cli as cli
 from journey_cli import JourneyError
 
 
+def decode_reply(out, verb):
+    if out.returncode != 0:
+        raise JourneyError(verb + "-refused")
+    try:
+        reply = json.loads(out.stdout)
+    except (ValueError, UnicodeError) as exc:
+        raise JourneyError(verb + "-invalid-json") from exc
+    if not isinstance(reply, dict):
+        raise JourneyError(verb + "-invalid-shape")
+    return reply
+
+
 def typed_reply(journey, verb, model_id, *texts):
     args = [verb, "--model", model_id]
     for text in texts:
         args += ["--text", text]
-    out = cli.invoke(journey.binary, journey.env, args, timeout=180)
-    if out.returncode != 0:
-        raise JourneyError(verb + "-refused")
-    return json.loads(out.stdout)
+    return decode_reply(cli.invoke(journey.binary, journey.env, args, timeout=180), verb)
+
+
+def finite_number(value):
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def validate_embedding(reply, dimensions):
+    vector = reply.get("vector") if isinstance(reply, dict) else None
+    if (not isinstance(reply, dict) or reply.get("kind") != "embedding"
+            or type(dimensions) is not int or dimensions <= 0
+            or type(reply.get("dimensions")) is not int
+            or reply["dimensions"] != dimensions or not isinstance(vector, list)
+            or len(vector) != dimensions or not all(finite_number(v) for v in vector)):
+        raise JourneyError("embedding-shape")
 
 
 def require_embedding(journey, model_id, dimensions):
-    reply = typed_reply(journey, "embed", model_id, "x")
-    vector = reply.get("vector", [])
-    if reply.get("dimensions") != dimensions or len(vector) != dimensions:
-        raise JourneyError("embedding-shape")
+    validate_embedding(typed_reply(journey, "embed", model_id, "x"), dimensions)
+
+
+def validate_classification(reply, expected_labels):
+    if not isinstance(reply, dict) or reply.get("kind") != "classification":
+        raise JourneyError("classification-shape")
+    entries = reply.get("all_labels")
+    if not isinstance(entries, list) or not entries:
+        raise JourneyError("classification-shape")
+    scores = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise JourneyError("classification-shape")
+        label, score = entry.get("label"), entry.get("confidence")
+        if (not isinstance(label, str) or not label or label in scores
+                or not finite_number(score) or not 0 <= score <= 1):
+            raise JourneyError("classification-shape")
+        scores[label] = score
+    if set(scores) != set(expected_labels):
+        raise JourneyError("classification-shape")
+    label, confidence = reply.get("label"), reply.get("confidence")
+    if (not isinstance(label, str) or label not in scores
+            or not finite_number(confidence) or not 0 <= confidence <= 1
+            or confidence != scores[label] or confidence != max(scores.values())):
+        raise JourneyError("classification-top-label")
 
 
 def load(journey, fixture, code):
@@ -48,9 +98,7 @@ def typed_onnx(journey):
     require_embedding(journey, onnx["id"], onnx["dimensions"])
     out = cli.invoke(journey.binary, journey.env, ["embed", "--model", onnx["id"], "--stdin"],
                      timeout=180, stdin_bytes=b"line one\nline two\n")
-    reply = json.loads(out.stdout) if out.returncode == 0 else {}
-    if reply.get("dimensions") != onnx["dimensions"]:
-        raise JourneyError("stdin-embedding-shape")
+    validate_embedding(decode_reply(out, "stdin-embed"), onnx["dimensions"])
     unload(journey, onnx["id"], "onnx")
     return None
 
@@ -61,11 +109,7 @@ def typed_classify(journey):
         return "NOT_RUN:no-classifier-fixture"
     load(journey, clf, "classifier")
     reply = typed_reply(journey, "classify", clf["id"], "This is wonderful.")
-    labels = {item.get("label") for item in reply.get("all_labels", [])}
-    if reply.get("kind") != "classification" or labels != set(clf["labels"]):
-        raise JourneyError("classification-shape")
-    if reply.get("label") not in labels or not 0.0 <= reply.get("confidence", -1) <= 1.0:
-        raise JourneyError("classification-top-label")
+    validate_classification(reply, clf["labels"])
     unload(journey, clf["id"], "classifier")
     return None
 
