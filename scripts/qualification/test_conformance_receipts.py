@@ -142,5 +142,69 @@ class ConformanceReceiptTests(unittest.TestCase):
         self.assertEqual(json.loads(strict.stdout)["status"], "HOLD")
 
 
+    def test_schema_version_and_manifest_platform_are_strict(self):
+        for value in (True, 1.0, "1", None):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "schema_version"):
+                mod.validate_manifest(dict(MANIFEST, schema_version=value))
+        for value in ([], {}, None, True):
+            case = dict(MANIFEST["cases"][0], platform=value)
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "invalid platform"):
+                mod.validate_manifest(dict(MANIFEST, cases=[case]))
+
+    def test_cli_refuses_ambiguous_json_without_receipt(self):
+        case = MANIFEST["cases"][0]
+        item = assertion(case, evidence_ref="synthetic")
+        base = [sys.executable, "-I", str(PATH), "--source-sha", SOURCE]
+        raw = json.dumps(item)
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = Path(tmp, "evidence.json")
+            manifest = Path(tmp, "manifest.json")
+            manifest.write_text(json.dumps(MANIFEST).replace('"schema_version": 1',
+                                                              '"schema_version": 2, "schema_version": 1'))
+            call = subprocess.run(base + ["--manifest", str(manifest)], capture_output=True, text=True)
+            self.assertNotEqual(call.returncode, 0)
+            self.assertEqual(call.stdout, "")
+            self.assertIn("duplicate JSON key", call.stderr)
+            for bad, diagnostic in [
+                (raw.replace('"status": "PASS"', '"status": "FAIL", "status": "PASS"'), "duplicate JSON key"),
+                (raw[:-1] + ', "extra": {"a": 1, "a": 2}}', "duplicate JSON key"),
+                (raw[:-1] + ', "extra": NaN}', "non-JSON numeric constant"),
+                (raw[:-1] + ', "extra": Infinity}', "non-JSON numeric constant"),
+                (raw[:-1] + ', "extra": 1e999}', "non-finite JSON number"),
+            ]:
+                with self.subTest(bad=bad):
+                    evidence.write_text("[" + bad + "]")
+                    call = subprocess.run(base + ["--evidence", str(evidence)], capture_output=True, text=True)
+                    self.assertNotEqual(call.returncode, 0)
+                    self.assertEqual(call.stdout, "")
+                    self.assertIn(diagnostic, call.stderr)
+
+    def test_optional_pass_hashes_are_checked_not_just_echoed(self):
+        item = assertion(MANIFEST["cases"][0], evidence_ref="synthetic")
+        for kind in ("binary", "model"):
+            with tempfile.TemporaryDirectory() as tmp:
+                artifact = Path(tmp, "fixture.bin")
+                artifact.write_bytes(b"synthetic")
+                digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+                for extra in ({kind + "_sha256": digest}, {kind + "_path": str(artifact)},
+                              {kind + "_path": str(artifact), kind + "_sha256": "0" * 64}):
+                    with self.subTest(kind=kind, extra=extra), self.assertRaises(ValueError):
+                        mod.report(MANIFEST, [dict(item, **extra)], SOURCE)
+                good = dict(item, **{kind + "_path": str(artifact), kind + "_sha256": digest})
+                result = mod.report(MANIFEST, [good], SOURCE)
+                self.assertEqual(result["cases"][0][kind + "_sha256"], digest)
+                self.assertFalse(result["evidence_attested"])
+                self.assertFalse(result["release_authorized"])
+
+    def test_non_string_reference_is_refused_for_every_status(self):
+        case = MANIFEST["cases"][0]
+        for status in ("PASS", "FAIL", "NOT_RUN", "UNSUPPORTED"):
+            for key in ("evidence_ref", "model_license_ref", "owner_decision_ref"):
+                item = assertion(case, status=status, evidence_ref="synthetic",
+                                 owner_decision_ref="synthetic decision")
+                item[key] = {"invalid": "reference"}
+                with self.subTest(status=status, key=key), self.assertRaisesRegex(ValueError, "invalid reference"):
+                    mod.report(MANIFEST, [item], SOURCE)
+
 if __name__ == "__main__":
     unittest.main()
