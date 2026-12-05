@@ -9,6 +9,7 @@ out of the redacted receipt. Auth is supplied to children in the environment.
 
 import argparse
 from installed_runtime_pin import add_runtime_args, runtime_receipt
+from onnx_fixture_pin import require_sibling_tokenizer
 import hashlib
 import json
 import math
@@ -133,8 +134,10 @@ def verify_spec(spec, root):
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", entry["id"]) or entry["id"] in ids:
             raise AcceptanceError("invalid-model-id")
         ids.add(entry["id"])
-        for key in ("model", "tokenizer", "manifest"):
-            checked_file(root, entry[key], entry[key + "_sha256"])
+        model = checked_file(root, entry["model"], entry["model_sha256"])
+        tokenizer = checked_file(root, entry["tokenizer"], entry["tokenizer_sha256"])
+        checked_file(root, entry["manifest"], entry["manifest_sha256"])
+        require_sibling_tokenizer(model, tokenizer)
         if not entry.get("revision") or not entry.get("license"):
             raise AcceptanceError("unattributed-model")
     return binary
