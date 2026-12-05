@@ -2,12 +2,12 @@
 name: Qualification - Campaign A retained Windows package
 on:
   push:
-    branches: [qual/v1-a-retained-windows-abi-pathfix]
+    branches: [qual/v1-a-retained-windows-abi-msvc]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: qual-v1-a-retained-windows-abi-pathfix
+  group: qual-v1-a-retained-windows-abi-msvc
   cancel-in-progress: false
 env:
   TOOLING_SHA: 1828e40e8a0c7a144030785539cb76f4cb14fcc3
@@ -226,7 +226,9 @@ jobs:
             'if errorlevel 1 exit /b 1',
             'lib.exe /nologo /machine:x64 /def:probe.def /out:probe.lib',
             'if errorlevel 1 exit /b 1',
-            'cl.exe /nologo /std:c11 /W4 /WX /TC abi_probe.c probe.lib /Fe:abi_probe.exe',
+            'cl.exe /nologo /std:c11 /W4 /WX /TC /c abi_probe.c /Fo:abi_probe.obj',
+            'if errorlevel 1 exit /b 1',
+            'link.exe /nologo /out:abi_probe.exe abi_probe.obj probe.lib',
             'if errorlevel 1 exit /b 1',
             'dumpbin.exe /imports abi_probe.exe',
             'if errorlevel 1 exit /b 1'
