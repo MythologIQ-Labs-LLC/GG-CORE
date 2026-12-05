@@ -40,7 +40,11 @@ function Test-StateDir {
   if (-not $item.PSIsContainer -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
     Write-Problem "state: NOT a real directory: $state"; return
   }
-  $acl = $item.GetAccessControl()
+  if ($PSVersionTable.PSVersion.Major -ge 6) {
+    $acl = [System.IO.FileSystemAclExtensions]::GetAccessControl($item)
+  } else {
+    $acl = $item.GetAccessControl()
+  }
   $sid = (Resolve-GgAccount $ServiceAccount).Translate([System.Security.Principal.SecurityIdentifier])
   if (-not $acl.AreAccessRulesProtected) { Write-Problem 'state: FAIL DACL inherits from its parent (must be protected)' }
   $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])

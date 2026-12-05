@@ -80,7 +80,13 @@ function Set-GgProtectedAcl([string]$Path, $Rules) {
   $acl = New-Object System.Security.AccessControl.DirectorySecurity
   $acl.SetAccessRuleProtection($true, $false)
   foreach ($rule in $Rules) { $acl.AddAccessRule($rule) }
-  (Get-Item -LiteralPath $Path -Force).SetAccessControl($acl)
+  $directory = Get-Item -LiteralPath $Path -Force
+  # .NET Framework exposes an instance method; modern .NET uses extensions.
+  if ($PSVersionTable.PSVersion.Major -ge 6) {
+    [System.IO.FileSystemAclExtensions]::SetAccessControl($directory, $acl)
+  } else {
+    $directory.SetAccessControl($acl)
+  }
 }
 
 <#

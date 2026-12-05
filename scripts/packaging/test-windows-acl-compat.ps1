@@ -1,0 +1,65 @@
+#Requires -Version 5.1
+# Native regression: run under both Windows PowerShell 5.1 and PowerShell 7.
+# Only a fresh disposable directory is modified; no service or daemon is run.
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib\GgCoreInstall.psm1') -Force
+
+function Assert-ExactAcl([string]$Path, [string[]]$Expected, [string]$Owner) {
+  $acl = Get-Acl -LiteralPath $Path
+  if (-not $acl.AreAccessRulesProtected -or $acl.Owner -cne $Owner) {
+    throw 'DACL protection or owner changed'
+  }
+  $rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
+  $actual = @($rules | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique)
+  if (($actual -join ',') -cne (($Expected | Sort-Object -Unique) -join ',')) {
+    throw 'unexpected DACL principals'
+  }
+  foreach ($rule in $rules) {
+    if ($rule.IsInherited -or $rule.AccessControlType -ne 'Allow' -or
+        $rule.FileSystemRights -ne [System.Security.AccessControl.FileSystemRights]::FullControl) {
+      throw 'unexpected DACL rights or inheritance'
+    }
+    if ($rule.InheritanceFlags -ne 'ContainerInherit, ObjectInherit' -or
+        $rule.PropagationFlags -ne 'None') { throw 'unexpected ACE propagation' }
+  }
+}
+
+function Invoke-Recovery([string]$Root, [string]$Account) {
+  $shell = (Get-Process -Id $PID).Path
+  $script = Join-Path $PSScriptRoot 'recover-state.ps1'
+  $output = @(& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -DataDir $Root -ServiceAccount $Account)
+  [pscustomobject]@{ Code = $LASTEXITCODE; Text = $output -join "`n" }
+}
+
+$root = Join-Path ([System.IO.Path]::GetTempPath()) ("gg-core-acl-test-" + [guid]::NewGuid())
+$state = Join-Path $root 'state'
+try {
+  New-Item -ItemType Directory -Path $root | Out-Null
+  New-Item -ItemType Directory -Path $state | Out-Null
+  $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+  $account = $identity.Name
+  $sid = $identity.User.Value
+  $rootOwner = (Get-Acl -LiteralPath $root).Owner
+  $stateOwner = (Get-Acl -LiteralPath $state).Owner
+  Set-GgDataAcl -DataDir $root -Account $account -AccountRights 'FullControl'
+  Assert-ExactAcl $root @('S-1-5-18', 'S-1-5-32-544', $sid) $rootOwner
+  Assert-ExactAcl $state @($sid) $stateOwner
+  $good = Invoke-Recovery $root $account
+  if ($good.Code -ne 0 -or $good.Text -notmatch 'recover-state: no problems found') {
+    throw 'recovery rejected protected owner-only state'
+  }
+  # Red control: grant one foreign principal read access to the empty fixture.
+  $acl = Get-Acl -LiteralPath $state
+  $everyone = New-Object System.Security.Principal.SecurityIdentifier('S-1-1-0')
+  $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($everyone, 'Read', 'Allow')
+  $acl.AddAccessRule($rule)
+  Set-Acl -LiteralPath $state -AclObject $acl
+  $bad = Invoke-Recovery $root $account
+  if ($bad.Code -ne 1 -or $bad.Text -notmatch 'state: FAIL extra access') {
+    throw 'recovery did not reject foreign state ACE'
+  }
+  Write-Output ("PACKAGING_ACL_COMPAT=PASS shell=" + $PSVersionTable.PSVersion)
+} finally {
+  if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+}
