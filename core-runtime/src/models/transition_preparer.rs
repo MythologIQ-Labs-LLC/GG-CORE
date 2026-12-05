@@ -24,7 +24,7 @@ pub(crate) struct TargetFacts {
 
 /// Validates and prepares models for the coordinator (blocking calls).
 pub(crate) trait Preparer: Send + Sync + 'static {
-    /// Path, metadata and backend checks only; reads no model bytes.
+    /// Non-disruptive target checks; pinned wrappers may verify inventory bytes.
     fn preflight(&self, relative_path: &str) -> Result<TargetFacts, ModelOpError>;
 
     /// Load through the canonical path and bind the result to its bytes.

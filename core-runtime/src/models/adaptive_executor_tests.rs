@@ -101,6 +101,10 @@ async fn low_high_low_uses_new_handles_and_returns_budget() {
     assert!(!rig.lc.is_loaded("low").await);
     assert_eq!(rig.lc.get_handle("high").await.map(|h| h.id()), Some(high));
     assert_eq!(rig.limits.current_memory(), 500, "low's budget returned");
+    assert_eq!(
+        rig.lc.source(ModelHandle::new(high)).unwrap().artifact_set,
+        Some(binding('5'))
+    );
     let back = switched(step(&rig, &mut state, 9).await);
     rig.fake.release(LOW);
     assert!(!rig.lc.is_loaded("high").await);

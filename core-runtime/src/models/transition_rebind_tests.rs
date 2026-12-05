@@ -225,3 +225,121 @@ async fn adaptive_target_inventory_refusal_preserves_incumbent() {
     assert_eq!(limits.current_memory(), 400);
     assert!(fake.holders.lock().unwrap().is_empty());
 }
+
+/// Use real inventory verification with a model-free backend. Mutate an
+/// actual ancillary file either before preflight or during target preparation.
+struct InventoryMutation {
+    inner: Arc<Fake>,
+    canonical: CanonicalPreparer,
+    asset: PathBuf,
+    mutate_during_prepare: bool,
+}
+
+impl Preparer for InventoryMutation {
+    fn preflight(&self, path: &str) -> Result<TargetFacts, ModelOpError> {
+        self.inner.preflight(path)
+    }
+
+    fn prepare_sourced(
+        &self,
+        path: &str,
+        id: Option<String>,
+        limits: Option<&ResourceLimits>,
+        expected_sha256: Option<&str>,
+    ) -> Result<(PreparedModel, ModelSource), ModelOpError> {
+        let result = self
+            .inner
+            .prepare_sourced(path, id, limits, expected_sha256)?;
+        if path == "models/b.gguf" && self.mutate_during_prepare {
+            std::fs::write(&self.asset, b"[]").unwrap();
+        }
+        Ok(result)
+    }
+
+    fn rebind_artifact_set(
+        &self,
+        source: &mut ModelSource,
+        binding: &ArtifactSetBinding,
+    ) -> Result<(), String> {
+        self.canonical.rebind_artifact_set(source, binding)
+    }
+}
+
+#[tokio::test]
+async fn adaptive_inventory_mutation_is_refused_or_rolled_back() {
+    for timing in 0..3 {
+        let dir = tempfile::tempdir().unwrap();
+        for sub in ["models", "tokenizers"] {
+            std::fs::create_dir(dir.path().join(sub)).unwrap();
+        }
+        std::fs::write(dir.path().join("models/b.gguf"), b"weights").unwrap();
+        let asset = dir.path().join("tokenizers/t.json");
+        std::fs::write(&asset, b"{}").unwrap();
+        let sha = digest(b"weights");
+        let manifest = serde_json::to_vec(&serde_json::json!({
+            "schema_version": 1,
+            "assets": [
+                { "role": "weights", "path": "models/b.gguf", "size_bytes": 7, "sha256": sha },
+                { "role": "tokenizer", "path": "tokenizers/t.json", "size_bytes": 2, "sha256": digest(b"{}") }
+            ]
+        }))
+        .unwrap();
+        let pin = ArtifactSetBinding {
+            sha256: digest(&manifest),
+            manifest: Arc::from(&manifest[..]),
+        };
+        let (lc, limits) = lifecycle(1_000);
+        let mut b = target(300, &sha);
+        b.held = false;
+        let fake = Fake::with(&[
+            ("models/a.gguf", target(400, "sha-a")),
+            ("models/b.gguf", b),
+        ]);
+        let a = operator_load(&lc, &fake, "models/a.gguf", "a").await;
+        let inner: Arc<dyn Preparer> = Arc::new(InventoryMutation {
+            inner: Arc::clone(&fake),
+            canonical: CanonicalPreparer {
+                loader: Arc::new(ModelLoader::new(dir.path().to_path_buf())),
+                workers: 1,
+            },
+            asset: asset.clone(),
+            mutate_during_prepare: timing == 2,
+        });
+        let prep =
+            adaptive_pinned_preparer(inner, "models/b.gguf".into(), sha.clone(), pin.clone());
+        if timing == 1 {
+            std::fs::write(&asset, b"[]").unwrap();
+        }
+        let req = request("a", a, "models/b.gguf", "b").expecting_target_sha256(sha);
+        let out = run_switch(&lc, prep, req).await;
+        match timing {
+            0 => {
+                assert!(matches!(out, SwitchOutcome::Switched { .. }), "{out:?}");
+                let handle = lc.get_handle("b").await.unwrap();
+                assert_eq!(lc.source(handle).unwrap().artifact_set, Some(pin));
+                assert!(!lc.is_loaded("a").await);
+                assert_eq!(limits.current_memory(), 300);
+            }
+            1 => {
+                assert!(matches!(
+                    out,
+                    SwitchOutcome::Refused(SwitchRefusal::Preflight(_))
+                ));
+                assert_eq!(lc.get_handle("a").await, Some(a));
+                assert!(!lc.is_loaded("b").await);
+                assert_eq!(limits.current_memory(), 400);
+            }
+            2 => {
+                assert!(matches!(out, SwitchOutcome::RolledBack { .. }), "{out:?}");
+                let restored = lc.get_handle("a").await.unwrap();
+                assert_ne!(restored, a);
+                assert_eq!(lc.source(restored).unwrap().sha256, "sha-a");
+                assert!(!lc.is_loaded("b").await);
+                assert_eq!(limits.current_memory(), 400);
+                fake.release("models/a.gguf");
+            }
+            _ => unreachable!(),
+        }
+        assert_eq!(lc.count().await, 1);
+    }
+}
