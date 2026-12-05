@@ -223,3 +223,87 @@ fn rejects_missing_or_unknown_arguments() {
         parse_typed_args(&args(&["--model", "m", "--text", "a", "--timeout-ms", "0"])).is_err()
     );
 }
+
+// The authenticated daemon is not a substitute for checking the caller's
+// requested result contract at the consumer boundary.
+#[test]
+fn typed_reply_shape_is_bound_to_request() {
+    use crate::ipc::protocol_typed::{Embedding, LabelScore};
+
+    let row = Embedding {
+        dimensions: 2,
+        vector: vec![0.6, 0.8],
+    };
+    let single = TypedResult::Embedding(row.clone());
+    let batch = TypedResult::EmbeddingBatch {
+        items: vec![row.clone(), row.clone()],
+    };
+    let classification = TypedResult::Classification {
+        label: "yes".into(),
+        confidence: 0.8,
+        all_labels: vec![LabelScore {
+            label: "yes".into(),
+            confidence: 0.8,
+        }],
+    };
+    assert!(ReplyShape::Embedding.validate(&single).is_ok());
+    assert!(ReplyShape::Batch(2).validate(&batch).is_ok());
+    assert!(ReplyShape::Classification.validate(&classification).is_ok());
+    assert!(ReplyShape::Embedding.validate(&classification).is_err());
+    assert!(ReplyShape::Batch(2).validate(&single).is_err());
+    assert!(ReplyShape::Batch(1).validate(&batch).is_err());
+    assert!(ReplyShape::Classification.validate(&batch).is_err());
+}
+
+#[test]
+fn typed_reply_rejects_bad_numeric_and_batch_shapes() {
+    use crate::ipc::protocol_typed::Embedding;
+
+    for row in [
+        Embedding {
+            dimensions: 0,
+            vector: vec![],
+        },
+        Embedding {
+            dimensions: 2,
+            vector: vec![1.0],
+        },
+        Embedding {
+            dimensions: 1,
+            vector: vec![f32::NAN],
+        },
+    ] {
+        assert!(ReplyShape::Embedding.validate(&TypedResult::Embedding(row)).is_err());
+    }
+    let mixed = TypedResult::EmbeddingBatch {
+        items: vec![
+            Embedding {
+                dimensions: 1,
+                vector: vec![1.0],
+            },
+            Embedding {
+                dimensions: 2,
+                vector: vec![1.0, 0.0],
+            },
+        ],
+    };
+    assert!(ReplyShape::Batch(2).validate(&mixed).is_err());
+}
+
+#[test]
+fn typed_response_cannot_carry_success_and_error_code() {
+    use crate::ipc::protocol::InferenceErrorCode;
+    use crate::ipc::protocol_typed::{Embedding, TypedInferenceResponse};
+
+    let response = TypedInferenceResponse {
+        request_id: RequestId(9),
+        result: Some(TypedResult::Embedding(Embedding {
+            dimensions: 1,
+            vector: vec![1.0],
+        })),
+        error: None,
+        error_code: Some(InferenceErrorCode::UnsupportedTask),
+    };
+    let bytes = encode_message(&IpcMessage::TypedInferenceResponse(response)).unwrap();
+    assert!(decode_typed_reply(&bytes, RequestId(9)).is_err());
+}

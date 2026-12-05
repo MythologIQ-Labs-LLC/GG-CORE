@@ -381,3 +381,48 @@ async fn no_typed_text_generation_or_ner_bypass_is_available() {
         assert!(matches!(err, InferenceError::InvalidParams(_)));
     }
 }
+
+#[test]
+fn classification_requires_unique_labels_and_consistent_top_score() {
+    let InferenceOutput::Classification(good) = classification() else {
+        panic!("expected classifier fixture");
+    };
+    assert!(good.has_valid_scores());
+    let mut bad = good.clone();
+    bad.all_labels.push(("positive".into(), 0.8));
+    assert!(!bad.has_valid_scores());
+    let mut bad = good.clone();
+    bad.label = "missing".into();
+    assert!(!bad.has_valid_scores());
+    let mut bad = good.clone();
+    bad.confidence = 0.7;
+    assert!(!bad.has_valid_scores());
+    let mut bad = good.clone();
+    bad.label = "negative".into();
+    bad.confidence = 0.2;
+    assert!(!bad.has_valid_scores());
+    assert!(validate_typed_output(
+        InferenceCapability::TextClassification,
+        &InferenceInput::Text("a".into()),
+        &InferenceOutput::Classification(bad),
+    ).is_err());
+    let mut tied = good;
+    tied.all_labels[1].1 = 0.8;
+    assert!(tied.has_valid_scores());
+}
+
+#[test]
+fn typed_engine_refuses_mixed_embedding_dimensions() {
+    let input = InferenceInput::TextBatch(vec!["a".into(), "b".into()]);
+    let result = InferenceOutput::EmbeddingBatch(vec![
+        EmbeddingResult {
+            vector: vec![1.0],
+            dimensions: 1,
+        },
+        EmbeddingResult {
+            vector: vec![1.0, 0.0],
+            dimensions: 2,
+        },
+    ]);
+    assert!(validate_typed_output(InferenceCapability::Embedding, &input, &result).is_err());
+}
