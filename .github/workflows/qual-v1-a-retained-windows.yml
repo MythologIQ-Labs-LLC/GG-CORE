@@ -1,13 +1,13 @@
 # Isolated pinned single-model hosted qualification; do not merge or release.
-name: Qualification - Campaign A retained Windows typed ONNX
+name: Qualification - Campaign A standalone installed journey
 on:
   push:
-    branches: [qual/v1-a-retained-windows-onnx]
+    branches: [qual/v1-a-retained-windows-journey]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: qual-v1-a-retained-windows-onnx
+  group: qual-v1-a-retained-windows-journey
   cancel-in-progress: false
 env:
   TOOLING_SHA: 1828e40e8a0c7a144030785539cb76f4cb14fcc3
@@ -19,7 +19,7 @@ env:
 jobs:
   retained-package:
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 45
     defaults:
       run:
         shell: pwsh
@@ -168,7 +168,39 @@ jobs:
           print("APPROVED_ONNX_INPUTS=PASS files=4",flush=True)
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw 'fixture acquisition failed' }
-      - name: Execute typed ONNX functional acceptance on retained package
+      - name: Acquire previously approved distinct GGUF fixtures
+        run: |
+          $ErrorActionPreference = 'Stop'
+          @'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          root = Path(os.environ["GG_WORK"]) / "gguf-inputs"
+          root.mkdir()
+          fixtures = {
+              "model_a": {"id":"qwen","name":"qwen2.5-0.5b-instruct-q4_k_m.gguf",
+                          "url":"https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+                          "size":491400032,"sha256":"74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"},
+              "model_b": {"id":"smol","name":"SmolLM2-1.7B-Instruct-Q4_K_M.gguf",
+                          "url":"https://huggingface.co/bartowski/SmolLM2-1.7B-Instruct-GGUF/resolve/72da00985aa7cb57cd436a6172be99c3bd906d9c/SmolLM2-1.7B-Instruct-Q4_K_M.gguf",
+                          "size":1055609824,"sha256":"77665ea4815999596525c636fbeb56ba8b080b46ae85efef4f0d986a139834d7"},
+          }
+          for key, fixture in fixtures.items():
+              target = root / fixture["name"]
+              subprocess.run(["curl.exe","--fail","--silent","--show-error","--location","--proto","=https",
+                              "--proto-redir","=https","--max-time","600","--max-filesize",str(fixture["size"]),
+                              fixture["url"],"-o",str(target)],check=True,timeout=610)
+              with target.open("rb") as f:
+                  digest = hashlib.file_digest(f,"sha256").hexdigest()
+              if target.stat().st_size != fixture["size"] or digest != fixture["sha256"]:
+                  raise SystemExit("fixture identity mismatch: "+key)
+              print(key+" approved bytes="+str(fixture["size"])+" sha256="+digest,flush=True)
+          (root/"provenance.json").write_text(json.dumps(fixtures,sort_keys=True),encoding="utf-8")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'GGUF fixture acquisition failed' }
+      - name: Execute complete standalone installed operator journey
         working-directory: src
         run: |
           $ErrorActionPreference = 'Stop'
@@ -190,7 +222,7 @@ jobs:
           cli_pin = "1be1e1694610c0cc800e1dfe5dc6a5f205754085c90fbd5447d517a7ec971fb2"
           inputs = work / "onnx-inputs"
           provenance = json.loads((inputs / "provenance.json").read_text(encoding="utf-8"))
-          root = work / "typed-stage"
+          root = work / "journey-stage"
           root.mkdir()
           sys.path.insert(0,str(Path("scripts/qualification").resolve()))
           from installed_runtime_pin import verify_runtime
@@ -234,36 +266,56 @@ jobs:
                   spec[task][kind]=target.relative_to(root).as_posix()
                   spec[task][kind+"_sha256"]=pinned[target]
               print(task+" generated_manifest_sha256="+pinned[model_manifest],flush=True)
+          # Adapt previously verified typed fixture spec into the existing journey schema.
+          for task,key in (("embedding","onnx_embedding"),("classification","onnx_classifier")):
+              info = spec.pop(task)
+              item={"id":info["id"],"path":info["model"],"path_sha256":info["model_sha256"],
+                    "manifest":info["manifest"],"manifest_sha256":info["manifest_sha256"],
+                    "tokenizer":info["tokenizer"],"tokenizer_sha256":info["tokenizer_sha256"]}
+              if task=="embedding":
+                  item["dimensions"]=384
+              else:
+                  item["labels"]=["NEGATIVE","POSITIVE"]
+              spec[key]=item
+          gguf = work / "gguf-inputs"
+          for key,info in json.loads((gguf/"provenance.json").read_text(encoding="utf-8")).items():
+              target=root/"models"/info["name"]
+              shutil.copyfile(gguf/info["name"],target)
+              if target.stat().st_size!=info["size"] or sha(target)!=info["sha256"]:
+                  raise SystemExit("staged GGUF fixture mismatch")
+              pinned[target]=info["sha256"]
+              spec[key]={"id":info["id"],"path":target.relative_to(root).as_posix(),"sha256":info["sha256"]}
+          if spec["model_a"]["sha256"]==spec["model_b"]["sha256"]:
+              raise SystemExit("distinct GGUF fixtures required")
           spec_path = root / "spec.json"
           spec_path.write_bytes((json.dumps(spec,sort_keys=True)+"\n").encode())
-          receipt = work / "typed-receipt.json"
+          receipt = work / "journey-receipt.json"
           env = {k:v for k,v in os.environ.items()
                  if not k.upper().startswith(("GG_CORE_","ACTIONS_","GITHUB_","GH_"))
                  and k.upper()!="CORE_AUTH_TOKEN"}
-          result = subprocess.run([sys.executable,str(Path("scripts/qualification/typed_onnx_packaged_acceptance.py").resolve()),
-                                   "--stage",str(root),"--spec",str(spec_path),"--receipt",str(receipt),
+          result = subprocess.run([sys.executable,str(Path("scripts/qualification/standalone_journey.py").resolve()),
+                                   "--spec",str(spec_path),"--receipt",str(receipt),
                                    "--installed-manifest",str(manifest),"--installed-manifest-sha256",pin],
-                                  env=env,timeout=900,capture_output=True,check=False)
+                                  env=env,timeout=1800,capture_output=True,check=False)
           if not receipt.is_file():
-              raise SystemExit("typed gate produced no receipt")
+              raise SystemExit("journey produced no receipt")
           raw = receipt.read_bytes()
           data = json.loads(raw)
-          print("typed receipt_sha256="+hashlib.sha256(raw).hexdigest(),flush=True)
+          print("journey receipt_sha256="+hashlib.sha256(raw).hexdigest(),flush=True)
           print(json.dumps(data,sort_keys=True),flush=True)
-          checks={"typed_embedding","similarity_order","typed_classification","wrong_task","wrong_auth","missing_auth"}
-          if (result.returncode!=0 or data.get("status")!="PASS"
-              or data.get("runtime_custody")!={"custody":"pinned-installed-package",**expected}
-              or data.get("source_commit")!=producer or data.get("binary_sha256")!=cli_pin
-              or data.get("platform")!="Windows"
-              or data.get("model_sha256")!={t:spec[t]["model_sha256"] for t in provenance}
-              or set(data.get("checks",{}))!=checks or any(v!="pass" for v in data["checks"].values())):
-              raise SystemExit("typed acceptance failed")
+          from standalone_journey import SEQUENCE
           if any(sha(p)!=h for p,h in pinned.items()) or verify_runtime(binary,manifest,pin,producer)!=expected:
               raise SystemExit("post-use fixture/runtime mutation")
-          print("TYPED_ONNX_FUNCTIONAL=PASS checks=6",flush=True)
+          print("JOURNEY_FIXTURES_POST_USE=PASS files="+str(len(pinned)),flush=True)
+          if (result.returncode!=0 or data.get("verdict")!="PASS"
+              or data.get("runtime_custody")!={"custody":"pinned-installed-package",**expected}
+              or data.get("source_commit")!=producer or data.get("binary_sha256")!=cli_pin
+              or set(data.get("steps",{}))!=set(SEQUENCE) or any(v!="PASS" for v in data["steps"].values())):
+              raise SystemExit("standalone installed journey failed or incomplete")
+          print("STANDALONE_INSTALLED_JOURNEY=PASS cells="+str(len(SEQUENCE)),flush=True)
           '@ | python -
-          if ($LASTEXITCODE -ne 0) { throw 'typed ONNX acceptance failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'standalone installed journey failed' }
           Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
           Test-GgPackage -Directory $env:GG_INSTALLED -ManifestSha256 $env:MANIFEST_SHA | Out-Null
-          Write-Output 'PASS scoped hosted Windows real typed ONNX functional gate'
-          Write-Output 'NOT PROVEN: clean offline host, cancellation, long-run stress, load/unload or cross-backend switching, full SDK conformance, independent acceptance, release'
+          Write-Output 'PASS scoped hosted Windows standalone installed journey'
+          Write-Output 'NOT PROVEN: clean offline host, N7 CPU tail/throughput matrix, measured memory reclamation, adaptive policy routing, full SDK conformance, independent acceptance, release'
