@@ -7,6 +7,7 @@ refusal, GGUF->ONNX->GGUF cross-backend switch, S9 drain-timeout refusal. Offlin
 hash-pinned inputs; redacted receipt (codes only). Missing optional fixture = NOT_RUN.
 """
 import argparse
+from installed_runtime_pin import add_runtime_args, runtime_receipt
 import json
 import os
 from pathlib import Path
@@ -119,7 +120,8 @@ class Journey:
         if cli.invoke(self.binary, self.env, args, timeout=600).returncode != 0:
             raise JourneyError("switch-not-loaded")
         cli.wait_ready(self.binary, self.env, self.daemon, [dst["id"]], 120)
-        cli.require_infer(self.binary, self.env, dst["id"], "target-does-not-serve")
+        cli.require_infer(self.binary, self.env, dst["id"], "target-does-not-serve",
+                          chat_template=dst.get("chat_template"))
         if cli.infer(self.binary, self.env, src["id"])[0] == 0:
             raise JourneyError("source-still-served")
 
@@ -207,12 +209,14 @@ def main(argv=None):
     parser.add_argument("--spec", required=True, type=Path)
     parser.add_argument("--receipt", required=True, type=Path)
     parser.add_argument("--daemon-log", type=Path, help="local daemon output (not in receipt)")
+    add_runtime_args(parser)
     args = parser.parse_args(argv)
     spec = json.loads(args.spec.read_text(encoding="utf-8"))
     stage = args.spec.parent.resolve()
     receipt = {"schema": "gg-core-standalone-journey-v1", "source_commit": spec.get("source_commit")}
     try:
         binary = verify_spec(spec, stage)
+        receipt["runtime_custody"] = runtime_receipt(args, binary, spec["source_commit"])
         receipt["binary_sha256"] = spec["binary_sha256"]
         with tempfile.TemporaryDirectory(prefix="ggjourney-") as temp:
             journey = Journey(binary, spec, stage, client_env(temp))

@@ -57,7 +57,7 @@ impl Runtime {
             .inference_engine
             .run_typed_controlled(model_id, &input, capability, &params, &control, max_memory)
             .await?;
-        Ok(self.sanitize_typed(model_id, output))
+        self.sanitize_typed(model_id, output)
     }
 
     /// Scan every input text; any blocked text rejects the whole request.
@@ -112,7 +112,11 @@ impl Runtime {
 
     /// Classification labels are model-produced text: pass them through the
     /// same egress sanitizer as generated text. Other outputs pass through.
-    fn sanitize_typed(&self, model_id: &str, output: InferenceOutput) -> InferenceOutput {
+    fn sanitize_typed(
+        &self,
+        model_id: &str,
+        output: InferenceOutput,
+    ) -> Result<InferenceOutput, InferenceError> {
         match output {
             InferenceOutput::Classification(mut c) => {
                 let mut redactions = 0u64;
@@ -126,9 +130,15 @@ impl Runtime {
                     clean(label);
                 }
                 telemetry::record_output_sanitize(model_id, 0, redactions);
-                InferenceOutput::Classification(c)
+                if !c.has_valid_scores() {
+                    return Err(InferenceError::SecurityRejected(
+                        "classification labels violate the typed contract after sanitization"
+                            .into(),
+                    ));
+                }
+                Ok(InferenceOutput::Classification(c))
             }
-            other => other,
+            other => Ok(other),
         }
     }
 }

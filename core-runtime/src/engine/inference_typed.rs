@@ -5,11 +5,8 @@
 //! request lifecycle. No new public transport is authorized by this module.
 
 use super::{InferenceEngine, InferenceError, InferenceParams};
+use crate::engine::output::valid_embedding;
 use crate::engine::{InferenceCapability, InferenceInput, InferenceOutput, StopControl};
-
-const MAX_EMBEDDING_DIM: usize = 16_384;
-const MAX_CLASS_LABELS: usize = 2_048;
-const MAX_CLASS_LABEL_BYTES: usize = 256;
 
 impl InferenceEngine {
     /// Capabilities of a loaded model, for authenticated capability listing.
@@ -113,11 +110,7 @@ fn validate_task_input(
 }
 
 fn validate_embedding(vector: &[f32], dimensions: usize) -> Result<(), InferenceError> {
-    if dimensions == 0
-        || dimensions > MAX_EMBEDDING_DIM
-        || dimensions != vector.len()
-        || !vector.iter().all(|value| value.is_finite())
-    {
+    if !valid_embedding(vector, dimensions) {
         return Err(InferenceError::ExecutionFailed(
             "embedding result has invalid dimensions or non-finite values".into(),
         ));
@@ -146,7 +139,13 @@ fn validate_typed_output(
                     "embedding batch result count does not match request".into(),
                 ));
             }
+            let dimensions = batch[0].dimensions;
             for item in batch {
+                if item.dimensions != dimensions {
+                    return Err(InferenceError::ExecutionFailed(
+                        "embedding batch contains inconsistent dimensions".into(),
+                    ));
+                }
                 validate_embedding(&item.vector, item.dimensions)?;
             }
             Ok(())
@@ -156,19 +155,7 @@ fn validate_typed_output(
             InferenceInput::Text(_),
             InferenceOutput::Classification(classification),
         ) => {
-            if classification.label.is_empty()
-                || classification.label.len() > MAX_CLASS_LABEL_BYTES
-                || !classification.confidence.is_finite()
-                || !(0.0..=1.0).contains(&classification.confidence)
-                || classification.all_labels.is_empty()
-                || classification.all_labels.len() > MAX_CLASS_LABELS
-                || classification.all_labels.iter().any(|(label, confidence)| {
-                    label.is_empty()
-                        || label.len() > MAX_CLASS_LABEL_BYTES
-                        || !confidence.is_finite()
-                        || !(0.0..=1.0).contains(confidence)
-                })
-            {
+            if !classification.has_valid_scores() {
                 return Err(InferenceError::ExecutionFailed(
                     "classification result contains invalid labels or confidence".into(),
                 ));

@@ -7,6 +7,7 @@ independently unauthenticated: RECORDED_PASS is not verified acceptance.
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 
@@ -21,9 +22,34 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def unique_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        require(key not in obj, "duplicate JSON key")
+        obj[key] = value
+    return obj
+
+
+def finite_float(value):
+    number = float(value)
+    require(math.isfinite(number), "non-finite JSON number")
+    return number
+
+
+def reject_constant(_value):
+    raise ValueError("non-JSON numeric constant")
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"),
+                      object_pairs_hook=unique_object, parse_float=finite_float,
+                      parse_constant=reject_constant)
+
+
 def validate_manifest(manifest):
     require(isinstance(manifest, dict), "manifest must be an object")
-    require(manifest.get("schema_version") == 1, "manifest schema_version must be 1")
+    require(type(manifest.get("schema_version")) is int and manifest["schema_version"] == 1,
+            "manifest schema_version must be integer 1")
     cases = manifest.get("cases")
     require(isinstance(cases, list) and cases, "nonempty cases required")
     seen = set()
@@ -36,7 +62,8 @@ def validate_manifest(manifest):
         require(row.get("interface") in ("embedded_rust", "ipc", "ffi", "python", "cli"),
                 "invalid interface: " + ident)
         require(row.get("tier") in ("source", "installed"), "invalid tier: " + ident)
-        require(row.get("platform") in PLATFORMS, "invalid platform: " + ident)
+        require(isinstance(row.get("platform"), str) and row["platform"] in PLATFORMS,
+                "invalid platform: " + ident)
         flags = row.get("features")
         require(isinstance(flags, list) and all(isinstance(f, str) and f for f in flags),
                 "invalid features: " + ident)
@@ -80,12 +107,17 @@ def report(manifest, submitted, source_sha):
                 "actual platform required: " + ident)
         require(declaration["platform"] in ("any", platform), "wrong platform: " + ident)
         require(item.get("features") == declaration["features"], "feature mismatch: " + ident)
+        for key in ("evidence_ref", "model_license_ref", "owner_decision_ref"):
+            value = item.get(key)
+            require(value is None or isinstance(value, str), "invalid reference: " + key)
         if state == "PASS":
             require(isinstance(item.get("evidence_ref"), str) and item["evidence_ref"].strip(),
                     "PASS needs evidence_ref: " + ident)
-            if declaration["tier"] == "installed":
+            if (declaration["tier"] == "installed" or item.get("binary_path") is not None
+                    or item.get("binary_sha256") is not None):
                 file_hash(item.get("binary_path"), item.get("binary_sha256"), "binary")
-            if declaration["model_required"]:
+            if (declaration["model_required"] or item.get("model_path") is not None
+                    or item.get("model_sha256") is not None):
                 file_hash(item.get("model_path"), item.get("model_sha256"), "model")
                 if declaration["tier"] == "installed":
                     require(isinstance(item.get("model_license_ref"), str)
@@ -136,12 +168,12 @@ def main(argv=None):
     parser.add_argument("--fail-on-incomplete", action="store_true")
     args = parser.parse_args(argv)
     try:
-        manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
-        evidence = json.loads(args.evidence.read_text(encoding="utf-8")) if args.evidence else []
+        manifest = read_json(args.manifest)
+        evidence = read_json(args.evidence) if args.evidence else []
         output = report(manifest, evidence, args.source_sha)
-    except (ValueError, OSError, json.JSONDecodeError) as exc:
+    except (ValueError, OSError, RecursionError) as exc:
         parser.error(str(exc))
-    print(json.dumps(output, indent=2, sort_keys=True))
+    print(json.dumps(output, indent=2, sort_keys=True, allow_nan=False))
     if args.fail_on_incomplete and output["counts"]["RECORDED_PASS"] != len(output["cases"]):
         return 1
     return 0

@@ -103,7 +103,7 @@ fn apply_egress(
     let Some(sec) = security else {
         return result;
     };
-    result.map(|output| match output {
+    result.and_then(|output| match output {
         InferenceOutput::Classification(mut c) => {
             let mut redactions = 0u64;
             let mut clean = |label: &mut String| {
@@ -116,8 +116,42 @@ fn apply_egress(
                 clean(label);
             }
             telemetry::record_output_sanitize(model_id, 0, redactions);
-            InferenceOutput::Classification(c)
+            if !c.has_valid_scores() {
+                return Err(InferenceError::SecurityRejected(
+                    "classification labels violate the typed contract after sanitization".into(),
+                ));
+            }
+            Ok(InferenceOutput::Classification(c))
         }
-        other => other,
+        other => Ok(other),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::ClassificationResult;
+    use crate::security::SecurityConfig;
+
+    #[test]
+    fn sanitized_label_collision_is_refused() {
+        let security = SecurityPipeline::from_config(&SecurityConfig::default());
+        let a = "first@example.com";
+        let b = "second@example.com";
+        let sanitized = security.sanitize_output(a);
+        assert!(sanitized.modified);
+        assert_eq!(sanitized.output, security.sanitize_output(b).output);
+        let c = ClassificationResult {
+            label: a.into(),
+            confidence: 0.8,
+            all_labels: vec![(a.into(), 0.8), (b.into(), 0.2)],
+        };
+        assert!(c.has_valid_scores());
+        let result = apply_egress(
+            Some(&security),
+            "classifier",
+            Ok(InferenceOutput::Classification(c)),
+        );
+        assert!(matches!(result, Err(InferenceError::SecurityRejected(_))));
+    }
 }

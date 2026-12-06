@@ -14,7 +14,9 @@ param(
     [int]$Reps = 3,
     [string[]]$TraceLabels = @(),    # labels launched with GG_CORE_STOP_TRACE=1 (stage events on stderr)
     [string]$ModelPath = 'C:\Preview\models\qwen2.5-0.5b-instruct-q4_k_m.gguf',
-    [string]$RuntimeDir = 'C:\host\vcdlls',  # VC runtime DLLs copied beside each daemon ('' = none)
+    [string]$RuntimeDir = '',       # historical comparisons only; never used for pinned packages
+    [string]$ManifestSha256 = '',   # trusted installed package manifest digest
+    [switch]$AllowUnpinnedHistorical, # explicitly non-acceptance diagnostic mode
     [string]$HostLoadFile = ''               # optional host-side load log; its last line is recorded per throughput row
 )
 $ErrorActionPreference = 'Stop'
@@ -41,6 +43,17 @@ if ($Reps -lt 1 -or $Threads.Count -eq 0 -or $Contexts.Count -eq 0) {
     throw 'Qualification matrix cannot be empty or have zero repetitions'
 }
 if ($Daemons.Count -eq 0) { throw 'No packaged daemons specified' }
+if ($AllowUnpinnedHistorical) {
+    if ($ManifestSha256) { throw 'Historical mode cannot be combined with an installed manifest pin' }
+} else {
+    if ($Daemons.Count -ne 1) { throw 'Installed acceptance requires one daemon per invocation' }
+    if ($RuntimeDir) { throw 'Installed acceptance forbids external runtime DLLs' }
+    if ($ManifestSha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Trusted installed manifest SHA-256 required' }
+    Import-Module (Join-Path $PSScriptRoot '..\packaging\lib\GgCorePackaging.psm1') -Force
+}
+$installedManifest = $null
+$installedRoot = $null
+$runtimeInventory = @()
 $labels = @{}
 foreach ($pair in $Daemons) {
     if ($pair -notmatch '^([a-zA-Z0-9_-]+)=(.+)$') {
@@ -51,6 +64,27 @@ foreach ($pair in $Daemons) {
         throw 'Missing packaged daemon executable'
     }
     $labels[$Matches[1]] = $true
+    if (-not $AllowUnpinnedHistorical) {
+        $installedExe = Get-Item -LiteralPath $Matches[2] -Force
+        if ($installedExe.Name -cne 'gg-core-cli.exe') { throw 'Expected packaged CLI filename' }
+        $installedRoot = $installedExe.Directory.FullName
+        $installedManifest = Test-GgPackage -Directory $installedRoot -ManifestSha256 $ManifestSha256
+        $runtimeInventory = @($installedManifest.files | Where-Object {
+            $_.path -cmatch '^[A-Za-z0-9._-]+$' -and
+            ($_.path -ceq 'gg-core-cli.exe' -or $_.path -match '\.dll$')
+        })
+        if (@($runtimeInventory | Where-Object { $_.path -ceq 'gg-core-cli.exe' }).Count -ne 1) {
+            throw 'Pinned package lacks CLI inventory entry'
+        }
+        foreach ($required in @('msvcp140.dll', 'vcomp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')) {
+            if (@($runtimeInventory | Where-Object { $_.path -ieq $required }).Count -ne 1) {
+                throw "Pinned package lacks required app-local runtime DLL: $required"
+            }
+        }
+        if (@($installedManifest.files | Where-Object {
+            $_.path -match '\.dll$' -and $_.path -match '/'
+        }).Count -ne 0) { throw 'Nested DLL layout unsupported by this acceptance harness' }
+    }
 }
 foreach ($label in $TraceLabels) {
     if (-not $labels.ContainsKey($label)) { throw 'Trace label has no matching daemon' }
@@ -280,8 +314,20 @@ foreach ($pair in $Daemons) {
     $label, $exe = $pair -split '=', 2
     $root = Join-Path $Out "stage-$label"
     New-Item -ItemType Directory -Path "$root\models\qwen" -Force | Out-Null
-    Copy-Item -LiteralPath $exe -Destination "$root\gg-core-cli.exe"
-    if ($RuntimeDir) { Copy-Item "$RuntimeDir\*.dll" $root }
+    if ($AllowUnpinnedHistorical) {
+        Copy-Item -LiteralPath $exe -Destination "$root\gg-core-cli.exe"
+        if ($RuntimeDir) { Copy-Item "$RuntimeDir\*.dll" $root }
+    } else {
+        foreach ($entry in $runtimeInventory) {
+            $from = Join-Path $installedRoot $entry.path
+            $dest = Join-Path $root $entry.path
+            Copy-Item -LiteralPath $from -Destination $dest
+            if ((Get-GgSha256 $dest) -cne $entry.sha256 -or
+                (Get-Item -LiteralPath $dest).Length -ne [long]$entry.size) {
+                throw "Staged runtime identity mismatch: $($entry.path)"
+            }
+        }
+    }
     Copy-Item -LiteralPath $ModelPath -Destination "$root\models\qwen\model.gguf"
     $stagedModel = "$root\models\qwen\model.gguf"
     $stagedSize = (Get-Item -LiteralPath $stagedModel).Length
@@ -290,7 +336,17 @@ foreach ($pair in $Daemons) {
         throw 'Staged GGUF model identity changed during copy'
     }
     @{ model_id = 'qwen'; name = 'Qwen2.5-0.5B-Instruct Q4_K_M'; version = '9217f5db'; capabilities = @('text_generation'); sha256 = $sha; size_bytes = (Get-Item "$root\models\qwen\model.gguf").Length; architecture = 'gguf'; license = 'Apache-2.0' } | ConvertTo-Json | Set-Content "$root\models\qwen\manifest.json" -Encoding ascii
-    Rec @{ kind = 'identity'; label = $label; exe = $exe; exe_sha256 = (Get-FileHash "$root\gg-core-cli.exe").Hash.ToLower(); model_sha256 = $sha }
+    $custody = 'historical-unpinned'
+    $producer = $null
+    $stagedRuntime = @()
+    if (-not $AllowUnpinnedHistorical) {
+        $custody = 'pinned-installed-package'
+        $producer = $installedManifest.commit
+        $stagedRuntime = @($runtimeInventory | ForEach-Object {
+            @{ path = $_.path; sha256 = (Get-GgSha256 (Join-Path $root $_.path)); size = $_.size }
+        })
+    }
+    Rec @{ kind = 'identity'; label = $label; exe = $exe; exe_sha256 = (Get-FileHash "$root\gg-core-cli.exe").Hash.ToLower(); model_sha256 = $sha; custody = $custody; manifest_sha256 = $ManifestSha256; producer = $producer; runtime_files = $stagedRuntime; trace_enabled = ($TraceLabels -contains $label) }
     $staged += , @($label, $root)
 }
 foreach ($ctx in $Contexts) { foreach ($t in $Threads) {

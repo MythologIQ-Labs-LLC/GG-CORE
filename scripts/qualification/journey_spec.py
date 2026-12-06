@@ -2,6 +2,7 @@
 import hashlib
 
 from journey_cli import JourneyError
+from onnx_fixture_pin import require_sibling_tokenizer
 
 
 def sha256_file(path):
@@ -27,6 +28,9 @@ def verify_spec(spec, stage):
         pinned(stage, spec[key]["path"], spec[key]["sha256"])
     for key in ("onnx_embedding", "onnx_classifier"):
         fixture = spec.get(key)
-        for k in ("path", "manifest") if fixture else ():
-            pinned(stage, fixture[k], fixture[k + "_sha256"])
+        if fixture:
+            model = pinned(stage, fixture["path"], fixture["path_sha256"])
+            pinned(stage, fixture["manifest"], fixture["manifest_sha256"])
+            tokenizer = pinned(stage, fixture["tokenizer"], fixture["tokenizer_sha256"])
+            require_sibling_tokenizer(model, tokenizer)
     return binary

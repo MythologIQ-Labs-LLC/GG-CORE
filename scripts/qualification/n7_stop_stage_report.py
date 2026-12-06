@@ -54,9 +54,11 @@ Usage: python -I n7_stop_stage_report.py <out-dir> [--trace FILE] [--results FIL
 """
 
 import argparse
+import hashlib
 import json
 import math
 import pathlib
+import re
 import statistics
 import sys
 
@@ -65,6 +67,7 @@ RUNNING = ("prefillCancel", "prefillDeadline", "decodeCancel")
 CODES = {"prefillCancel": "cancelled", "decodeCancel": "cancelled",
          "queuedCancel": "cancelled", "prefillDeadline": "deadline_exceeded"}
 FRAMES = "cancel_response,inference_response"
+APPROVED_MODEL_SHA = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
 
 
 class BadInput(Exception):
@@ -169,6 +172,81 @@ def validate(rows):
         if r["kind"] == "throughput":
             for field in ("guestOtherCpuPct", "daemonCpuPct"):
                 contention_pct(r, field)  # optional; malformed when present and not a finite percentage
+
+
+def runtime_inventory(entries):
+    if not isinstance(entries, list):
+        raise BadInput("missing runtime inventory")
+    out = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise BadInput("invalid runtime entry")
+        name, digest, size = (entry.get(k) for k in ("path", "sha256", "size"))
+        if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", name)
+                or name.casefold() in out or not isinstance(digest, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                or type(size) is not int or size <= 0):
+            raise BadInput("invalid or duplicate runtime entry")
+        out[name.casefold()] = (digest, size)
+    return out
+
+
+def verify_installed(rows, a):
+    pins = {}
+    for item in a.installed_manifest:
+        parts = item.split("=", 2)
+        if len(parts) != 3:
+            raise BadInput("expected LABEL=SHA256=MANIFEST")
+        label, digest, path = parts
+        if label not in a.labels or label in pins or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise BadInput("invalid or duplicate manifest pin")
+        try:
+            raw = pathlib.Path(path).read_bytes()
+            if hashlib.sha256(raw).hexdigest() != digest:
+                raise BadInput("manifest pin mismatch")
+            doc = json.loads(raw)
+        except (OSError, ValueError) as exc:
+            raise BadInput("invalid manifest input") from exc
+        if (not isinstance(doc, dict) or doc.get("schema") != "gg-core-offline-package/v1"
+                or doc.get("name") != "GG-CORE" or doc.get("target") != "windows-x86_64"
+                or not isinstance(doc.get("commit"), str)
+                or not re.fullmatch(r"[0-9a-f]{40}", doc["commit"])
+                or not isinstance(doc.get("files"), list)):
+            raise BadInput("invalid package identity")
+        entries = doc["files"]
+        if any(not isinstance(e, dict) or not isinstance(e.get("path"), str) for e in entries):
+            raise BadInput("invalid manifest entry")
+        inventory = runtime_inventory([e for e in entries if
+                                       e["path"].lower() == "gg-core-cli.exe"
+                                       or e["path"].lower().endswith(".dll")])
+        required = {"gg-core-cli.exe", "msvcp140.dll", "vcomp140.dll",
+                    "vcruntime140.dll", "vcruntime140_1.dll"}
+        if not required <= inventory.keys():
+            raise BadInput("missing required app-local files")
+        pins[label] = (digest, doc["commit"], inventory)
+    if set(pins) != set(a.labels):
+        raise BadInput("every label requires a trusted pin")
+    if pins[a.trace_label] != pins[a.off_label]:
+        raise BadInput("trace on/off package mismatch")
+    seen = set()
+    for row in rows:
+        if row.get("kind") != "identity":
+            continue
+        label = row.get("label")
+        if not isinstance(label, str) or label not in pins or label in seen:
+            raise BadInput("unexpected or duplicate identity receipt")
+        seen.add(label)
+        digest, producer, expected = pins[label]
+        if (row.get("custody") != "pinned-installed-package"
+                or row.get("manifest_sha256") != digest
+                or row.get("producer") != producer
+                or row.get("exe_sha256") != expected["gg-core-cli.exe"][0]
+                or row.get("model_sha256") != APPROVED_MODEL_SHA
+                or row.get("trace_enabled") is not (label == a.trace_label)
+                or runtime_inventory(row.get("runtime_files")) != expected):
+            raise BadInput("installed receipt identity mismatch")
+    if seen != set(pins):
+        raise BadInput("missing installed identity receipt")
 
 
 def split_tag(tag):
@@ -495,7 +573,11 @@ def args_of(argv):
     p.add_argument("--rows", action="store_true")
     p.add_argument("--require-stream", action="store_true",
                    help="require qualified active streaming cancel for every matrix cell")
+    p.add_argument("--installed-manifest", action="append", default=[],
+                   metavar="LABEL=SHA256=MANIFEST")
     a = p.parse_args(argv)
+    if a.installed_manifest:
+        a.require_stream = True
     a.labels, a.hash_labels = a.labels.split(","), a.hash_labels.split(",")
     a.contexts, a.threads = a.contexts.split(","), a.threads.split(",")
     return a
@@ -522,6 +604,8 @@ def main(argv):
         out = pathlib.Path(a.out)
         rows = load_jsonl(pathlib.Path(a.results) if a.results else out / "results.jsonl", "results")
         validate(rows)
+        if a.installed_manifest:
+            verify_installed(rows, a)
         joined = join(rows, load_traces(out, a.trace, rows), a.trace_label)
     except BadInput as e:
         print(f"MALFORMED INPUT: {e}")
@@ -529,6 +613,8 @@ def main(argv):
     if a.rows:
         for j in joined:
             print(json.dumps({k: j.get(k) for k in ("tag", "kind", "rep", "tailWallMs", "errorCode", "busyOk", "quiesced", "stages")}))
+    print("MODE: " + ("PINNED INSTALLED RECEIPTS" if a.installed_manifest
+                      else "HISTORICAL/DIAGNOSTIC ONLY (not installed acceptance)"))
     describe(joined)
     passed = rules(rows, joined, a)
     print(f"\nVERDICT: {'PASS' if passed else 'FAIL'}")

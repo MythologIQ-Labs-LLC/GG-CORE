@@ -5,6 +5,7 @@ No network or tool execution. Receipts contain outcomes, never prompts or
 generated documents. A missing or failed cell cannot pass.
 """
 import argparse
+from installed_runtime_pin import add_runtime_args, runtime_receipt
 import json
 from pathlib import Path
 import secrets
@@ -13,7 +14,7 @@ import tempfile
 
 import journey_cli as cli
 from journey_spec import verify_spec
-from standalone_journey import Journey, client_env, verdict
+from standalone_journey import Journey, client_env
 
 SCHEMA = {"type": "object", "properties": {"color": {"type": "string", "enum": ["blue"]}},
           "required": ["color"], "additionalProperties": False}
@@ -120,19 +121,21 @@ def gate_verdict(results):
         return "FAIL"
     if set(results) != set(STEPS):
         return "INCOMPLETE"
-    return verdict(results)
+    return "PASS" if all(value == "PASS" for value in results.values()) else "INCOMPLETE"
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--spec", required=True, type=Path)
     parser.add_argument("--receipt", required=True, type=Path)
+    add_runtime_args(parser)
     args = parser.parse_args(argv)
     receipt = {"schema": "gg-core-structured-cli-gate-v1"}
     try:
         spec = json.loads(args.spec.read_text(encoding="utf-8"))
         stage = args.spec.parent.resolve()
         binary = verify_spec(spec, stage)
+        receipt["runtime_custody"] = runtime_receipt(args, binary, spec["source_commit"])
         receipt.update(source_commit=spec["source_commit"],
                        binary_sha256=spec["binary_sha256"],
                        model_sha256=spec["model_a"]["sha256"])

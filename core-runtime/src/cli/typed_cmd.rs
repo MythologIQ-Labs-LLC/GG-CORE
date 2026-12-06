@@ -8,6 +8,7 @@ use std::io::{self, Read};
 use std::time::Duration;
 
 use super::{get_socket_path, CliError, CliIpcClient};
+use crate::engine::output::{valid_classification, valid_embedding};
 use crate::ipc::protocol::{decode_message, encode_message, IpcMessage, RequestId};
 use crate::ipc::protocol_typed::{
     TypedInferenceRequest, TypedInput, TypedResult, TypedTask, TYPED_INFERENCE_FEATURE,
@@ -24,6 +25,7 @@ impl CliIpcClient {
         request: TypedInferenceRequest,
     ) -> Result<TypedResult, CliError> {
         let request_id = request.request_id;
+        let shape = ReplyShape::from_request(&request)?;
         let bytes = encode_message(&IpcMessage::TypedInferenceRequest(request))
             .map_err(|e| CliError::Protocol(e.to_string()))?;
         // An authenticated legacy daemon may not understand typed frames.
@@ -33,7 +35,73 @@ impl CliIpcClient {
         let features = self.handshake_features_on(&mut stream).await?;
         ensure_typed_feature(&features)?;
         let reply = self.exchange_data(&mut stream, &bytes).await?;
-        decode_typed_reply(&reply, request_id)
+        let result = decode_typed_reply(&reply, request_id)?;
+        shape.validate(&result)?;
+        Ok(result)
+    }
+}
+
+/// Capture the expected result shape before moving the request onto the wire.
+#[derive(Debug, Clone, Copy)]
+enum ReplyShape {
+    Embedding,
+    Batch(usize),
+    Classification,
+}
+
+impl ReplyShape {
+    fn from_request(request: &TypedInferenceRequest) -> Result<Self, CliError> {
+        match (&request.task, &request.input) {
+            (TypedTask::Embedding, TypedInput::Single(_)) => Ok(Self::Embedding),
+            (TypedTask::Embedding, TypedInput::Batch(items))
+                if (1..=crate::engine::MAX_BATCH_SIZE).contains(&items.len()) =>
+            {
+                Ok(Self::Batch(items.len()))
+            }
+            (TypedTask::TextClassification, TypedInput::Single(_)) => Ok(Self::Classification),
+            _ => Err(CliError::Protocol(
+                "unsupported typed task/input shape".into(),
+            )),
+        }
+    }
+
+    fn validate(self, result: &TypedResult) -> Result<(), CliError> {
+        let valid = match (self, result) {
+            (Self::Embedding, TypedResult::Embedding(item)) => {
+                valid_embedding(&item.vector, item.dimensions)
+            }
+            (Self::Batch(count), TypedResult::EmbeddingBatch { items }) => {
+                items.len() == count
+                    && items.first().is_some_and(|first| {
+                        items.iter().all(|item| {
+                            item.dimensions == first.dimensions
+                                && valid_embedding(&item.vector, item.dimensions)
+                        })
+                    })
+            }
+            (
+                Self::Classification,
+                TypedResult::Classification {
+                    label,
+                    confidence,
+                    all_labels,
+                },
+            ) => valid_classification(
+                label,
+                *confidence,
+                all_labels
+                    .iter()
+                    .map(|item| (item.label.as_str(), item.confidence)),
+            ),
+            _ => false,
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(CliError::Protocol(
+                "typed result violates requested task or shape".into(),
+            ))
+        }
     }
 }
 
@@ -55,11 +123,13 @@ fn decode_typed_reply(bytes: &[u8], expected_id: RequestId) -> Result<TypedResul
         IpcMessage::TypedInferenceResponse(resp) if resp.request_id != expected_id => Err(
             CliError::Protocol("Typed inference response request ID mismatch".into()),
         ),
-        IpcMessage::TypedInferenceResponse(resp) => match (resp.result, resp.error) {
-            (Some(result), None) => Ok(result),
-            (_, Some(err)) => Err(CliError::Protocol(err)),
-            (None, None) => Err(CliError::Protocol("empty typed response".into())),
-        },
+        IpcMessage::TypedInferenceResponse(resp) => {
+            match (resp.result, resp.error, resp.error_code) {
+                (Some(result), None, None) => Ok(result),
+                (None, Some(err), _) => Err(CliError::Protocol(err)),
+                _ => Err(CliError::Protocol("invalid typed response outcome".into())),
+            }
+        }
         IpcMessage::Error { message, .. } => Err(CliError::Protocol(message)),
         _ => Err(CliError::Protocol("Unexpected response type".into())),
     }

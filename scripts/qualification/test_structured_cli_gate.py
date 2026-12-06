@@ -21,6 +21,15 @@ class ReceiptControls(unittest.TestCase):
         cells["no_tool"] = "FAIL:unexpected"
         self.assertEqual(gate.gate_verdict(cells), "FAIL")
 
+    def test_each_missing_cell_and_extra_cell_are_incomplete(self):
+        complete = dict.fromkeys(gate.STEPS, "PASS")
+        for name in gate.STEPS:
+            with self.subTest(missing=name):
+                self.assertEqual(gate.gate_verdict({k: v for k, v in complete.items()
+                                                    if k != name}), "INCOMPLETE")
+        self.assertEqual(gate.gate_verdict(dict(complete, unexpected="PASS")), "INCOMPLETE")
+        self.assertEqual(gate.gate_verdict(dict(complete, unexpected="FAIL:extra")), "FAIL")
+
     def test_exact_document(self):
         gate.require_complete(result(stdout=b'{"color":"blue"}\n'), {"color": "blue"})
         for bad in (b'{"color":"red"}', b'{"color":"blue","color":"blue"}',

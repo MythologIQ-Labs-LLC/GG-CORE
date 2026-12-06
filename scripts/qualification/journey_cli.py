@@ -77,9 +77,11 @@ def wait_ready(binary, env, daemon, names, timeout, sleep=time.sleep, clock=time
         sleep(1)
 
 
-def infer(binary, env, model, max_tokens=24, stream=False, timeout=180):
+def infer(binary, env, model, max_tokens=24, stream=False, timeout=180, chat_template=None):
     args = ["infer", "--model", model, "--prompt", "Name three colors.",
             "--max-tokens", str(max_tokens)]
+    if chat_template is not None:
+        args += ["--chat-template", chat_template]
     if stream:
         args.append("--stream")
     result = invoke(binary, env, args, timeout=timeout)

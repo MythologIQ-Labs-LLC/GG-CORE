@@ -8,6 +8,8 @@ out of the redacted receipt. Auth is supplied to children in the environment.
 """
 
 import argparse
+from installed_runtime_pin import add_runtime_args, runtime_receipt
+from onnx_fixture_pin import require_sibling_tokenizer
 import hashlib
 import json
 import math
@@ -20,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 
+from journey_cli import JourneyError
 from typed_onnx_negative import NegativeError, unauthenticated_refused
 from typed_onnx_readiness import wait_typed_ready
 
@@ -132,8 +135,10 @@ def verify_spec(spec, root):
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", entry["id"]) or entry["id"] in ids:
             raise AcceptanceError("invalid-model-id")
         ids.add(entry["id"])
-        for key in ("model", "tokenizer", "manifest"):
-            checked_file(root, entry[key], entry[key + "_sha256"])
+        model = checked_file(root, entry["model"], entry["model_sha256"])
+        tokenizer = checked_file(root, entry["tokenizer"], entry["tokenizer_sha256"])
+        checked_file(root, entry["manifest"], entry["manifest_sha256"])
+        require_sibling_tokenizer(model, tokenizer)
         if not entry.get("revision") or not entry.get("license"):
             raise AcceptanceError("unattributed-model")
     return binary
@@ -178,7 +183,7 @@ def exercise_models(binary, env, spec):
             "missing_auth": "pass"}
 
 
-def run_checks(binary, spec, stage, timeout):
+def run_checks(binary, spec, stage, timeout, stress=False):
     # A fresh endpoint/token tie the client to the daemon; no resource/sandbox overrides.
     env = {k: v for k, v in os.environ.items() if k != "CORE_AUTH_TOKEN" and not k.startswith("GG_CORE_")}
     env["CORE_AUTH_TOKEN"] = secrets.token_hex(32)
@@ -197,7 +202,11 @@ def run_checks(binary, spec, stage, timeout):
             failure = wait_typed_ready(_invoke_probe, binary, env, daemon, timeout)
             if failure is not None:
                 raise AcceptanceError(failure)
-            return exercise_models(binary, env, spec)
+            checks = exercise_models(binary, env, spec)
+            if stress:
+                import typed_onnx_stress
+                checks["stress"] = typed_onnx_stress.exercise(binary, env, spec, daemon)
+            return checks
         finally:
             daemon.terminate()
             try:
@@ -213,6 +222,8 @@ def main(argv=None):
     parser.add_argument("--spec", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, required=True)
     parser.add_argument("--startup-timeout", type=int, default=180)
+    parser.add_argument("--stress", action="store_true")
+    add_runtime_args(parser)
     args = parser.parse_args(argv)
     receipt = {"schema": 1, "status": "FAIL", "scope": "offline_packaged_typed_onnx_functional",
                "not_proven": ["sandbox_containment", "cross_platform", "long_run",
@@ -222,13 +233,16 @@ def main(argv=None):
             raise AcceptanceError("invalid-startup-timeout")
         spec = json.loads(args.spec.read_text(encoding="utf-8"))
         binary = verify_spec(spec, args.stage)
+        receipt["runtime_custody"] = runtime_receipt(args, binary, spec["source_commit"])
         receipt.update(source_commit=spec["source_commit"], binary_sha256=spec["binary_sha256"],
                        model_sha256={t: spec[t]["model_sha256"] for t in ("embedding", "classification")},
                        platform=platform.system())
-        receipt["checks"] = run_checks(binary, spec, args.stage.resolve(), args.startup_timeout)
+        if args.stress:
+            receipt["scope"] = "hosted_or_local_packaged_typed_onnx_bounded_stress"
+        receipt["checks"] = run_checks(binary, spec, args.stage.resolve(), args.startup_timeout, args.stress)
         receipt["status"] = "PASS"
-    except (AcceptanceError, ValueError, KeyError, OSError, TypeError) as exc:
-        receipt["error_code"] = (str(exc) if isinstance(exc, AcceptanceError)
+    except (AcceptanceError, JourneyError, ValueError, KeyError, OSError, TypeError) as exc:
+        receipt["error_code"] = (str(exc) if isinstance(exc, (AcceptanceError, JourneyError))
                                  else "invalid-input-or-environment")
     # Operator chooses a protected receipt directory. No local paths, prompts,
     # model output, classification text, auth tokens, or raw stderr are emitted.
