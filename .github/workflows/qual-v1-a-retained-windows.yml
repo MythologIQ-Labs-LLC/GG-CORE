@@ -2,12 +2,12 @@
 name: Qualification - Campaign A positive C consumer
 on:
   push:
-    branches: [qual/v1-a-retained-windows-positive-c]
+    branches: [qual/v1-a-retained-windows-positive-c-identity]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: qual-v1-a-retained-windows-positive-c
+  group: qual-v1-a-retained-windows-positive-c-identity
   cancel-in-progress: false
 env:
   TOOLING_SHA: 98235da91e13487a3cda353e9a1294eefb58a297
@@ -276,6 +276,35 @@ jobs:
           $header = Join-Path $env:GG_INSTALLED 'gg_core.h'
           if ((Get-FileHash -LiteralPath $header).Hash.ToLowerInvariant() -cne '51d2647c7aa8a40e51f066ad30d91ad4f2768267f3ec31267c0c223c1fec18eb') { throw 'header mismatch' }
           Copy-Item -LiteralPath $header -Destination $probe
+          # Embedded loader IDs derive from file stem, not the manifest ID.
+          # Keep original typed IPC files and make separately pinned aliases
+          # whose basenames match the manifest ID.
+          @'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import shutil
+          root=Path(os.environ["GG_WORK"])/"typed-stage"
+          spec=json.loads((root/"spec.json").read_bytes())
+          aliases={}
+          for task in ("embedding","classification"):
+              fixture=spec[task]
+              model=root/fixture["model"]
+              target=model.with_name(fixture["id"]+".onnx")
+              mtarget=target.with_name(target.name+".manifest.json")
+              for kind,source,dest in (("model",model,target),("manifest",root/fixture["manifest"],mtarget)):
+                  if dest.exists():
+                      raise SystemExit("alias already exists")
+                  shutil.copyfile(source,dest)
+                  with dest.open("rb") as f:
+                      if hashlib.file_digest(f,"sha256").hexdigest()!=fixture[kind+"_sha256"]:
+                          raise SystemExit("alias custody mismatch")
+                  aliases[dest.relative_to(root).as_posix()]=fixture[kind+"_sha256"]
+          (root/"c-aliases.json").write_text(json.dumps(aliases,sort_keys=True),encoding="utf-8")
+          print("C_FILE_STEM_IDENTITIES=PASS",flush=True)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'C fixture identity staging failed' }
           @'
           LIBRARY gg_core.dll
           EXPORTS
@@ -292,6 +321,8 @@ jobs:
           core_classify
           core_free_embedding_result
           core_free_classification_result
+          core_get_last_error
+          core_clear_last_error
           '@ | Set-Content -LiteralPath (Join-Path $probe 'probe.def') -Encoding ascii
           @'
           #include <math.h>
@@ -324,6 +355,7 @@ jobs:
               CoreEmbeddingResult e = {0};
               CoreClassificationResult c = {0};
               CoreConfig cfg;
+              CoreErrorCode load_code = CoreErrorCode_Ok;
               uint64_t embed = 0, classify = 0;
               uint32_t count = 0;
               const char *texts[] = {"A man eats his lunch.", "A person is eating a meal."};
@@ -334,8 +366,12 @@ jobs:
               CHECK(core_runtime_create(&cfg, &rt) == CoreErrorCode_Ok && rt, 11);
               CHECK(core_authenticate(rt, "invalid-test-token", &bad) != CoreErrorCode_Ok && !bad, 12);
               CHECK(core_authenticate(rt, token, &session) == CoreErrorCode_Ok && session, 13);
-              CHECK(core_model_load(rt, "models/minilm/model.onnx", &embed) == CoreErrorCode_Ok && embed, 14);
-              CHECK(core_model_load(rt, "models/distilbert-sst2/model.onnx", &classify) == CoreErrorCode_Ok && classify && classify != embed, 15);
+              core_clear_last_error();
+              load_code = core_model_load(rt, "models/minilm/minilm.onnx", &embed);
+              CHECK(load_code == CoreErrorCode_Ok && embed, 14);
+              core_clear_last_error();
+              load_code = core_model_load(rt, "models/distilbert-sst2/distilbert-sst2.onnx", &classify);
+              CHECK(load_code == CoreErrorCode_Ok && classify && classify != embed, 15);
               CHECK(core_model_count(rt, &count) == CoreErrorCode_Ok && count == 2, 16);
               CHECK(core_embed(rt, session, "minilm", texts[0], 60000, &e) == CoreErrorCode_Ok && vector_ok(&e, 1), 17);
               core_free_embedding_result(&e);
@@ -359,6 +395,16 @@ jobs:
               CHECK(core_embed(rt, session, "minilm", texts[0], 60000, &e) != CoreErrorCode_Ok && empty(&e), 30);
               status = 0;
           done:
+              if (status == 14 || status == 15) {
+                  const char *detail = core_get_last_error();
+                  const char *category = "other";
+                  if (!detail) category = "none";
+                  else if (strstr(detail,"already") || strstr(detail,"duplicate")) category = "duplicate";
+                  else if (strstr(detail,"memory") || strstr(detail,"budget")) category = "memory";
+                  else if (strstr(detail,"manifest") || strstr(detail,"hash")) category = "manifest";
+                  else if (strstr(detail,"path") || strstr(detail,"not found")) category = "path";
+                  printf("C_LOAD_DIAGNOSTIC checkpoint=%d return_code=%d category=%s\n",status,(int)load_code,category);
+              }
               core_free_embedding_result(&e);
               core_free_classification_result(&c);
               if (bad) core_session_release(bad);
@@ -396,7 +442,10 @@ jobs:
             $env:CORE_AUTH_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
             $p = Start-Process -FilePath (Join-Path $probe 'positive.exe') -WorkingDirectory $probe -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $probe 'positive.out') -RedirectStandardError (Join-Path $probe 'positive.err')
             if (-not $p.WaitForExit(300000)) { $p.Kill(); throw 'C consumer timed out' }
-            if ($p.ExitCode -ne 0) { throw "C consumer failed checkpoint code=$($p.ExitCode)" }
+            if ($p.ExitCode -ne 0) {
+              Get-Content -LiteralPath (Join-Path $probe 'positive.out') | Where-Object { $_ -match '^C_LOAD_DIAGNOSTIC checkpoint=(14|15) return_code=-?[0-9]+ category=(other|none|duplicate|memory|manifest|path)$' } | Write-Output
+              throw "C consumer failed checkpoint code=$($p.ExitCode)"
+            }
             if (-not ((Get-Content -LiteralPath (Join-Path $probe 'positive.out')) -ccontains 'C_CONSUMER_STATUS=0')) { throw 'missing consumer verdict' }
             foreach ($name in @('positive.c','positive.exe','probe.def','probe.lib')) {
               Write-Output "$name sha256=$((Get-FileHash -LiteralPath $name).Hash.ToLowerInvariant())"
@@ -420,6 +469,10 @@ jobs:
                   with (root/spec[task][kind]).open("rb") as f:
                       if hashlib.file_digest(f,"sha256").hexdigest()!=spec[task][kind+"_sha256"]:
                           raise SystemExit("fixture changed")
+          for rel,digest in json.loads((root/"c-aliases.json").read_bytes()).items():
+              with (root/rel).open("rb") as f:
+                  if hashlib.file_digest(f,"sha256").hexdigest()!=digest:
+                      raise SystemExit("C alias changed")
           print("C_POST_USE_CUSTODY=PASS")
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw 'C post-use custody failed' }
