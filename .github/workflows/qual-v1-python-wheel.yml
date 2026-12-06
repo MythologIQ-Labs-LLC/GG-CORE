@@ -1,0 +1,282 @@
+# Separate SDK qualification; never merge this allocation harness.
+name: Qualification - Campaign A Windows Python SDK wheel
+on:
+  push:
+    branches: [qual/v1-a-python-wheel-bc0cebd-bounded-ids]
+permissions:
+  contents: read
+concurrency:
+  group: qual-v1-a-python-wheel-bc0cebd
+  cancel-in-progress: false
+env:
+  SOURCE_SHA: bc0cebd3b714e42958bb61d71e8c281acc04de4e
+  RUST_TOOLCHAIN: 1.99.1
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  PYTHONDONTWRITEBYTECODE: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+jobs:
+  python-wheel:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: bc0cebd3b714e42958bb61d71e8c281acc04de4e
+          path: src
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+      - name: Exact source and isolated build environment
+        working-directory: src/core-runtime
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'source mismatch' }
+          if (@(git status --porcelain --untracked-files=all).Count -ne 0) { throw 'dirty checkout' }
+          if ($env:PROCESSOR_ARCHITECTURE -cne 'AMD64') { throw 'host mismatch' }
+          $root = Join-Path $env:RUNNER_TEMP 'gg-python-qualification'
+          if (Test-Path $root) { throw 'work root already exists' }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          "GG_WORK=$root" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          $llvm = 'C:/Program Files/LLVM/bin'
+          if (!(Test-Path "$llvm/libclang.dll" -PathType Leaf)) { throw 'libclang missing' }
+          "LIBCLANG_PATH=$llvm" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'toolchain install failed' }
+          rustup override set $env:RUST_TOOLCHAIN
+          if ($LASTEXITCODE -ne 0) { throw 'toolchain selection failed' }
+          if (!(Get-Command protoc -ErrorAction SilentlyContinue)) {
+            choco install protoc --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'protoc install failed' }
+            $env:Path += ";$env:ChocolateyInstall/bin"
+          }
+          $protoc = (Get-Command protoc -ErrorAction Stop).Source
+          "PROTOC=$protoc" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          rustc -Vv
+          cargo -V
+          & $protoc --version
+          python --version
+          Get-FileHash Cargo.lock -Algorithm SHA256 | Format-List
+          python -m venv "$root/build"
+          if ($LASTEXITCODE -ne 0) { throw 'build venv failed' }
+          python -m venv "$root/consumer"
+          if ($LASTEXITCODE -ne 0) { throw 'consumer venv failed' }
+          $build = Join-Path $root 'build/Scripts/python.exe'
+          $consumer = Join-Path $root 'consumer/Scripts/python.exe'
+          "GG_BUILD_PY=$build" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "GG_CONSUMER_PY=$consumer" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          # Exact test/build tool versions; no package source distributions.
+          $requirements = Join-Path $root 'maturin-requirements.txt'
+          'maturin==1.9.6 --hash=sha256:1b39a5d82572c240d20d9e8be024d722dfb311d330c5e28ddeb615211755941a' | Set-Content -LiteralPath $requirements -Encoding ascii
+          & $build -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r $requirements
+          if ($LASTEXITCODE -ne 0) { throw 'maturin install failed' }
+          & $consumer -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps pytest==8.4.2 colorama==0.4.6 iniconfig==2.1.0 packaging==25.0 pluggy==1.6.0 pygments==2.19.2 exceptiongroup==1.3.0 typing-extensions==4.15.0 tomli==2.2.1
+          if ($LASTEXITCODE -ne 0) { throw 'pytest dependency install failed' }
+          & $consumer -m pip check
+          if ($LASTEXITCODE -ne 0) { throw 'test dependency closure failed' }
+          & $build -m pip freeze
+          & $consumer -m pip freeze
+      - name: Acquire exact previously approved ONNX fixture data
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          @'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          work = Path(os.environ["GG_WORK"])
+          root = work / "onnx-inputs"
+          root.mkdir()
+          fixtures = {
+              "embedding": {
+                  "id": "minilm", "repo": "Xenova/all-MiniLM-L6-v2",
+                  "revision": "08a308f628bc9d6774b7922f319eb1b65afa1a82",
+                  "model": ("onnx/model.onnx", 90387606, "759c3cd2b7fe7e93933ad23c4c9181b7396442a2ed746ec7c1d46192c469c46e"),
+                  "tokenizer": ("tokenizer.json", 711661, "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"),
+                  "blob": "c17ed520ed8438736732a54957a69306b8822215",
+              },
+              "classification": {
+                  "id": "distilbert-sst2", "repo": "distilbert/distilbert-base-uncased-finetuned-sst-2-english",
+                  "revision": "4643665f84c6760e3cbf6adaace6c398592270af",
+                  "model": ("onnx/model.onnx", 267955711, "252cf7048af94a1599019fef35961b2bd3d6db13df0b0a4b032b92baeae31939"),
+                  "tokenizer": ("onnx/tokenizer.json", 711396, "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"),
+                  "blob": "688882a79f44442ddc1f60d70334a7ff5df0fb47",
+              },
+          }
+          def sha(path):
+              with path.open("rb") as f:
+                  return hashlib.file_digest(f, "sha256").hexdigest()
+          for task, info in fixtures.items():
+              dest = root / info["id"]
+              dest.mkdir()
+              for kind in ("model", "tokenizer"):
+                  remote, size, digest = info[kind]
+                  target = dest / ("model.onnx" if kind == "model" else "tokenizer.json")
+                  url = "https://huggingface.co/" + info["repo"] + "/resolve/" + info["revision"] + "/" + remote
+                  subprocess.run(["curl.exe","--fail","--silent","--show-error","--location","--proto","=https",
+                                  "--proto-redir","=https","--max-time","300","--max-filesize",str(size),
+                                  url,"-o",str(target)], check=True, timeout=310)
+                  if target.stat().st_size != size or sha(target) != digest:
+                      raise SystemExit("fixture identity mismatch: " + task + "/" + kind)
+                  if kind == "tokenizer":
+                      raw = target.read_bytes()
+                      git_blob = hashlib.sha1(("blob " + str(len(raw)) + "\0").encode() + raw).hexdigest()
+                      if git_blob != info["blob"]:
+                          raise SystemExit("tokenizer git blob mismatch")
+                  print(task + "/" + kind + " verified bytes=" + str(size) + " sha256=" + digest, flush=True)
+          (root / "provenance.json").write_text(json.dumps(fixtures,sort_keys=True),encoding="utf-8")
+          print("APPROVED_ONNX_INPUTS=PASS files=4",flush=True)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'fixture acquisition failed' }
+      - name: Build exact locked Python ONNX SDK wheel
+        working-directory: src/core-runtime/python
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:GG_CORE_BUILD_COMMIT = $env:SOURCE_SHA
+          $env:PYO3_PYTHON = $env:GG_BUILD_PY
+          $out = Join-Path $env:GG_WORK 'wheels'
+          New-Item -ItemType Directory -Path $out | Out-Null
+          & $env:GG_BUILD_PY -m maturin build --release --locked --features python,onnx --interpreter $env:GG_BUILD_PY --out $out
+          if ($LASTEXITCODE -ne 0) { throw 'wheel build failed' }
+          $wheels = @(Get-ChildItem -LiteralPath $out -Filter '*.whl' -File)
+          if ($wheels.Count -ne 1) { throw 'expected one wheel' }
+          $wheel = $wheels[0]
+          $digest = (Get-FileHash -LiteralPath $wheel.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Output "PY_WHEEL_IDENTITY source=$env:SOURCE_SHA name=$($wheel.Name) bytes=$($wheel.Length) sha256=$digest"
+          "GG_WHEEL=$($wheel.FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "GG_WHEEL_SHA=$digest" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          & $env:GG_CONSUMER_PY -m pip --isolated install --no-index --no-deps $wheel.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'offline local wheel install failed' }
+      - name: Check out test-only portability correction
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 3bebb927ef58b67b959d1c18ba262a37c1345c53
+          path: test-src
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+      - name: Verify test-only checkout identity
+        working-directory: test-src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne '3bebb927ef58b67b959d1c18ba262a37c1345c53') { throw 'test source mismatch' }
+          if (@(git status --porcelain --untracked-files=all).Count -ne 0) { throw 'dirty test checkout' }
+          if ((git hash-object core-runtime/python/tests/test_typed_inference.py) -cne '5e83f3804d605cdf921226bb16483f629a5b20aa') { throw 'test blob mismatch' }
+          Write-Output 'PY_TEST_PORTABILITY_SOURCE=PASS'
+      - name: Execute installed SDK tests against approved real models
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:GG_WORK
+          $env:GG_SOURCE_ROOT = Join-Path $env:GITHUB_WORKSPACE "test-src"
+          @'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import shutil
+          root=Path(os.environ["GG_WORK"])
+          inputs=root/"onnx-inputs"
+          info=json.loads((inputs/"provenance.json").read_bytes())
+          base=root/"external-consumer"
+          base.mkdir()
+          for task,fixture in info.items():
+              dest=base/"models"/fixture["id"]
+              dest.mkdir(parents=True)
+              model=dest/(fixture["id"]+".onnx")
+              tokenizer=dest/"tokenizer.json"
+              for kind,target in (("model",model),("tokenizer",tokenizer)):
+                  shutil.copyfile(inputs/fixture["id"]/("model.onnx" if kind=="model" else "tokenizer.json"),target)
+                  with target.open("rb") as f:
+                      if target.stat().st_size!=fixture[kind][1] or hashlib.file_digest(f,"sha256").hexdigest()!=fixture[kind][2]:
+                          raise SystemExit("fixture mismatch")
+              doc={"model_id":fixture["id"],"name":fixture["repo"],"version":"1.0.0",
+                   "architecture":"onnx","license":"Apache-2.0",
+                   "capabilities":["embedding" if task=="embedding" else "text_classification"],
+                   "sha256":fixture["model"][2],"size_bytes":fixture["model"][1]}
+              if task=="classification":
+                  doc["labels"]=["NEGATIVE","POSITIVE"]
+              manifest=model.with_name(model.name+".manifest.json")
+              manifest.write_bytes((json.dumps(doc,sort_keys=True)+"\n").encode())
+          pins={}
+          for path in sorted((base/"models").rglob("*")):
+              if path.is_file():
+                  with path.open("rb") as f:
+                      pins[path.relative_to(base).as_posix()]=hashlib.file_digest(f,"sha256").hexdigest()
+          (root/"sdk-fixture-pins.json").write_text(json.dumps(pins,sort_keys=True),encoding="utf-8")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'SDK fixture stage failed' }
+          foreach ($e in @(Get-ChildItem Env:)) {
+            if ($e.Name -match '^(GG_CORE_|CORE_AUTH_TOKEN$|ACTIONS_|GITHUB_TOKEN$|GH_TOKEN$|PYTHONPATH$|PYTHONHOME$|PYTEST_)') {
+              Remove-Item -LiteralPath "Env:$($e.Name)"
+            }
+          }
+          $env:GG_CORE_PY_BASE = Join-Path $root 'external-consumer'
+          $env:GG_CORE_PY_EMBED_MODEL = 'models/minilm/minilm.onnx'
+          $env:GG_CORE_PY_CLASSIFY_MODEL = 'models/distilbert-sst2/distilbert-sst2.onnx'
+          $env:GG_CORE_REQUIRE_PY_FIXTURES = '1'
+          $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD = '1'
+          Push-Location $env:GG_CORE_PY_BASE
+          try {
+            @'
+          import hashlib
+          import os
+          from pathlib import Path
+          import sys
+          import gg_core
+          import gg_core._core as native
+          import pytest
+          prefix=Path(sys.prefix).resolve()
+          for module in (gg_core,native):
+              if not Path(module.__file__).resolve().is_relative_to(prefix):
+                  raise SystemExit("not installed SDK")
+          with Path(native.__file__).open("rb") as f:
+              print("INSTALLED_PY_NATIVE_SHA256="+hashlib.file_digest(f,"sha256").hexdigest(),flush=True)
+          print("INSTALLED_PY_VERSION="+gg_core.__version__,flush=True)
+          class Evidence:
+              def __init__(self):
+                  self.results={}
+                  self.collected=[]
+              def pytest_collection_finish(self,session):
+                  self.collected=[item.nodeid for item in session.items]
+              def pytest_runtest_logreport(self,report):
+                  self.results.setdefault(report.nodeid,[]).append((report.when,report.outcome))
+          evidence=Evidence()
+          test=Path(os.environ["GG_SOURCE_ROOT"])/"core-runtime/python/tests/test_typed_inference.py"
+          rc=pytest.main(["-q","--import-mode=importlib","--tb=short",str(test)],plugins=[evidence])
+          expected=[("setup","passed"),("call","passed"),("teardown","passed")]
+          good=[key for key,phases in evidence.results.items() if phases==expected]
+          print("PY_SDK_TEST_COUNTS="+str({"collected":len(evidence.collected),"complete_pass":len(good),"incomplete_or_failed":len(evidence.results)-len(good)}),flush=True)
+          if (rc!=0 or len(evidence.collected)!=15 or len(set(evidence.collected))!=15
+              or set(evidence.results)!=set(evidence.collected) or len(good)!=15
+              or sum("oversized-text" in key for key in good)!=1):
+              raise SystemExit("required wheel tests incomplete or failed")
+          print("PY_SDK_TYPED=PASS tests=15 zero_skips",flush=True)
+          '@ | & $env:GG_CONSUMER_PY -I -
+            if ($LASTEXITCODE -ne 0) { throw 'SDK tests failed' }
+          } finally { Pop-Location }
+          @'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          root=Path(os.environ["GG_WORK"])
+          base=root/"external-consumer"
+          for rel,digest in json.loads((root/"sdk-fixture-pins.json").read_bytes()).items():
+              with (base/rel).open("rb") as f:
+                  if hashlib.file_digest(f,"sha256").hexdigest()!=digest:
+                      raise SystemExit("SDK fixture mutated")
+          with Path(os.environ["GG_WHEEL"]).open("rb") as f:
+              if hashlib.file_digest(f,"sha256").hexdigest()!=os.environ["GG_WHEEL_SHA"]:
+                  raise SystemExit("wheel mutated")
+          print("PY_SDK_POST_USE_CUSTODY=PASS",flush=True)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'SDK custody failed' }
+          Write-Output 'PASS scoped separate hosted Windows Python ONNX SDK wheel; not retained CLI package, offline-host SDK dependency closure, full platform matrix or independent acceptance'
