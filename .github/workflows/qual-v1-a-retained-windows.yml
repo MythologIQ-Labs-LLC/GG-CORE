@@ -1,13 +1,13 @@
 # Isolated pinned single-model hosted qualification; do not merge or release.
-name: Qualification - Campaign A N7 same-package stop matrix
+name: Qualification - Campaign A N7 configuration-paired stop matrix
 on:
   push:
-    branches: [qual/v1-a-retained-windows-n7-matrix]
+    branches: [qual/v1-a-retained-windows-n7-paired]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: qual-v1-a-retained-windows-n7-matrix
+  group: qual-v1-a-retained-windows-n7-paired
   cancel-in-progress: false
 env:
   TOOLING_SHA: 98235da91e13487a3cda353e9a1294eefb58a297
@@ -125,29 +125,40 @@ jobs:
           if ((Get-FileHash -LiteralPath $fixture).Hash.ToLowerInvariant() -cne $sha) { throw 'fixture hash mismatch' }
           "GG_FIXTURE=$fixture" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           Write-Output "APPROVED_FIXTURE=PASS bytes=491400032 sha256=$sha"
-      - name: Execute installed trace-on and trace-off matrices separately
+      - name: Collect adjacent configuration pairs with one daemon at a time
         working-directory: src
         run: |
           $ErrorActionPreference = 'Stop'
-          # Prevent inherited runtime options or workflow credentials from entering the daemon.
           foreach ($e in @(Get-ChildItem Env:)) {
             if ($e.Name -match '^(GG_CORE_|CORE_AUTH_TOKEN$|ACTIONS_|GITHUB_TOKEN$|GH_TOKEN$)') {
               Remove-Item -LiteralPath "Env:$($e.Name)"
             }
           }
           $cli = Join-Path $env:GG_INSTALLED 'gg-core-cli.exe'
-          $on = Join-Path $env:GG_WORK 'n7-on'
-          $off = Join-Path $env:GG_WORK 'n7-off'
           $harness = './scripts/qualification/n7_packaged_stop_tail.ps1'
-          # Full context/thread/repetition counts of existing protocol, one daemon
-          # per invocation. Separate passes, not interleaved historical comparisons.
-          & $harness -Daemons @("newon=$cli") -TraceLabels @('newon') -Out $on -ModelPath $env:GG_FIXTURE -ManifestSha256 $env:MANIFEST_SHA -Contexts @(8192,16384) -Threads @(0,1,2) -Reps 3
-          if (-not (Test-Path -LiteralPath (Join-Path $on 'DONE'))) { throw 'trace-on incomplete' }
-          Write-Output 'TRACE_ON_COLLECTION=COMPLETE'
-          & $harness -Daemons @("newoff=$cli") -Out $off -ModelPath $env:GG_FIXTURE -ManifestSha256 $env:MANIFEST_SHA -Contexts @(8192,16384) -Threads @(0,1,2) -Reps 3
-          if (-not (Test-Path -LiteralPath (Join-Path $off 'DONE'))) { throw 'trace-off incomplete' }
-          Write-Output 'TRACE_OFF_COLLECTION=COMPLETE'
-      - name: Reconcile pinned measurements without promoting scoped evidence
+          $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:GG_WORK))
+          if ($drive.AvailableFreeSpace -lt 8GB) { throw 'insufficient disposable staging space' }
+          $index = 0
+          foreach ($ctx in @(8192,16384)) {
+            foreach ($threads in @(0,1,2)) {
+              # Fixed, predeclared counterbalanced order; never select by result.
+              $labels = if (($index % 2) -eq 0) { @('newon','newoff') } else { @('newoff','newon') }
+              Write-Output "N7_PAIR_ORDER ctx=$ctx threads=$threads labels=$($labels -join ',')"
+              foreach ($label in $labels) {
+                $out = Join-Path $env:GG_WORK "n7-$ctx-$threads-$label"
+                $trace = @()
+                if ($label -ceq 'newon') { $trace = @('newon') }
+                & $harness -Daemons @("$label=$cli") -TraceLabels $trace -Out $out -ModelPath $env:GG_FIXTURE -ManifestSha256 $env:MANIFEST_SHA -Contexts @($ctx) -Threads @($threads) -Reps 3
+                if (-not (Test-Path -LiteralPath (Join-Path $out 'DONE'))) { throw "incomplete arm $ctx/$threads/$label" }
+                # No live daemon from the prior measurement may contaminate next arm.
+                $live = @(Get-Process -Name 'gg-core-cli' -ErrorAction SilentlyContinue)
+                if ($live.Count -ne 0) { throw 'prior daemon still alive' }
+                Write-Output "N7_ARM_COMPLETE ctx=$ctx threads=$threads label=$label"
+              }
+              $index++
+            }
+          }
+      - name: Verify all six paired reports and preserve measured evidence
         if: always()
         working-directory: src
         run: |
@@ -159,6 +170,7 @@ jobs:
           import json
           import os
           from pathlib import Path
+          import shutil
           import sys
           sys.path.insert(0,str(Path("scripts/qualification").resolve()))
           import n7_stop_stage_report as report
@@ -167,75 +179,75 @@ jobs:
           manifest=Path(os.environ["GG_MANIFEST_FILE"])
           pin=os.environ["MANIFEST_SHA"]
           producer=os.environ["PRODUCER_SHA"]
-          all_rows=[]
-          events=[]
-          complete=True
-          for label,suffix in (("newon","on"),("newoff","off")):
-              root=work/("n7-"+suffix)
-              results=root/"results.jsonl"
-              if not results.is_file():
-                  print("MISSING_ARM="+label,flush=True)
-                  complete=False
-                  continue
-              if not (root/"DONE").is_file():
-                  complete=False
-              rows=report.load_jsonl(results,"results")
-              report.validate(rows)
-              # Native output/credentials and raw stderr stay on disposable runner.
-              # Retain only quantitative fields, identity data and fixed status values.
-              fields={"kind","label","tag","rep","ready","requestId","afterMs","timeoutMs",
-                      "stopSentUnixMs","tailClockOriginUnixMs","cpuObservationStartUnixMs",
-                      "cpuObservationStartMs","tailWallMs","tailBound","tailCpuMs","quiesced",
-                      "samples","terminalMs","frames","errorCode","tokens","busyOk","answeredAfterMs",
-                      "quiescenceOrigin","started","firstTextMs","prefixFrames","ack","ackCount",
-                      "ackMs","terminalCount","terminalBeforeAck","dataAfterAck","dataAfterFinal",
-                      "lateFrames","unexpectedFrames","readOutcome","postTerminalRead",
-                      "postTerminalProbePhase","ms","ok","outputSha","guestOtherCpuPct","daemonCpuPct",
-                      "logicalCpus","alive","custody","manifest_sha256","producer","runtime_files",
-                      "exe_sha256","model_sha256","trace_enabled"}
-              for row in rows:
-                  cleaned={k:v for k,v in row.items() if k in fields}
-                  if "terminalError" in row:
-                      # Preserve only the exact predicate tested by R8, no raw native text.
-                      cleaned["terminalError"]="cancel" if isinstance(row["terminalError"],str) and "cancel" in row["terminalError"].lower() else ""
-                  print("N7_ROW="+json.dumps(cleaned,sort_keys=True),flush=True)
-              all_rows.extend(rows)
-              for path in sorted(root.glob("*.err")):
-                  for e in report.parse_err(path):
-                      event_fields={"message","t","unix_ms","queue_id","request_id","kind","stream","matched",
-                                    "phase","last_decode_ms","last_decode_tokens","dropped","deadline_lag_ms"}
-                      clean={k:v for k,v in e.items() if k in event_fields}
-                      clean["tag"]=path.stem
-                      events.append(clean)
-                      print("N7_TRACE="+json.dumps(clean,sort_keys=True),flush=True)
-              stage=root/("stage-"+label)
-              binary=stage/"gg-core-cli.exe"
-              verify_runtime(binary,manifest,pin,producer)
-              model=stage/"models"/"qwen"/"model.gguf"
-              with model.open("rb") as f:
-                  if model.stat().st_size!=491400032 or hashlib.file_digest(f,"sha256").hexdigest()!=report.APPROVED_MODEL_SHA:
-                      raise SystemExit("post-use model mismatch")
-          if not complete:
-              raise SystemExit("matrix incomplete, no verdict")
-          combined=work/"n7-combined"
-          combined.mkdir()
-          (combined/"results.jsonl").write_text("".join(json.dumps(r,sort_keys=True)+"\n" for r in all_rows),encoding="utf-8")
-          # The report must inspect actual daemon trace data, not synthetic rows.
-          import shutil
-          for suffix in ("on","off"):
-              for p in (work/("n7-"+suffix)).glob("*.err"):
-                  shutil.copyfile(p,combined/p.name)
-          print("N7_COLLECTION_SCOPE=paired-package-separate-passes; historical comparators absent; short deadlines; hosted contention",flush=True)
-          rc=report.main([str(combined),"--labels","newoff,newon","--hash-labels","newoff,newon",
-                          "--contexts","8192,16384","--threads","0,1,2","--reps","3",
-                          "--trace-label","newon","--off-label","newoff","--require-stream",
-                          "--installed-manifest","newon="+pin+"="+str(manifest),
-                          "--installed-manifest","newoff="+pin+"="+str(manifest)])
-          print("N7_SCOPED_REPORT_EXIT="+str(rc),flush=True)
-          print("NOT PROVEN: full #184 acceptance; historical baseline comparison, 60-second deadline, independent consumer, clean offline host, representative hardware",flush=True)
-          raise SystemExit(rc)
+          verdicts={}
+          nrows=0
+          fields={"kind","label","tag","rep","ready","requestId","afterMs","timeoutMs",
+                  "stopSentUnixMs","tailClockOriginUnixMs","cpuObservationStartUnixMs",
+                  "cpuObservationStartMs","tailWallMs","tailBound","tailCpuMs","quiesced",
+                  "samples","terminalMs","frames","errorCode","tokens","busyOk","answeredAfterMs",
+                  "quiescenceOrigin","started","firstTextMs","prefixFrames","ack","ackCount",
+                  "ackMs","terminalCount","terminalBeforeAck","dataAfterAck","dataAfterFinal",
+                  "lateFrames","unexpectedFrames","readOutcome","postTerminalRead",
+                  "postTerminalProbePhase","ms","ok","outputSha","guestOtherCpuPct","daemonCpuPct",
+                  "logicalCpus","alive","custody","manifest_sha256","producer","runtime_files",
+                  "exe_sha256","model_sha256","trace_enabled"}
+          for ctx in (8192,16384):
+              for threads in (0,1,2):
+                  key=f"ctx{ctx}-t{threads}"
+                  combined=work/("paired-"+key)
+                  combined.mkdir()
+                  rows=[]
+                  complete=True
+                  for label in ("newon","newoff"):
+                      root=work/f"n7-{ctx}-{threads}-{label}"
+                      path=root/"results.jsonl"
+                      if not path.is_file():
+                          complete=False
+                          continue
+                      if not (root/"DONE").is_file():
+                          complete=False
+                      arm=report.load_jsonl(path,"results")
+                      report.validate(arm)
+                      for row in arm:
+                          cleaned={k:v for k,v in row.items() if k in fields}
+                          if "terminalError" in row:
+                              cleaned["terminalError"]="cancel" if isinstance(row["terminalError"],str) and "cancel" in row["terminalError"].lower() else ""
+                          print("N7_ROW="+json.dumps(cleaned,sort_keys=True),flush=True)
+                      rows.extend(arm)
+                      for p in sorted(root.glob("*.err")):
+                          for event in report.parse_err(p):
+                              allowed={"message","t","unix_ms","queue_id","request_id","kind","stream","matched",
+                                       "phase","last_decode_ms","last_decode_tokens","dropped","deadline_lag_ms"}
+                              clean={k:v for k,v in event.items() if k in allowed}
+                              clean["tag"]=p.stem
+                              print("N7_TRACE="+json.dumps(clean,sort_keys=True),flush=True)
+                          shutil.copyfile(p,combined/p.name)
+                      stage=root/("stage-"+label)
+                      verify_runtime(stage/"gg-core-cli.exe",manifest,pin,producer)
+                      model=stage/"models"/"qwen"/"model.gguf"
+                      with model.open("rb") as f:
+                          if model.stat().st_size!=491400032 or hashlib.file_digest(f,"sha256").hexdigest()!=report.APPROVED_MODEL_SHA:
+                              raise SystemExit("post-use model mismatch")
+                  if not complete:
+                      verdicts[key]="INCOMPLETE"
+                      continue
+                  nrows+=sum(row.get("kind") not in ("identity","daemon") for row in rows)
+                  (combined/"results.jsonl").write_text("".join(json.dumps(r,sort_keys=True)+"\n" for r in rows),encoding="utf-8")
+                  print("N7_PAIR_REPORT="+key,flush=True)
+                  rc=report.main([str(combined),"--labels","newoff,newon","--hash-labels","newoff,newon",
+                                  "--contexts",str(ctx),"--threads",str(threads),"--reps","3",
+                                  "--trace-label","newon","--off-label","newoff","--require-stream",
+                                  "--installed-manifest","newon="+pin+"="+str(manifest),
+                                  "--installed-manifest","newoff="+pin+"="+str(manifest)])
+                  verdicts[key]=rc
+          print("N7_PAIRED_OUTCOMES="+json.dumps(verdicts,sort_keys=True),flush=True)
+          print("N7_PAIRED_MEASUREMENT_ROWS="+str(nrows),flush=True)
+          print("NOT PROVEN: full #184; historical baselines, 60-second deadline, independent consumer, representative offline hardware; configuration-adjacent arms not repetition-interleaved",flush=True)
+          if nrows!=252 or len(verdicts)!=6 or any(v!=0 for v in verdicts.values()):
+              raise SystemExit("paired matrix incomplete or failed")
+          print("N7_CONFIGURATION_PAIRED=PASS all_six_reports",flush=True)
           '@ | python -
           $reportExit = $LASTEXITCODE
           Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
           Test-GgPackage -Directory $env:GG_INSTALLED -ManifestSha256 $env:MANIFEST_SHA | Out-Null
-          if ($reportExit -ne 0) { throw "scoped N7 report failed: $reportExit" }
+          if ($reportExit -ne 0) { throw "paired report failed: $reportExit" }
