@@ -59,7 +59,7 @@ export CORE_AUTH_TOKEN=...   # the shared runtime token; never hard-code it
 Place `gg_core.dll` next to the executable on Windows, or set
 `LD_LIBRARY_PATH` / `DYLD_LIBRARY_PATH` elsewhere. Model paths are relative
 to the base path and must lie under `models/`; the ids are the ids the
-runtime assigns at load (the file stem unless a manifest says otherwise).
+runtime assigns at load (the file stem for the existing embedded `core_model_load` contract). Use distinct file stems for simultaneously loaded models, including ONNX models in different directories. For ONNX, align the manifest `model_id` with the file stem; preserve the sibling `tokenizer.json` and filename-specific manifest. The IPC load API separately supports an explicit model ID. Do not assume a manifest overrides the embedded registry ID.
 
 ## Ownership rules
 
@@ -73,3 +73,5 @@ runtime assigns at load (the file stem unless a manifest says otherwise).
   `prompt_tokens_known` is true.
 - The binaries this example links against are unsigned development builds;
   release binaries are signed separately.
+
+Hosted Windows positive embedded C evidence: [run 47685344375](https://github.com/MythologIQ-Labs-LLC/GG-CORE/actions/runs/47685344375), producer `bc0cebd3b714e42958bb61d71e8c281acc04de4e`, 21/21 external C checkpoints using distinct MiniLM and DistilBERT stems. This is a separate qualification probe, not execution of this example or full ABI/platform acceptance.
