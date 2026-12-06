@@ -1,13 +1,13 @@
 # Isolated pinned single-model hosted qualification; do not merge or release.
-name: Qualification - Campaign A standalone installed journey
+name: Qualification - Campaign A N7 same-package stop matrix
 on:
   push:
-    branches: [qual/v1-a-retained-windows-journey-template]
+    branches: [qual/v1-a-retained-windows-n7-matrix]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: qual-v1-a-retained-windows-journey-template
+  group: qual-v1-a-retained-windows-n7-matrix
   cancel-in-progress: false
 env:
   TOOLING_SHA: 98235da91e13487a3cda353e9a1294eefb58a297
@@ -19,7 +19,7 @@ env:
 jobs:
   retained-package:
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 90
     defaults:
       run:
         shell: pwsh
@@ -113,210 +113,129 @@ jobs:
           foreach ($feature in @('gguf','onnx','ffi','advanced')) { if ($id.features -cnotcontains $feature) { throw "missing $feature" } }
           "GG_INSTALLED=$installed" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           Write-Output "INSTALLED_IDENTITY=PASS producer=$env:PRODUCER_SHA manifest=$env:MANIFEST_SHA"
-      - name: Acquire exact previously approved ONNX fixture data
+      - name: Acquire approved N7 Qwen fixture
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fixture = Join-Path $env:GG_WORK 'qwen2.5-0.5b-instruct-q4_k_m.gguf'
+          if (Test-Path $fixture) { throw 'fixture already exists' }
+          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 300 --max-filesize 491400032 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf' -o $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'approved fixture download failed' }
+          if ((Get-Item -LiteralPath $fixture).Length -ne 491400032) { throw 'fixture size mismatch' }
+          $sha = '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db'
+          if ((Get-FileHash -LiteralPath $fixture).Hash.ToLowerInvariant() -cne $sha) { throw 'fixture hash mismatch' }
+          "GG_FIXTURE=$fixture" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Output "APPROVED_FIXTURE=PASS bytes=491400032 sha256=$sha"
+      - name: Execute installed trace-on and trace-off matrices separately
         working-directory: src
         run: |
           $ErrorActionPreference = 'Stop'
-          @'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-          import subprocess
-
-          work = Path(os.environ["GG_WORK"])
-          root = work / "onnx-inputs"
-          root.mkdir()
-          fixtures = {
-              "embedding": {
-                  "id": "minilm", "repo": "Xenova/all-MiniLM-L6-v2",
-                  "revision": "08a308f628bc9d6774b7922f319eb1b65afa1a82",
-                  "model": ("onnx/model.onnx", 90387606, "759c3cd2b7fe7e93933ad23c4c9181b7396442a2ed746ec7c1d46192c469c46e"),
-                  "tokenizer": ("tokenizer.json", 711661, "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"),
-                  "blob": "c17ed520ed8438736732a54957a69306b8822215",
-              },
-              "classification": {
-                  "id": "distilbert-sst2", "repo": "distilbert/distilbert-base-uncased-finetuned-sst-2-english",
-                  "revision": "4643665f84c6760e3cbf6adaace6c398592270af",
-                  "model": ("onnx/model.onnx", 267955711, "252cf7048af94a1599019fef35961b2bd3d6db13df0b0a4b032b92baeae31939"),
-                  "tokenizer": ("onnx/tokenizer.json", 711396, "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"),
-                  "blob": "688882a79f44442ddc1f60d70334a7ff5df0fb47",
-              },
+          # Prevent inherited runtime options or workflow credentials from entering the daemon.
+          foreach ($e in @(Get-ChildItem Env:)) {
+            if ($e.Name -match '^(GG_CORE_|CORE_AUTH_TOKEN$|ACTIONS_|GITHUB_TOKEN$|GH_TOKEN$)') {
+              Remove-Item -LiteralPath "Env:$($e.Name)"
+            }
           }
-          def sha(path):
-              with path.open("rb") as f:
-                  return hashlib.file_digest(f, "sha256").hexdigest()
-          for task, info in fixtures.items():
-              dest = root / info["id"]
-              dest.mkdir()
-              for kind in ("model", "tokenizer"):
-                  remote, size, digest = info[kind]
-                  target = dest / ("model.onnx" if kind == "model" else "tokenizer.json")
-                  url = "https://huggingface.co/" + info["repo"] + "/resolve/" + info["revision"] + "/" + remote
-                  subprocess.run(["curl.exe","--fail","--silent","--show-error","--location","--proto","=https",
-                                  "--proto-redir","=https","--max-time","300","--max-filesize",str(size),
-                                  url,"-o",str(target)], check=True, timeout=310)
-                  if target.stat().st_size != size or sha(target) != digest:
-                      raise SystemExit("fixture identity mismatch: " + task + "/" + kind)
-                  if kind == "tokenizer":
-                      raw = target.read_bytes()
-                      git_blob = hashlib.sha1(("blob " + str(len(raw)) + "\0").encode() + raw).hexdigest()
-                      if git_blob != info["blob"]:
-                          raise SystemExit("tokenizer git blob mismatch")
-                  print(task + "/" + kind + " verified bytes=" + str(size) + " sha256=" + digest, flush=True)
-          (root / "provenance.json").write_text(json.dumps(fixtures,sort_keys=True),encoding="utf-8")
-          print("APPROVED_ONNX_INPUTS=PASS files=4",flush=True)
-          '@ | python -
-          if ($LASTEXITCODE -ne 0) { throw 'fixture acquisition failed' }
-      - name: Acquire previously approved distinct GGUF fixtures
-        run: |
-          $ErrorActionPreference = 'Stop'
-          @'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-          import subprocess
-          root = Path(os.environ["GG_WORK"]) / "gguf-inputs"
-          root.mkdir()
-          fixtures = {
-              "model_a": {"id":"qwen","name":"qwen2.5-0.5b-instruct-q4_k_m.gguf",
-                          "url":"https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
-                          "size":491400032,"sha256":"74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"},
-              "model_b": {"id":"smol","name":"SmolLM2-1.7B-Instruct-Q4_K_M.gguf",
-                          "url":"https://huggingface.co/bartowski/SmolLM2-1.7B-Instruct-GGUF/resolve/72da00985aa7cb57cd436a6172be99c3bd906d9c/SmolLM2-1.7B-Instruct-Q4_K_M.gguf",
-                          "size":1055609824,"sha256":"77665ea4815999596525c636fbeb56ba8b080b46ae85efef4f0d986a139834d7"},
-          }
-          for key, fixture in fixtures.items():
-              target = root / fixture["name"]
-              subprocess.run(["curl.exe","--fail","--silent","--show-error","--location","--proto","=https",
-                              "--proto-redir","=https","--max-time","600","--max-filesize",str(fixture["size"]),
-                              fixture["url"],"-o",str(target)],check=True,timeout=610)
-              with target.open("rb") as f:
-                  digest = hashlib.file_digest(f,"sha256").hexdigest()
-              if target.stat().st_size != fixture["size"] or digest != fixture["sha256"]:
-                  raise SystemExit("fixture identity mismatch: "+key)
-              print(key+" approved bytes="+str(fixture["size"])+" sha256="+digest,flush=True)
-          (root/"provenance.json").write_text(json.dumps(fixtures,sort_keys=True),encoding="utf-8")
-          '@ | python -
-          if ($LASTEXITCODE -ne 0) { throw 'GGUF fixture acquisition failed' }
-      - name: Execute complete standalone installed operator journey
+          $cli = Join-Path $env:GG_INSTALLED 'gg-core-cli.exe'
+          $on = Join-Path $env:GG_WORK 'n7-on'
+          $off = Join-Path $env:GG_WORK 'n7-off'
+          $harness = './scripts/qualification/n7_packaged_stop_tail.ps1'
+          # Full context/thread/repetition counts of existing protocol, one daemon
+          # per invocation. Separate passes, not interleaved historical comparisons.
+          & $harness -Daemons @("newon=$cli") -TraceLabels @('newon') -Out $on -ModelPath $env:GG_FIXTURE -ManifestSha256 $env:MANIFEST_SHA -Contexts @(8192,16384) -Threads @(0,1,2) -Reps 3
+          if (-not (Test-Path -LiteralPath (Join-Path $on 'DONE'))) { throw 'trace-on incomplete' }
+          Write-Output 'TRACE_ON_COLLECTION=COMPLETE'
+          & $harness -Daemons @("newoff=$cli") -Out $off -ModelPath $env:GG_FIXTURE -ManifestSha256 $env:MANIFEST_SHA -Contexts @(8192,16384) -Threads @(0,1,2) -Reps 3
+          if (-not (Test-Path -LiteralPath (Join-Path $off 'DONE'))) { throw 'trace-off incomplete' }
+          Write-Output 'TRACE_OFF_COLLECTION=COMPLETE'
+      - name: Reconcile pinned measurements without promoting scoped evidence
+        if: always()
         working-directory: src
         run: |
           $ErrorActionPreference = 'Stop'
+          if (-not $env:GG_INSTALLED -or -not $env:GG_WORK) { throw 'installation not established' }
           $env:GG_MANIFEST_FILE = Join-Path $env:GG_INSTALLED 'gg-core-package.json'
           @'
           import hashlib
           import json
           import os
           from pathlib import Path
-          import shutil
-          import subprocess
           import sys
-
-          work = Path(os.environ["GG_WORK"])
-          installed = Path(os.environ["GG_INSTALLED"])
-          manifest = Path(os.environ["GG_MANIFEST_FILE"])
-          pin = os.environ["MANIFEST_SHA"]
-          producer = os.environ["PRODUCER_SHA"]
-          cli_pin = "1be1e1694610c0cc800e1dfe5dc6a5f205754085c90fbd5447d517a7ec971fb2"
-          inputs = work / "onnx-inputs"
-          provenance = json.loads((inputs / "provenance.json").read_text(encoding="utf-8"))
-          root = work / "journey-stage"
-          root.mkdir()
           sys.path.insert(0,str(Path("scripts/qualification").resolve()))
+          import n7_stop_stage_report as report
           from installed_runtime_pin import verify_runtime
-          def sha(path):
-              with path.open("rb") as f:
-                  return hashlib.file_digest(f,"sha256").hexdigest()
-          for entry in json.loads(manifest.read_bytes())["files"]:
-              name = entry["path"]
-              if name == "gg-core-cli.exe" or name.lower().endswith(".dll"):
-                  if Path(name).name != name:
-                      raise SystemExit("nested runtime entry")
-                  shutil.copyfile(installed / name, root / name)
-          binary = root / "gg-core-cli.exe"
-          expected = verify_runtime(binary,manifest,pin,producer)
-          if sha(binary) != cli_pin:
-              raise SystemExit("CLI mismatch")
-          spec = {"source_commit":producer,"binary":binary.name,"binary_sha256":cli_pin}
-          pinned = {}
-          for task, info in provenance.items():
-              model_id = info["id"]
-              dest = root / "models" / model_id
-              dest.mkdir(parents=True)
-              model, tokenizer = dest / "model.onnx", dest / "tokenizer.json"
-              for kind, target in (("model",model),("tokenizer",tokenizer)):
-                  shutil.copyfile(inputs / model_id / target.name,target)
-                  _, size, digest = info[kind]
-                  if target.stat().st_size != size or sha(target) != digest:
-                      raise SystemExit("staged fixture mismatch")
-                  pinned[target] = digest
-              model_manifest = dest / "model.onnx.manifest.json"
-              doc = {"model_id":model_id,"name":info["repo"],"version":"1.0.0",
-                     "architecture":"onnx","license":"Apache-2.0",
-                     "capabilities":["embedding" if task=="embedding" else "text_classification"],
-                     "sha256":info["model"][2],"size_bytes":info["model"][1]}
-              if task=="classification":
-                  doc["labels"]=["NEGATIVE","POSITIVE"]
-              model_manifest.write_bytes((json.dumps(doc,sort_keys=True)+"\n").encode())
-              pinned[model_manifest]=sha(model_manifest)
-              spec[task]={"id":model_id,"revision":info["revision"],"license":"Apache-2.0"}
-              for kind,target in (("model",model),("tokenizer",tokenizer),("manifest",model_manifest)):
-                  spec[task][kind]=target.relative_to(root).as_posix()
-                  spec[task][kind+"_sha256"]=pinned[target]
-              print(task+" generated_manifest_sha256="+pinned[model_manifest],flush=True)
-          # Adapt previously verified typed fixture spec into the existing journey schema.
-          for task,key in (("embedding","onnx_embedding"),("classification","onnx_classifier")):
-              info = spec.pop(task)
-              item={"id":info["id"],"path":info["model"],"path_sha256":info["model_sha256"],
-                    "manifest":info["manifest"],"manifest_sha256":info["manifest_sha256"],
-                    "tokenizer":info["tokenizer"],"tokenizer_sha256":info["tokenizer_sha256"]}
-              if task=="embedding":
-                  item["dimensions"]=384
-              else:
-                  item["labels"]=["NEGATIVE","POSITIVE"]
-              spec[key]=item
-          gguf = work / "gguf-inputs"
-          for key,info in json.loads((gguf/"provenance.json").read_text(encoding="utf-8")).items():
-              target=root/"models"/info["name"]
-              shutil.copyfile(gguf/info["name"],target)
-              if target.stat().st_size!=info["size"] or sha(target)!=info["sha256"]:
-                  raise SystemExit("staged GGUF fixture mismatch")
-              pinned[target]=info["sha256"]
-              spec[key]={"id":info["id"],"path":target.relative_to(root).as_posix(),"sha256":info["sha256"]}
-          spec["model_b"]["chat_template"]="chatml"
-          if spec["model_a"]["sha256"]==spec["model_b"]["sha256"]:
-              raise SystemExit("distinct GGUF fixtures required")
-          spec_path = root / "spec.json"
-          spec_path.write_bytes((json.dumps(spec,sort_keys=True)+"\n").encode())
-          receipt = work / "journey-receipt.json"
-          env = {k:v for k,v in os.environ.items()
-                 if not k.upper().startswith(("GG_CORE_","ACTIONS_","GITHUB_","GH_"))
-                 and k.upper()!="CORE_AUTH_TOKEN"}
-          result = subprocess.run([sys.executable,str(Path("scripts/qualification/standalone_journey.py").resolve()),
-                                   "--spec",str(spec_path),"--receipt",str(receipt),
-                                   "--installed-manifest",str(manifest),"--installed-manifest-sha256",pin],
-                                  env=env,timeout=1800,capture_output=True,check=False)
-          if not receipt.is_file():
-              raise SystemExit("journey produced no receipt")
-          raw = receipt.read_bytes()
-          data = json.loads(raw)
-          print("journey receipt_sha256="+hashlib.sha256(raw).hexdigest(),flush=True)
-          print(json.dumps(data,sort_keys=True),flush=True)
-          from standalone_journey import SEQUENCE
-          if any(sha(p)!=h for p,h in pinned.items()) or verify_runtime(binary,manifest,pin,producer)!=expected:
-              raise SystemExit("post-use fixture/runtime mutation")
-          print("JOURNEY_FIXTURES_POST_USE=PASS files="+str(len(pinned)),flush=True)
-          if (result.returncode!=0 or data.get("verdict")!="PASS"
-              or data.get("runtime_custody")!={"custody":"pinned-installed-package",**expected}
-              or data.get("source_commit")!=producer or data.get("binary_sha256")!=cli_pin
-              or set(data.get("steps",{}))!=set(SEQUENCE) or any(v!="PASS" for v in data["steps"].values())):
-              raise SystemExit("standalone installed journey failed or incomplete")
-          print("STANDALONE_INSTALLED_JOURNEY=PASS cells="+str(len(SEQUENCE)),flush=True)
+          work=Path(os.environ["GG_WORK"])
+          manifest=Path(os.environ["GG_MANIFEST_FILE"])
+          pin=os.environ["MANIFEST_SHA"]
+          producer=os.environ["PRODUCER_SHA"]
+          all_rows=[]
+          events=[]
+          complete=True
+          for label,suffix in (("newon","on"),("newoff","off")):
+              root=work/("n7-"+suffix)
+              results=root/"results.jsonl"
+              if not results.is_file():
+                  print("MISSING_ARM="+label,flush=True)
+                  complete=False
+                  continue
+              if not (root/"DONE").is_file():
+                  complete=False
+              rows=report.load_jsonl(results,"results")
+              report.validate(rows)
+              # Native output/credentials and raw stderr stay on disposable runner.
+              # Retain only quantitative fields, identity data and fixed status values.
+              fields={"kind","label","tag","rep","ready","requestId","afterMs","timeoutMs",
+                      "stopSentUnixMs","tailClockOriginUnixMs","cpuObservationStartUnixMs",
+                      "cpuObservationStartMs","tailWallMs","tailBound","tailCpuMs","quiesced",
+                      "samples","terminalMs","frames","errorCode","tokens","busyOk","answeredAfterMs",
+                      "quiescenceOrigin","started","firstTextMs","prefixFrames","ack","ackCount",
+                      "ackMs","terminalCount","terminalBeforeAck","dataAfterAck","dataAfterFinal",
+                      "lateFrames","unexpectedFrames","readOutcome","postTerminalRead",
+                      "postTerminalProbePhase","ms","ok","outputSha","guestOtherCpuPct","daemonCpuPct",
+                      "logicalCpus","alive","custody","manifest_sha256","producer","runtime_files",
+                      "exe_sha256","model_sha256","trace_enabled"}
+              for row in rows:
+                  cleaned={k:v for k,v in row.items() if k in fields}
+                  if "terminalError" in row:
+                      # Preserve only the exact predicate tested by R8, no raw native text.
+                      cleaned["terminalError"]="cancel" if isinstance(row["terminalError"],str) and "cancel" in row["terminalError"].lower() else ""
+                  print("N7_ROW="+json.dumps(cleaned,sort_keys=True),flush=True)
+              all_rows.extend(rows)
+              for path in sorted(root.glob("*.err")):
+                  for e in report.parse_err(path):
+                      event_fields={"message","t","unix_ms","queue_id","request_id","kind","stream","matched",
+                                    "phase","last_decode_ms","last_decode_tokens","dropped","deadline_lag_ms"}
+                      clean={k:v for k,v in e.items() if k in event_fields}
+                      clean["tag"]=path.stem
+                      events.append(clean)
+                      print("N7_TRACE="+json.dumps(clean,sort_keys=True),flush=True)
+              stage=root/("stage-"+label)
+              binary=stage/"gg-core-cli.exe"
+              verify_runtime(binary,manifest,pin,producer)
+              model=stage/"models"/"qwen"/"model.gguf"
+              with model.open("rb") as f:
+                  if model.stat().st_size!=491400032 or hashlib.file_digest(f,"sha256").hexdigest()!=report.APPROVED_MODEL_SHA:
+                      raise SystemExit("post-use model mismatch")
+          if not complete:
+              raise SystemExit("matrix incomplete, no verdict")
+          combined=work/"n7-combined"
+          combined.mkdir()
+          (combined/"results.jsonl").write_text("".join(json.dumps(r,sort_keys=True)+"\n" for r in all_rows),encoding="utf-8")
+          # The report must inspect actual daemon trace data, not synthetic rows.
+          import shutil
+          for suffix in ("on","off"):
+              for p in (work/("n7-"+suffix)).glob("*.err"):
+                  shutil.copyfile(p,combined/p.name)
+          print("N7_COLLECTION_SCOPE=paired-package-separate-passes; historical comparators absent; short deadlines; hosted contention",flush=True)
+          rc=report.main([str(combined),"--labels","newoff,newon","--hash-labels","newoff,newon",
+                          "--contexts","8192,16384","--threads","0,1,2","--reps","3",
+                          "--trace-label","newon","--off-label","newoff","--require-stream",
+                          "--installed-manifest","newon="+pin+"="+str(manifest),
+                          "--installed-manifest","newoff="+pin+"="+str(manifest)])
+          print("N7_SCOPED_REPORT_EXIT="+str(rc),flush=True)
+          print("NOT PROVEN: full #184 acceptance; historical baseline comparison, 60-second deadline, independent consumer, clean offline host, representative hardware",flush=True)
+          raise SystemExit(rc)
           '@ | python -
-          if ($LASTEXITCODE -ne 0) { throw 'standalone installed journey failed' }
+          $reportExit = $LASTEXITCODE
           Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
           Test-GgPackage -Directory $env:GG_INSTALLED -ManifestSha256 $env:MANIFEST_SHA | Out-Null
-          Write-Output 'PASS scoped hosted Windows standalone installed journey'
-          Write-Output 'NOT PROVEN: clean offline host, N7 CPU tail/throughput matrix, measured memory reclamation, adaptive policy routing, full SDK conformance, independent acceptance, release'
+          if ($reportExit -ne 0) { throw "scoped N7 report failed: $reportExit" }
