@@ -65,6 +65,7 @@ def _load(base, rel):
 @pytest.mark.parametrize(
     "text",
     ["", "x" * (MAX_TEXT_BYTES + 1), [], ["a"] * (MAX_BATCH_SIZE + 1), ["ok", ""]],
+    ids=["empty-text", "oversized-text", "empty-batch", "oversized-batch", "empty-batch-item"],
 )
 def test_embed_rejects_out_of_bounds_input(runtime, text):
     with pytest.raises(gg_core.InferenceError):
