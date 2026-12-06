@@ -70,7 +70,9 @@ jobs:
           "GG_BUILD_PY=$build" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           "GG_CONSUMER_PY=$consumer" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           # Exact test/build tool versions; no package source distributions.
-          & $build -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps maturin==1.9.6
+          $requirements = Join-Path $root 'maturin-requirements.txt'
+          'maturin==1.9.6 --hash=sha256:1b39a5d82572c240d20d9e8be024d722dfb311d330c5e28ddeb615211755941a' | Set-Content -LiteralPath $requirements -Encoding ascii
+          & $build -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r $requirements
           if ($LASTEXITCODE -ne 0) { throw 'maturin install failed' }
           & $consumer -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps pytest==8.4.2 colorama==0.4.6 iniconfig==2.1.0 packaging==25.0 pluggy==1.6.0 pygments==2.19.2 exceptiongroup==1.3.0 typing-extensions==4.15.0 tomli==2.2.1
           if ($LASTEXITCODE -ne 0) { throw 'pytest dependency install failed' }
