@@ -237,9 +237,9 @@ def main(argv=None):
         receipt.update(source_commit=spec["source_commit"], binary_sha256=spec["binary_sha256"],
                        model_sha256={t: spec[t]["model_sha256"] for t in ("embedding", "classification")},
                        platform=platform.system())
-        receipt["checks"] = run_checks(binary, spec, args.stage.resolve(), args.startup_timeout, args.stress)
         if args.stress:
             receipt["scope"] = "hosted_or_local_packaged_typed_onnx_bounded_stress"
+        receipt["checks"] = run_checks(binary, spec, args.stage.resolve(), args.startup_timeout, args.stress)
         receipt["status"] = "PASS"
     except (AcceptanceError, JourneyError, ValueError, KeyError, OSError, TypeError) as exc:
         receipt["error_code"] = (str(exc) if isinstance(exc, (AcceptanceError, JourneyError))

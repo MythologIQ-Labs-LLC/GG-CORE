@@ -12,6 +12,11 @@ class StressControls(unittest.TestCase):
             with self.assertRaises(cli.JourneyError):
                 stress.require_refusal(subprocess.CompletedProcess([],rc,out,err), "specific")
 
+    def test_diagnostics_contain_no_output_or_stderr_bytes(self):
+        result = subprocess.CompletedProcess([], 1, b"private-vector", b"private-stderr")
+        self.assertEqual(stress.refusal_evidence(result, "specific"),
+                         {"exit_code":1,"stdout_empty":False,"stderr_present":True,"expected_reason":False})
+
     def test_status_requires_null_fields_and_idle_healthy_daemon(self):
         good={"health":"healthy","requests":dict.fromkeys(("p50_latency_ms","p95_latency_ms","p99_latency_ms")),
               "scheduler":{"queue_depth":0,"pending_requests":0}}
