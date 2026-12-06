@@ -1,0 +1,210 @@
+# Isolated pinned single-model hosted qualification; do not merge or release.
+name: Qualification - Campaign A N7 60-second deadline
+on:
+  push:
+    branches: [qual/v1-a-retained-windows-n7-long-deadline]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: qual-v1-a-retained-windows-n7-long-deadline
+  cancel-in-progress: false
+env:
+  TOOLING_SHA: f0d5c11fb524e405708fe17d771dbdf32b4342ef
+  PRODUCER_SHA: bc0cebd3b714e42958bb61d71e8c281acc04de4e
+  ZIP_SHA: a48f33194339de303761b94df3a779bca376306d347b2f51aa31dd5ffcdedbdd
+  ARCHIVE_SHA: f8a456da7af899d43d88eaaf70fb6fdf71c869a9a1bdf04a8978ed7ca5d83ae7
+  MANIFEST_SHA: 6c36fec417aaf0db5d187ccdcc5fbe2a309e80200f3eefc80e0fac52a671478e
+  PYTHONDONTWRITEBYTECODE: "1"
+jobs:
+  retained-package:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out exact qualification tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f0d5c11fb524e405708fe17d771dbdf32b4342ef
+          path: src
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+      - name: Host and source identity
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne $env:TOOLING_SHA) { throw 'tooling mismatch' }
+          if (@(git status --porcelain --untracked-files=all).Count -ne 0) { throw 'dirty source' }
+          if ($env:PROCESSOR_ARCHITECTURE -cne 'AMD64') { throw 'host architecture mismatch' }
+          Write-Output "tooling=$env:TOOLING_SHA harness=$env:GITHUB_SHA host=$env:ImageOS run=$env:GITHUB_RUN_ID"
+          python --version
+          if ($LASTEXITCODE -ne 0) { throw 'Python unavailable' }
+      - name: Parse native harness and execute acceptance-tool regressions
+        working-directory: src/scripts/qualification
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null; $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path n7_packaged_stop_tail.ps1).Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { throw ('PowerShell parse failure: ' + (($errors | ForEach-Object Message) -join '; ')) }
+          @'
+          import sys
+          import unittest
+          suites = {
+              "test_n7_stop_stage_report.py": 93,
+              "test_installed_runtime_pin.py": 12,
+              "test_onnx_fixture_pin.py": 5,
+              "test_standalone_journey.py": 17,
+              "test_journey_typed.py": 7,
+              "test_typed_onnx_packaged_acceptance.py": 7,
+              "test_structured_cli_gate.py": 4,
+              "test_history_replay.py": 6,
+          }
+          for pattern, expected in suites.items():
+              suite = unittest.defaultTestLoader.discover(".", pattern=pattern)
+              result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
+              if not result.wasSuccessful() or result.skipped or result.testsRun != expected:
+                  raise SystemExit("qualification failed: " + pattern)
+          print("MODEL_FREE_REGRESSIONS=PASS tests=151")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'model-free regression failure' }
+      - name: Retrieve and pin retained package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'campaign-a-retained'
+          if (Test-Path $work) { throw 'nonfresh work directory' }
+          New-Item -ItemType Directory $work | Out-Null
+          $zip = Join-Path $work 'package.zip'
+          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/MythologIQ-Labs-LLC/GG-CORE/actions/artifacts/15914244821/zip" -o $zip
+          if ($LASTEXITCODE -ne 0) { throw 'artifact download failed' }
+          if ((Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant() -cne $env:ZIP_SHA) { throw 'artifact digest mismatch' }
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $work 'download')
+          $archive = Join-Path $work 'download/packages/gg-core-v0.10.0-rc.1-windows-x86_64-offline.tar.gz'
+          if ((Get-FileHash -LiteralPath $archive).Hash.ToLowerInvariant() -cne $env:ARCHIVE_SHA) { throw 'archive digest mismatch' }
+          "GG_WORK=$work" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "GG_ARCHIVE=$archive" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Output "PACKAGE_BYTES=PASS zip=$env:ZIP_SHA archive=$env:ARCHIVE_SHA"
+      - name: Reinstall retained package and verify exact runtime
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prefix = Join-Path $env:GG_WORK 'prefix'
+          $data = Join-Path $env:GG_WORK 'data'
+          if ((Test-Path $prefix) -or (Test-Path $data)) { throw 'nonfresh install prefix' }
+          if ((Get-FileHash -LiteralPath $env:GG_ARCHIVE).Hash.ToLowerInvariant() -cne $env:ARCHIVE_SHA) { throw 'archive changed' }
+          & ./scripts/packaging/install-offline.ps1 -Package $env:GG_ARCHIVE -ManifestSha256 $env:MANIFEST_SHA -Prefix $prefix -DataDir $data
+          $root = Join-Path $prefix 'gg-core'
+          $version = (Get-Content (Join-Path $root 'current.txt') -Raw).Trim()
+          if ($version -cne '0.10.0-rc.1') { throw 'version pointer mismatch' }
+          $installed = Join-Path $root $version
+          Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
+          $m = Test-GgPackage -Directory $installed -ManifestSha256 $env:MANIFEST_SHA
+          if ($m.commit -cne $env:PRODUCER_SHA -or $m.label -cne 'dev' -or $m.authenticode -cne 'not-checked') { throw 'manifest identity mismatch' }
+          & ./scripts/verify-windows-msvc-runtime.ps1 -StageDirectory $installed
+          python scripts/audit_windows_pe_imports.py $installed
+          if ($LASTEXITCODE -ne 0) { throw 'PE import audit failed' }
+          $cli = Join-Path $installed 'gg-core-cli.exe'
+          $id = ((& $cli version --json) -join '') | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $id.commit -cne $env:PRODUCER_SHA -or $id.target -cne 'windows-x86_64') { throw 'CLI identity mismatch' }
+          foreach ($feature in @('gguf','onnx','ffi','advanced')) { if ($id.features -cnotcontains $feature) { throw "missing $feature" } }
+          "GG_INSTALLED=$installed" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Output "INSTALLED_IDENTITY=PASS producer=$env:PRODUCER_SHA manifest=$env:MANIFEST_SHA"
+      - name: Acquire approved N7 Qwen fixture
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fixture = Join-Path $env:GG_WORK 'qwen2.5-0.5b-instruct-q4_k_m.gguf'
+          if (Test-Path $fixture) { throw 'fixture already exists' }
+          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 300 --max-filesize 491400032 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf' -o $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'approved fixture download failed' }
+          if ((Get-Item -LiteralPath $fixture).Length -ne 491400032) { throw 'fixture size mismatch' }
+          $sha = '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db'
+          if ((Get-FileHash -LiteralPath $fixture).Hash.ToLowerInvariant() -cne $sha) { throw 'fixture hash mismatch' }
+          "GG_FIXTURE=$fixture" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Output "APPROVED_FIXTURE=PASS bytes=491400032 sha256=$sha"
+      - name: Execute separate 60-second deadline cells
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $parseTokens = $null; $parseErrors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path './scripts/qualification/n7_long_deadline.ps1').Path,[ref]$parseTokens,[ref]$parseErrors)
+          if ($parseErrors.Count -ne 0) { throw 'long deadline harness parse failed' }
+          foreach ($e in @(Get-ChildItem Env:)) {
+            if ($e.Name -match '^(GG_CORE_|CORE_AUTH_TOKEN$|ACTIONS_|GITHUB_TOKEN$|GH_TOKEN$)') {
+              Remove-Item -LiteralPath "Env:$($e.Name)"
+            }
+          }
+          $cli = Join-Path $env:GG_INSTALLED 'gg-core-cli.exe'
+          foreach ($ctx in @(8192,16384)) {
+            foreach ($workers in @(1,2)) {
+              $label = "deadline-w$workers"
+              $out = Join-Path $env:GG_WORK "deadline-$ctx-$workers"
+              & ./scripts/qualification/n7_long_deadline.ps1 -Daemons @("$label=$cli") -TraceLabels @($label) -Out $out -ModelPath $env:GG_FIXTURE -ManifestSha256 $env:MANIFEST_SHA -Contexts @($ctx) -Threads @(1) -Workers $workers -Reps 2
+              if (-not (Test-Path -LiteralPath (Join-Path $out 'DONE'))) { throw 'deadline arm incomplete' }
+              if (@(Get-Process -Name 'gg-core-cli' -ErrorAction SilentlyContinue).Count -ne 0) { throw 'previous daemon still alive' }
+              Write-Output "LONG_DEADLINE_ARM_COMPLETE ctx=$ctx workers=$workers"
+            }
+          }
+      - name: Verify deadline observations and backend stage evidence
+        if: always()
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GG_INSTALLED -or -not $env:GG_WORK) { throw 'installation not established' }
+          $env:GG_MANIFEST_FILE = Join-Path $env:GG_INSTALLED 'gg-core-package.json'
+          @'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import sys
+          sys.path.insert(0,str(Path("scripts/qualification").resolve()))
+          import n7_stop_stage_report as report
+          from installed_runtime_pin import verify_runtime
+          work=Path(os.environ["GG_WORK"])
+          manifest=Path(os.environ["GG_MANIFEST_FILE"])
+          pin=os.environ["MANIFEST_SHA"]
+          producer=os.environ["PRODUCER_SHA"]
+          outcomes={}
+          for ctx in (8192,16384):
+              for workers in (1,2):
+                  key=f"{ctx}/{workers}"
+                  label=f"deadline-w{workers}"
+                  tag=f"{label}-ctx{ctx}-t1"
+                  root=work/f"deadline-{ctx}-{workers}"
+                  path=root/"results.jsonl"
+                  if not path.is_file():
+                      outcomes[key]="INCOMPLETE"
+                      continue
+                  rows=report.load_jsonl(path,"results")
+                  native=[r for r in rows if r["kind"]=="longDeadline"]
+                  recover=[r for r in rows if r["kind"]=="recover"]
+                  events=report.parse_err(root/(tag+".err"))
+                  stage=root/("stage-"+label)
+                  verify_runtime(stage/"gg-core-cli.exe",manifest,pin,producer)
+                  model=stage/"models"/"qwen"/"model.gguf"
+                  with model.open("rb") as f:
+                      if model.stat().st_size!=491400032 or hashlib.file_digest(f,"sha256").hexdigest()!=report.APPROVED_MODEL_SHA:
+                          raise SystemExit("post-use model mismatch")
+                  ok=(root/"DONE").is_file() and len(native)==len(recover)==2 and {r["rep"] for r in native}=={0,1} and {r["rep"] for r in recover}=={0,1}
+                  for row in native:
+                      stage_result=report.stages_for(events,row["requestId"],"prefillDeadline")
+                      print("LONG_DEADLINE_ROW="+json.dumps({"ctx":ctx,"workers":workers,"measurement":row,"stages":stage_result},sort_keys=True),flush=True)
+                      ok=ok and row.get("ok") is True and row.get("timeoutMs")==60000 and row.get("answeredAfterMs",0)>=60000 and stage_result.get("incomplete") is False and stage_result.get("observe_ms",float("inf"))<=(stage_result.get("last_decode_ms") or 0)+5
+                  for row in recover:
+                      print("LONG_DEADLINE_RECOVERY="+json.dumps({"ctx":ctx,"workers":workers,"measurement":row},sort_keys=True),flush=True)
+                      ok=ok and row.get("ok") is True and row.get("alive") is True
+                  outcomes[key]="PASS" if ok else "FAIL"
+          print("LONG_DEADLINE_OUTCOMES="+json.dumps(outcomes,sort_keys=True),flush=True)
+          print("NOT PROVEN: full #184, historical throughput/quality comparators, multiple seeds, representative offline host, independent consumer and review; CPU observation begins after terminal",flush=True)
+          if len(outcomes)!=4 or any(v!="PASS" for v in outcomes.values()):
+              raise SystemExit("long deadline qualification incomplete or failed")
+          print("LONG_DEADLINE=PASS cells=8",flush=True)
+          '@ | python -
+          $reportExit = $LASTEXITCODE
+          Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
+          Test-GgPackage -Directory $env:GG_INSTALLED -ManifestSha256 $env:MANIFEST_SHA | Out-Null
+          if ($reportExit -ne 0) { throw "long deadline report failed: $reportExit" }
