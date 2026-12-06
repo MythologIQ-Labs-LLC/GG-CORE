@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 
+from journey_cli import JourneyError
 from typed_onnx_negative import NegativeError, unauthenticated_refused
 from typed_onnx_readiness import wait_typed_ready
 
@@ -182,7 +183,7 @@ def exercise_models(binary, env, spec):
             "missing_auth": "pass"}
 
 
-def run_checks(binary, spec, stage, timeout):
+def run_checks(binary, spec, stage, timeout, stress=False):
     # A fresh endpoint/token tie the client to the daemon; no resource/sandbox overrides.
     env = {k: v for k, v in os.environ.items() if k != "CORE_AUTH_TOKEN" and not k.startswith("GG_CORE_")}
     env["CORE_AUTH_TOKEN"] = secrets.token_hex(32)
@@ -201,7 +202,11 @@ def run_checks(binary, spec, stage, timeout):
             failure = wait_typed_ready(_invoke_probe, binary, env, daemon, timeout)
             if failure is not None:
                 raise AcceptanceError(failure)
-            return exercise_models(binary, env, spec)
+            checks = exercise_models(binary, env, spec)
+            if stress:
+                import typed_onnx_stress
+                checks["stress"] = typed_onnx_stress.exercise(binary, env, spec, daemon)
+            return checks
         finally:
             daemon.terminate()
             try:
@@ -217,6 +222,7 @@ def main(argv=None):
     parser.add_argument("--spec", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, required=True)
     parser.add_argument("--startup-timeout", type=int, default=180)
+    parser.add_argument("--stress", action="store_true")
     add_runtime_args(parser)
     args = parser.parse_args(argv)
     receipt = {"schema": 1, "status": "FAIL", "scope": "offline_packaged_typed_onnx_functional",
@@ -231,10 +237,12 @@ def main(argv=None):
         receipt.update(source_commit=spec["source_commit"], binary_sha256=spec["binary_sha256"],
                        model_sha256={t: spec[t]["model_sha256"] for t in ("embedding", "classification")},
                        platform=platform.system())
-        receipt["checks"] = run_checks(binary, spec, args.stage.resolve(), args.startup_timeout)
+        receipt["checks"] = run_checks(binary, spec, args.stage.resolve(), args.startup_timeout, args.stress)
+        if args.stress:
+            receipt["scope"] = "hosted_or_local_packaged_typed_onnx_bounded_stress"
         receipt["status"] = "PASS"
-    except (AcceptanceError, ValueError, KeyError, OSError, TypeError) as exc:
-        receipt["error_code"] = (str(exc) if isinstance(exc, AcceptanceError)
+    except (AcceptanceError, JourneyError, ValueError, KeyError, OSError, TypeError) as exc:
+        receipt["error_code"] = (str(exc) if isinstance(exc, (AcceptanceError, JourneyError))
                                  else "invalid-input-or-environment")
     # Operator chooses a protected receipt directory. No local paths, prompts,
     # model output, classification text, auth tokens, or raw stderr are emitted.
