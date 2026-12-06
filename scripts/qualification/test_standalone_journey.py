@@ -40,6 +40,23 @@ class Refused(unittest.TestCase):
         self.assertTrue(cli.refused(self.res(1, b"Authentication FAILED"), ("authentication failed",)))
 
 
+class GenerationTemplate(unittest.TestCase):
+    def test_template_is_explicit_and_raw_default_preserved(self):
+        reply = subprocess.CompletedProcess([], 0, b"generated", b"")
+        with patch.object(cli, "invoke", return_value=reply) as invoke:
+            cli.require_infer(None, {}, "smol", "target", chat_template="chatml")
+            self.assertEqual(invoke.call_args.args[2][-2:], ["--chat-template", "chatml"])
+            cli.require_infer(None, {}, "qwen", "source")
+            self.assertNotIn("--chat-template", invoke.call_args.args[2])
+
+    def test_empty_completion_still_fails_with_template(self):
+        reply = subprocess.CompletedProcess([], 0, b"\n", b"")
+        with patch.object(cli, "invoke", return_value=reply):
+            with self.assertRaisesRegex(cli.JourneyError, "target-does-not-serve"):
+                cli.require_infer(None, {}, "smol", "target-does-not-serve",
+                                  chat_template="chatml")
+
+
 class WaitReady(unittest.TestCase):
     def test_timeout_reports_last_reason(self):
         clock = iter(range(0, 100, 10))

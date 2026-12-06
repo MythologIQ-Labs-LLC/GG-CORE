@@ -120,7 +120,8 @@ class Journey:
         if cli.invoke(self.binary, self.env, args, timeout=600).returncode != 0:
             raise JourneyError("switch-not-loaded")
         cli.wait_ready(self.binary, self.env, self.daemon, [dst["id"]], 120)
-        cli.require_infer(self.binary, self.env, dst["id"], "target-does-not-serve")
+        cli.require_infer(self.binary, self.env, dst["id"], "target-does-not-serve",
+                          chat_template=dst.get("chat_template"))
         if cli.infer(self.binary, self.env, src["id"])[0] == 0:
             raise JourneyError("source-still-served")
 
