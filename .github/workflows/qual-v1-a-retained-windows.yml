@@ -1,8 +1,8 @@
 # Isolated pinned single-model hosted qualification; do not merge or release.
-name: Qualification - Campaign A exact installed history and structured closure
+name: Qualification - Campaign A #315 model-correct paired comparison
 on:
   push:
-    branches: [qual/v1-a-exact-history-structured-closure]
+    branches: [qual/v1-a-315-chat-equivalent]
 permissions:
   contents: read
   actions: read
@@ -19,7 +19,7 @@ env:
 jobs:
   retained-package:
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 35
     defaults:
       run:
         shell: pwsh
@@ -42,36 +42,6 @@ jobs:
           Write-Output "tooling=$env:TOOLING_SHA harness=$env:GITHUB_SHA host=$env:ImageOS run=$env:GITHUB_RUN_ID"
           python --version
           if ($LASTEXITCODE -ne 0) { throw 'Python unavailable' }
-      - name: Parse native harness and execute acceptance-tool regressions
-        working-directory: src/scripts/qualification
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $tokens = $null; $errors = $null
-          $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path n7_packaged_stop_tail.ps1).Path,[ref]$tokens,[ref]$errors)
-          if ($errors.Count) { throw ('PowerShell parse failure: ' + (($errors | ForEach-Object Message) -join '; ')) }
-          @'
-          import sys
-          import unittest
-          suites = {
-              "test_n7_stop_stage_report.py": 93,
-              "test_installed_runtime_pin.py": 12,
-              "test_onnx_fixture_pin.py": 5,
-              "test_standalone_journey.py": 17,
-              "test_journey_typed.py": 7,
-              "test_typed_onnx_packaged_acceptance.py": 7,
-              "test_structured_cli_gate.py": 4,
-              "test_history_replay.py": 6,
-              "test_typed_onnx_stress.py": 3,
-              "test_campaign_a_consolidated.py": 3,
-          }
-          for pattern, expected in suites.items():
-              suite = unittest.defaultTestLoader.discover(".", pattern=pattern)
-              result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
-              if not result.wasSuccessful() or result.skipped or result.testsRun != expected:
-                  raise SystemExit("qualification failed: " + pattern)
-          print("MODEL_FREE_REGRESSIONS=PASS tests=157")
-          '@ | python -
-          if ($LASTEXITCODE -ne 0) { throw 'model-free regression failure' }
       - name: Retrieve and pin retained package
         env:
           GH_TOKEN: ${{ github.token }}
@@ -147,7 +117,7 @@ jobs:
           (root/"provenance.json").write_text(json.dumps(fixtures,sort_keys=True),encoding="utf-8")
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw 'GGUF fixture acquisition failed' }
-      - name: Execute unchanged structured acceptance independently for each model
+      - name: Compare constrained and unconstrained requests with identical rendered prompts
         working-directory: src
         run: |
           $ErrorActionPreference = 'Stop'
@@ -158,29 +128,34 @@ jobs:
           import os
           from pathlib import Path
           import shutil
-          import subprocess
           import sys
+          import tempfile
+          import time
           sys.path.insert(0,str(Path("scripts/qualification").resolve()))
+          from campaign_a_consolidated import Pipe, request, complete, require, is_exact_color
           from installed_runtime_pin import verify_runtime
-          from structured_cli_gate import STEPS
+          from standalone_journey import Journey, client_env
+          from journey_spec import verify_spec
           work=Path(os.environ["GG_WORK"])
           installed=Path(os.environ["GG_INSTALLED"])
           manifest=Path(os.environ["GG_MANIFEST_FILE"])
           pin=os.environ["MANIFEST_SHA"]
           producer=os.environ["PRODUCER_SHA"]
           cli_pin="414832dfad63486af0e72c8b3950d100481f993651a28661a1bccea1322484c3"
-          logs=Path(os.environ["GITHUB_WORKSPACE"])/"closure-logs"
-          logs.mkdir(exist_ok=False)
           source=work/"gguf-inputs"
           fixtures=json.loads((source/"provenance.json").read_text(encoding="utf-8"))
-          env={k:v for k,v in os.environ.items()
-               if not k.upper().startswith(("GG_CORE_","ACTIONS_","GITHUB_","GH_"))
-               and k.upper()!="CORE_AUTH_TOKEN"}
+          logs=Path(os.environ["GITHUB_WORKSPACE"])/"closure-logs"
+          logs.mkdir(exist_ok=False)
           def sha(path):
               with path.open("rb") as f:
                   return hashlib.file_digest(f,"sha256").hexdigest()
+          # Exact literals from ChatTemplate::Qwen25 and ChatTemplate::ChatMl.
+          # Both arms get the identical fully rendered single user turn; no role
+          # authority inferred, no untrusted content bypassed. Greedy parameters.
+          user='Return only a JSON object with color blue.'
+          prompt='<|im_start|>user\n'+user+'<|im_end|>\n<|im_start|>assistant\n'
           def run(key,fixture):
-              root=work/("structured-"+key)
+              root=work/("paired-"+key)
               root.mkdir()
               for entry in json.loads(manifest.read_bytes())["files"]:
                   n=entry["path"]
@@ -190,83 +165,70 @@ jobs:
                       shutil.copyfile(installed/n,root/n)
               binary=root/"gg-core-cli.exe"
               custody=verify_runtime(binary,manifest,pin,producer)
-              if sha(binary)!=cli_pin:
-                  raise SystemExit("binary pin mismatch")
+              require(sha(binary)==cli_pin,"binary-pin")
               (root/"models").mkdir()
               model=root/"models"/fixture["name"]
               shutil.copyfile(source/fixture["name"],model)
-              if model.stat().st_size!=fixture["size"] or sha(model)!=fixture["sha256"]:
-                  raise SystemExit("model pin mismatch")
-              if key=="model_a":
-                  history=logs/"history.json"
-                  result=subprocess.run([sys.executable,str(Path("scripts/qualification/history_replay.py").resolve()),
-                                         "--binary",str(binary),"--model",str(model),
-                                         "--binary-sha256",cli_pin,"--source",producer,
-                                         "--receipt",str(history),"--installed-manifest",str(manifest),
-                                         "--installed-manifest-sha256",pin],
-                                        env=env,timeout=900,capture_output=True,check=False)
-                  if not history.is_file():
-                      raise SystemExit("missing history receipt")
-                  raw=history.read_bytes()
-                  data=json.loads(raw)
-                  print("HISTORY_RECEIPT_SHA256="+hashlib.sha256(raw).hexdigest(),flush=True)
-                  print(json.dumps(data,sort_keys=True),flush=True)
-                  expected={mode+"-"+case:("expected-refusal" if case in ("quoted-history","spoofed-role") else "generated")
-                            for mode in ("unary","stream")
-                            for case in ("clean","benign-history","quoted-history","spoofed-role","recovery")}
-                  if (result.returncode!=0 or data.get("status")!="PASS"
-                      or data.get("source")!=producer or data.get("binary_sha256")!=cli_pin
-                      or data.get("model_sha256")!=fixture["sha256"] or data.get("checks")!=expected
-                      or data.get("runtime_custody")!={"custody":"pinned-installed-package",**custody}
-                      or sha(model)!=fixture["sha256"] or verify_runtime(binary,manifest,pin,producer)!=custody):
-                      raise SystemExit("history gate failed")
-                  print("HISTORY_EXACT=PASS cells=10",flush=True)
+              require(model.stat().st_size==fixture["size"] and sha(model)==fixture["sha256"],"model-pin")
               a={"id":fixture["id"],"path":model.relative_to(root).as_posix(),"sha256":fixture["sha256"]}
               spec={"source_commit":producer,"binary":binary.name,"binary_sha256":cli_pin,
                     "model_a":a,"model_b":dict(a,id="unused-single-model-alias")}
-              spec_path=root/"spec.json"
-              spec_path.write_text(json.dumps(spec),encoding="utf-8")
-              receipt=logs/("structured-"+key+".json")
-              result=subprocess.run([sys.executable,str(Path("scripts/qualification/structured_cli_gate.py").resolve()),
-                                     "--spec",str(spec_path),"--receipt",str(receipt),
-                                     "--installed-manifest",str(manifest),"--installed-manifest-sha256",pin],
-                                    env=env,timeout=900,capture_output=True,check=False)
-              if not receipt.is_file():
-                  raise SystemExit("missing receipt: "+key)
-              raw=receipt.read_bytes()
-              data=json.loads(raw)
-              print(key+" receipt_sha256="+hashlib.sha256(raw).hexdigest(),flush=True)
-              print("STRUCTURED_FAMILY_RECEIPT="+json.dumps(data,sort_keys=True),flush=True)
-              if sha(model)!=fixture["sha256"] or verify_runtime(binary,manifest,pin,producer)!=custody:
-                  raise SystemExit("post-use custody mismatch")
-              return (result.returncode==0 and data.get("verdict")=="PASS"
-                      and data.get("runtime_custody")=={"custody":"pinned-installed-package",**custody}
-                      and data.get("source_commit")==producer and data.get("binary_sha256")==cli_pin
-                      and data.get("model_sha256")==fixture["sha256"]
-                      and set(data.get("steps",{}))==set(STEPS)
-                      and all(v=="PASS" for v in data["steps"].values()))
-          if len({v["sha256"] for v in fixtures.values()})!=2:
-              raise SystemExit("two distinct models required")
-          outcomes={}
+              require(verify_spec(spec,root)==binary,"spec-identity")
+              rows=[]
+              with tempfile.TemporaryDirectory(prefix="gg315-paired-") as temp:
+                  j=Journey(binary,spec,root,client_env(temp))
+                  try:
+                      j.identity()
+                      j.serve()
+                      for rep in range(6):
+                          row={"rep":rep}
+                          for kind in (("structured","inference") if rep%2==0 else ("inference","structured")):
+                              with Pipe(j.env) as p:
+                                  p.auth(j.env,"structured_inference_v1")
+                                  doc=request(kind,20+rep,a["id"],prompt=prompt)
+                                  start=time.monotonic()
+                                  p.send(doc)
+                                  reply=p.recv()
+                                  ms=round((time.monotonic()-start)*1000,3)
+                                  if kind=="structured":
+                                      tokens=complete(reply,kind,20+rep)
+                                      exact=True
+                                  else:
+                                      require(reply.get("type")=="inference_response" and reply.get("request_id")==20+rep
+                                              and not reply.get("error") and not reply.get("error_code")
+                                              and reply.get("finished") is True and type(reply.get("tokens_generated")) is int
+                                              and 0<=reply["tokens_generated"]<=128,"raw-terminal")
+                                      tokens=reply["tokens_generated"]
+                                      exact=is_exact_color(reply.get("output"))
+                                  row[kind]={"ms":ms,"tokens":tokens,"exact_json":exact}
+                                  p.quiet()
+                          rows.append(row)
+                  finally:
+                      j.stop()
+              require(sha(model)==fixture["sha256"] and verify_runtime(binary,manifest,pin,producer)==custody,"post-use-custody")
+              data={"source_commit":producer,"binary_sha256":cli_pin,"model_sha256":fixture["sha256"],
+                    "runtime_custody":{"custody":"pinned-installed-package",**custody},
+                    "prompt_sha256":hashlib.sha256(prompt.encode()).hexdigest(),
+                    "template":"chatml","pairs":rows,"scope":"model-correct-rendered-greedy-comparison"}
+              raw=(json.dumps(data,sort_keys=True)+"\n").encode()
+              (logs/(key+".json")).write_bytes(raw)
+              print("PAIRED_RECEIPT_SHA256="+hashlib.sha256(raw).hexdigest(),flush=True)
+              print(json.dumps(data,sort_keys=True),flush=True)
+              require(len(rows)==6 and all(r["inference"]["tokens"]>0 for r in rows),"raw-empty-baseline")
+          require(len({v["sha256"] for v in fixtures.values()})==2,"distinct-models")
           for key,fixture in fixtures.items():
-              outcomes[key]=run(key,fixture)
-              if not outcomes[key]:
-                  raise SystemExit("family gate failed; no further native test")
-          print("STRUCTURED_FAMILY_OUTCOMES="+json.dumps(outcomes,sort_keys=True),flush=True)
-          if outcomes!={"model_a":True,"model_b":True}:
-              raise SystemExit("multi-family structured gate failed")
-          print("STRUCTURED_TWO_FAMILY=PASS cells=24",flush=True)
+              run(key,fixture)
+          print("MODEL_CORRECT_PAIRED=PASS pairs=12",flush=True)
           '@ | python -
-          if ($LASTEXITCODE -ne 0) { throw 'two-family structured qualification failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'model-correct comparison failed' }
           Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
           Test-GgPackage -Directory $env:GG_INSTALLED -ManifestSha256 $env:MANIFEST_SHA | Out-Null
-          Write-Output 'PASS scoped two-family structured generation; NOT full #315 acceptance, cancellation, adversarial parity, performance or independent review'
 
-      - name: Retain exact closure receipts
+      - name: Retain paired receipts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: campaign-a-exact-history-structured-receipts
+          name: campaign-a-315-chat-equivalent-receipts
           path: closure-logs/
           retention-days: 7
           if-no-files-found: warn
