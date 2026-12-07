@@ -504,7 +504,7 @@ jobs:
               raise SystemExit("distinct GGUF fixtures required")
           spec_path = root / "spec.json"
           spec_path.write_bytes((json.dumps(spec,sort_keys=True)+"\n").encode())
-          receipt = work / "consolidated-receipt.json"
+          receipt = Path(os.environ["GITHUB_WORKSPACE"]) / "logs" / "consolidated-receipt.json"
           env = {k:v for k,v in os.environ.items()
                  if not k.upper().startswith(("GG_CORE_","ACTIONS_","GITHUB_","GH_"))
                  and k.upper()!="CORE_AUTH_TOKEN"}
