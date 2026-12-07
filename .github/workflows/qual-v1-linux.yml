@@ -1,20 +1,21 @@
 # One owner-authorized development package allocation. Never merge this harness.
-name: Qualification - Campaign A exact integration candidate
+name: Qualification - Campaign A distinct development version rollback
 
 on:
   push:
     branches:
-      - qual/v1-campaign-a-integration-exact-filters
+      - qual/v1-a-distinct-version-rollback
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: qual-v1-windows-package-bc0cebd-acl-mask
+  group: qual-v1-a-distinct-version-rollback
   cancel-in-progress: false
 
 env:
-  SOURCE_SHA: 28ef4147d12adc49b809697624735e9fce41ab4d
+  SOURCE_SHA: e7182d2caa6c6a9e5c0290385382b8ddd9a19a04
   RUST_TOOLCHAIN: 1.99.1
   FEATURES: onnx,gguf,ffi,advanced
   CARGO_TERM_COLOR: never
@@ -121,37 +122,6 @@ jobs:
           python test_audit_windows_pe_imports.py 2>&1 | Tee-Object "$logs/pe-parser-tests.log"
           if ($LASTEXITCODE -ne 0) { throw 'PE parser regressions failed' }
 
-      - name: Parse native harness and execute acceptance-tool regressions
-        working-directory: src/scripts/qualification
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $tokens = $null; $errors = $null
-          $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path n7_packaged_stop_tail.ps1).Path,[ref]$tokens,[ref]$errors)
-          if ($errors.Count) { throw ('PowerShell parse failure: ' + (($errors | ForEach-Object Message) -join '; ')) }
-          @'
-          import sys
-          import unittest
-          suites = {
-              "test_n7_stop_stage_report.py": 93,
-              "test_installed_runtime_pin.py": 12,
-              "test_onnx_fixture_pin.py": 5,
-              "test_standalone_journey.py": 17,
-              "test_journey_typed.py": 7,
-              "test_typed_onnx_packaged_acceptance.py": 7,
-              "test_structured_cli_gate.py": 4,
-              "test_history_replay.py": 6,
-              "test_typed_onnx_stress.py": 3,
-              "test_campaign_a_consolidated.py": 3,
-          }
-          for pattern, expected in suites.items():
-              suite = unittest.defaultTestLoader.discover(".", pattern=pattern)
-              result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
-              if not result.wasSuccessful() or result.skipped or result.testsRun != expected:
-                  raise SystemExit("qualification failed: " + pattern)
-          print("MODEL_FREE_REGRESSIONS=PASS tests=157")
-          '@ | python -
-          if ($LASTEXITCODE -ne 0) { throw 'model-free regression failure' }
-
       - name: Prepare toolchain after regression gates
         working-directory: src/core-runtime
         run: |
@@ -177,40 +147,6 @@ jobs:
           & $protoc --version | Tee-Object "$logs/environment.log" -Append
           if ($LASTEXITCODE -ne 0) { throw 'protoc failed' }
           python --version | Tee-Object "$logs/environment.log" -Append
-
-      - name: Exact source formatting and affected Rust contracts
-        working-directory: src/core-runtime
-        run: |
-          $ErrorActionPreference = 'Stop'
-          rustup component add rustfmt --toolchain $env:RUST_TOOLCHAIN
-          if ($LASTEXITCODE -ne 0) { throw 'rustfmt unavailable' }
-          cargo fmt --all --check
-          if ($LASTEXITCODE -ne 0) { throw 'format gate failed' }
-          # Exact previously executed Linux module paths, with two Unix-only
-          # CLI socket tests explicitly excluded by their source cfg on Windows.
-          $suites = [ordered]@{
-            'cli::typed_cmd::' = 13
-            'engine::inference::typed::tests::' = 16
-            'scheduler::worker_typed::tests::' = 1
-            'scheduler::worker_typed_tests::' = 8
-            'ipc::protocol_typed::tests::' = 9
-          }
-          foreach ($filter in $suites.Keys) {
-            $expected = $suites[$filter]
-            $log = @(cargo test --locked --release --lib --features $env:FEATURES $filter -- --test-threads=1 2>&1)
-            $exit = $LASTEXITCODE
-            $log | ForEach-Object { Write-Output $_ }
-            if ($exit -ne 0 -or ($log -join "\n") -notmatch "test result: ok\. $expected passed; 0 failed; 0 ignored;") { throw "typed Rust gate failed: $filter" }
-          }
-          $external = [ordered]@{'secure_facade_typed_test'=5;'public_status_quantiles_test'=2}
-          foreach ($test in $external.Keys) {
-            $expected = $external[$test]
-            $log = @(cargo test --locked --release --features $env:FEATURES --test $test -- --test-threads=1 2>&1)
-            $exit = $LASTEXITCODE
-            $log | ForEach-Object { Write-Output $_ }
-            if ($exit -ne 0 -or ($log -join "\n") -notmatch "test result: ok\. $expected passed; 0 failed; 0 ignored;") { throw "external Rust gate failed: $test" }
-          }
-          Write-Output 'A_EXACT_SOURCE_CONTRACTS=PASS'
 
       - name: Locked CPU development build
         working-directory: src/core-runtime
@@ -245,7 +181,7 @@ jobs:
           $json = (& $exe version --json) -join ''
           if ($LASTEXITCODE -ne 0) { throw 'built executable failed' }
           $id = $json | ConvertFrom-Json
-          if ($id.name -cne 'GG-CORE' -or $id.commit -cne $env:SOURCE_SHA -or $id.version -cne '0.10.0-rc.1' -or $id.target -cne 'windows-x86_64') { throw 'built identity mismatch' }
+          if ($id.name -cne 'GG-CORE' -or $id.commit -cne $env:SOURCE_SHA -or $id.version -cne '1.0.0-dev.20261207' -or $id.target -cne 'windows-x86_64') { throw 'built identity mismatch' }
           foreach ($f in $env:FEATURES.Split(',')) { if ($id.features -cnotcontains $f) { throw "missing feature $f" } }
           if ($id.features -ccontains 'gguf-cuda' -or $id.features -ccontains 'gguf-metal') { throw 'unexpected accelerator' }
           $json | Set-Content "$env:GITHUB_WORKSPACE/logs/built-version.json" -Encoding utf8
@@ -268,275 +204,96 @@ jobs:
           "manifest_sha256=$pin" | Set-Content "$env:GITHUB_WORKSPACE/logs/package-identity.log"
           "archive_sha256=$hash" | Add-Content "$env:GITHUB_WORKSPACE/logs/package-identity.log"
 
-      - name: Install exact archive into disposable prefix and verify identity
-        working-directory: src
+      - name: Retrieve exact predecessor development archive
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $prefix = Join-Path $env:RUNNER_TEMP 'gg-core-isolated-prefix'
-          $data = Join-Path $env:RUNNER_TEMP 'gg-core-isolated-data'
-          if ((Test-Path $prefix) -or (Test-Path $data)) { throw 'installation paths already exist' }
-          if ((Get-FileHash $env:GG_ARCHIVE -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:GG_ARCHIVE_SHA) { throw 'archive changed' }
-          & ./scripts/packaging/install-offline.ps1 -Package $env:GG_ARCHIVE -ManifestSha256 $env:GG_MANIFEST_SHA -Prefix $prefix -DataDir $data | Tee-Object "$env:GITHUB_WORKSPACE/logs/install.log"
-          $root = Join-Path $prefix 'gg-core'
-          $version = (Get-Content (Join-Path $root 'current.txt') -Raw).Trim()
-          if ($version -cne '0.10.0-rc.1') { throw 'wrong version pointer' }
-          $installed = Join-Path $root $version
-          Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
-          $manifest = Test-GgPackage -Directory $installed -ManifestSha256 $env:GG_MANIFEST_SHA
-          if ($manifest.label -cne 'dev' -or $manifest.commit -cne $env:SOURCE_SHA -or $manifest.authenticode -cne 'not-checked') { throw 'unexpected manifest identity' }
-          & ./scripts/verify-windows-msvc-runtime.ps1 -StageDirectory $installed | Tee-Object "$env:GITHUB_WORKSPACE/logs/msvc-installed.log"
-          python scripts/audit_windows_pe_imports.py $installed | Tee-Object "$env:GITHUB_WORKSPACE/logs/pe-installed.json"
-          if ($LASTEXITCODE -ne 0) { throw 'installed PE closure failed' }
-          foreach ($name in @('gg-core-cli.exe','gg_core.dll','gg_core.h')) {
-            if ((Get-FileHash (Join-Path $installed $name)).Hash -cne (Get-FileHash (Join-Path $env:GG_STAGE $name)).Hash) { throw "installed byte mismatch: $name" }
-          }
-          $json = (& (Join-Path $installed 'gg-core-cli.exe') version --json) -join ''
-          if ($LASTEXITCODE -ne 0) { throw 'installed executable failed' }
-          $built = Get-Content "$env:GITHUB_WORKSPACE/logs/built-version.json" -Raw
-          if ($json.Trim() -cne $built.Trim()) { throw 'installed identity differs from build' }
-          $json | Set-Content "$env:GITHUB_WORKSPACE/logs/installed-version.json" -Encoding utf8
-          & (Join-Path $installed 'gg-core-cli.exe') --help | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw 'installed help failed' }
-          if (!(Test-Path (Join-Path $root 'bin/gg-core-cli.cmd') -PathType Leaf)) { throw 'launcher missing' }
-          $recover = Join-Path $installed 'tools/recover-state.ps1'
-          if (!(Test-Path -LiteralPath $recover -PathType Leaf)) { throw 'packaged recovery tool missing' }
-          $state = Join-Path $data 'state'
-          if (!(Test-Path -LiteralPath $state -PathType Container)) { throw 'installed state directory missing' }
-          $account = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-          $shell = (Get-Process -Id $PID).Path
-          $output = @(& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $recover -DataDir $data -ServiceAccount $account)
-          $code = $LASTEXITCODE
-          $output | Tee-Object "$env:GITHUB_WORKSPACE/logs/installed-recovery.log"
-          if ($code -ne 0 -or $output -notcontains 'recover-state: no problems found') { throw 'installed recovery verification failed' }
-          $receipt = [ordered]@{ source_sha=$env:SOURCE_SHA; archive_sha256=$env:GG_ARCHIVE_SHA; manifest_sha256=$env:GG_MANIFEST_SHA; installed_cli_sha256=(Get-FileHash (Join-Path $installed 'gg-core-cli.exe')).Hash.ToLowerInvariant(); scope='hosted_windows_development_install'; recovery_dacl_verified=$true; result='PASS'; clean_image=$false; native_inference=$false; release_qualified=$false }
-          $receipt | ConvertTo-Json | Set-Content "$env:GITHUB_WORKSPACE/logs/install-receipt.json" -Encoding utf8
-
-      - name: Bind new installed package to native acceptance
-        working-directory: src
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $work = Join-Path $env:RUNNER_TEMP 'campaign-a-integrated-native'
-          if (Test-Path $work) { throw 'nonfresh native stage' }
+          $work = Join-Path $env:RUNNER_TEMP 'gg112-predecessor'
           New-Item -ItemType Directory $work | Out-Null
-          $installed = Join-Path $env:RUNNER_TEMP 'gg-core-isolated-prefix/gg-core/0.10.0-rc.1'
-          $exe = Join-Path $installed 'gg-core-cli.exe'
-          $cliPin = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "GG_WORK=$work" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-          "GG_INSTALLED=$installed" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-          "MANIFEST_SHA=$env:GG_MANIFEST_SHA" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-          "PRODUCER_SHA=$env:SOURCE_SHA" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-          "GG_CLI_SHA=$cliPin" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Output "A_INTEGRATED_PACKAGE source=$env:SOURCE_SHA manifest=$env:GG_MANIFEST_SHA cli=$cliPin"
-      - name: Acquire exact previously approved ONNX fixture data
+          $zip = Join-Path $work 'package.zip'
+          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/MythologIQ-Labs-LLC/GG-CORE/actions/artifacts/15914244821/zip" -o $zip
+          if ($LASTEXITCODE -ne 0) { throw 'artifact download failed' }
+          if ((Get-FileHash $zip).Hash.ToLowerInvariant() -cne 'a48f33194339de303761b94df3a779bca376306d347b2f51aa31dd5ffcdedbdd') { throw 'predecessor ZIP mismatch' }
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $work 'download')
+          $old = Join-Path $work 'download/packages/gg-core-v0.10.0-rc.1-windows-x86_64-offline.tar.gz'
+          if ((Get-FileHash $old).Hash.ToLowerInvariant() -cne 'f8a456da7af899d43d88eaaf70fb6fdf71c869a9a1bdf04a8978ed7ca5d83ae7') { throw 'predecessor archive mismatch' }
+          "GG_OLD_ARCHIVE=$old" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Real version upgrade, rollback, corruption refusal and state preservation
         working-directory: src
         run: |
           $ErrorActionPreference = 'Stop'
-          @'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-          import subprocess
-
-          work = Path(os.environ["GG_WORK"])
-          root = work / "onnx-inputs"
-          root.mkdir()
-          fixtures = {
-              "embedding": {
-                  "id": "minilm", "repo": "Xenova/all-MiniLM-L6-v2",
-                  "revision": "08a308f628bc9d6774b7922f319eb1b65afa1a82",
-                  "model": ("onnx/model.onnx", 90387606, "759c3cd2b7fe7e93933ad23c4c9181b7396442a2ed746ec7c1d46192c469c46e"),
-                  "tokenizer": ("tokenizer.json", 711661, "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"),
-                  "blob": "c17ed520ed8438736732a54957a69306b8822215",
-              },
-              "classification": {
-                  "id": "distilbert-sst2", "repo": "distilbert/distilbert-base-uncased-finetuned-sst-2-english",
-                  "revision": "4643665f84c6760e3cbf6adaace6c398592270af",
-                  "model": ("onnx/model.onnx", 267955711, "252cf7048af94a1599019fef35961b2bd3d6db13df0b0a4b032b92baeae31939"),
-                  "tokenizer": ("onnx/tokenizer.json", 711396, "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"),
-                  "blob": "688882a79f44442ddc1f60d70334a7ff5df0fb47",
-              },
-          }
-          def sha(path):
-              with path.open("rb") as f:
-                  return hashlib.file_digest(f, "sha256").hexdigest()
-          for task, info in fixtures.items():
-              dest = root / info["id"]
-              dest.mkdir()
-              for kind in ("model", "tokenizer"):
-                  remote, size, digest = info[kind]
-                  target = dest / ("model.onnx" if kind == "model" else "tokenizer.json")
-                  url = "https://huggingface.co/" + info["repo"] + "/resolve/" + info["revision"] + "/" + remote
-                  subprocess.run(["curl.exe","--fail","--silent","--show-error","--location","--proto","=https",
-                                  "--proto-redir","=https","--max-time","300","--max-filesize",str(size),
-                                  url,"-o",str(target)], check=True, timeout=310)
-                  if target.stat().st_size != size or sha(target) != digest:
-                      raise SystemExit("fixture identity mismatch: " + task + "/" + kind)
-                  if kind == "tokenizer":
-                      raw = target.read_bytes()
-                      git_blob = hashlib.sha1(("blob " + str(len(raw)) + "\0").encode() + raw).hexdigest()
-                      if git_blob != info["blob"]:
-                          raise SystemExit("tokenizer git blob mismatch")
-                  print(task + "/" + kind + " verified bytes=" + str(size) + " sha256=" + digest, flush=True)
-          (root / "provenance.json").write_text(json.dumps(fixtures,sort_keys=True),encoding="utf-8")
-          print("APPROVED_ONNX_INPUTS=PASS files=4",flush=True)
-          '@ | python -
-          if ($LASTEXITCODE -ne 0) { throw 'fixture acquisition failed' }
-      - name: Acquire previously approved distinct GGUF fixtures
-        run: |
-          $ErrorActionPreference = 'Stop'
-          @'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-          import subprocess
-          root = Path(os.environ["GG_WORK"]) / "gguf-inputs"
-          root.mkdir()
-          fixtures = {
-              "model_a": {"id":"qwen","name":"qwen2.5-0.5b-instruct-q4_k_m.gguf",
-                          "url":"https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
-                          "size":491400032,"sha256":"74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"},
-              "model_b": {"id":"smol","name":"SmolLM2-1.7B-Instruct-Q4_K_M.gguf",
-                          "url":"https://huggingface.co/bartowski/SmolLM2-1.7B-Instruct-GGUF/resolve/72da00985aa7cb57cd436a6172be99c3bd906d9c/SmolLM2-1.7B-Instruct-Q4_K_M.gguf",
-                          "size":1055609824,"sha256":"77665ea4815999596525c636fbeb56ba8b080b46ae85efef4f0d986a139834d7"},
-          }
-          for key, fixture in fixtures.items():
-              target = root / fixture["name"]
-              subprocess.run(["curl.exe","--fail","--silent","--show-error","--location","--proto","=https",
-                              "--proto-redir","=https","--max-time","600","--max-filesize",str(fixture["size"]),
-                              fixture["url"],"-o",str(target)],check=True,timeout=610)
-              with target.open("rb") as f:
-                  digest = hashlib.file_digest(f,"sha256").hexdigest()
-              if target.stat().st_size != fixture["size"] or digest != fixture["sha256"]:
-                  raise SystemExit("fixture identity mismatch: "+key)
-              print(key+" approved bytes="+str(fixture["size"])+" sha256="+digest,flush=True)
-          (root/"provenance.json").write_text(json.dumps(fixtures,sort_keys=True),encoding="utf-8")
-          '@ | python -
-          if ($LASTEXITCODE -ne 0) { throw 'GGUF fixture acquisition failed' }
-      - name: Execute consolidated remaining IPC and resource observations
-        working-directory: src
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $env:GG_MANIFEST_FILE = Join-Path $env:GG_INSTALLED 'gg-core-package.json'
-          @'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-          import shutil
-          import subprocess
-          import sys
-
-          work = Path(os.environ["GG_WORK"])
-          installed = Path(os.environ["GG_INSTALLED"])
-          manifest = Path(os.environ["GG_MANIFEST_FILE"])
-          pin = os.environ["MANIFEST_SHA"]
-          producer = os.environ["PRODUCER_SHA"]
-          cli_pin = os.environ["GG_CLI_SHA"]
-          inputs = work / "onnx-inputs"
-          provenance = json.loads((inputs / "provenance.json").read_text(encoding="utf-8"))
-          root = work / "journey-stage"
-          root.mkdir()
-          sys.path.insert(0,str(Path("scripts/qualification").resolve()))
-          from installed_runtime_pin import verify_runtime
-          def sha(path):
-              with path.open("rb") as f:
-                  return hashlib.file_digest(f,"sha256").hexdigest()
-          for entry in json.loads(manifest.read_bytes())["files"]:
-              name = entry["path"]
-              if name == "gg-core-cli.exe" or name.lower().endswith(".dll"):
-                  if Path(name).name != name:
-                      raise SystemExit("nested runtime entry")
-                  shutil.copyfile(installed / name, root / name)
-          binary = root / "gg-core-cli.exe"
-          expected = verify_runtime(binary,manifest,pin,producer)
-          if sha(binary) != cli_pin:
-              raise SystemExit("CLI mismatch")
-          spec = {"source_commit":producer,"binary":binary.name,"binary_sha256":cli_pin}
-          pinned = {}
-          for task, info in provenance.items():
-              model_id = info["id"]
-              dest = root / "models" / model_id
-              dest.mkdir(parents=True)
-              model, tokenizer = dest / "model.onnx", dest / "tokenizer.json"
-              for kind, target in (("model",model),("tokenizer",tokenizer)):
-                  shutil.copyfile(inputs / model_id / target.name,target)
-                  _, size, digest = info[kind]
-                  if target.stat().st_size != size or sha(target) != digest:
-                      raise SystemExit("staged fixture mismatch")
-                  pinned[target] = digest
-              model_manifest = dest / "model.onnx.manifest.json"
-              doc = {"model_id":model_id,"name":info["repo"],"version":"1.0.0",
-                     "architecture":"onnx","license":"Apache-2.0",
-                     "capabilities":["embedding" if task=="embedding" else "text_classification"],
-                     "sha256":info["model"][2],"size_bytes":info["model"][1]}
-              if task=="classification":
-                  doc["labels"]=["NEGATIVE","POSITIVE"]
-              model_manifest.write_bytes((json.dumps(doc,sort_keys=True)+"\n").encode())
-              pinned[model_manifest]=sha(model_manifest)
-              spec[task]={"id":model_id,"revision":info["revision"],"license":"Apache-2.0"}
-              for kind,target in (("model",model),("tokenizer",tokenizer),("manifest",model_manifest)):
-                  spec[task][kind]=target.relative_to(root).as_posix()
-                  spec[task][kind+"_sha256"]=pinned[target]
-              print(task+" generated_manifest_sha256="+pinned[model_manifest],flush=True)
-          # Adapt previously verified typed fixture spec into the existing journey schema.
-          for task,key in (("embedding","onnx_embedding"),("classification","onnx_classifier")):
-              info = spec.pop(task)
-              item={"id":info["id"],"path":info["model"],"path_sha256":info["model_sha256"],
-                    "manifest":info["manifest"],"manifest_sha256":info["manifest_sha256"],
-                    "tokenizer":info["tokenizer"],"tokenizer_sha256":info["tokenizer_sha256"]}
-              if task=="embedding":
-                  item["dimensions"]=384
-              else:
-                  item["labels"]=["NEGATIVE","POSITIVE"]
-              spec[key]=item
-          gguf = work / "gguf-inputs"
-          for key,info in json.loads((gguf/"provenance.json").read_text(encoding="utf-8")).items():
-              target=root/"models"/info["name"]
-              shutil.copyfile(gguf/info["name"],target)
-              if target.stat().st_size!=info["size"] or sha(target)!=info["sha256"]:
-                  raise SystemExit("staged GGUF fixture mismatch")
-              pinned[target]=info["sha256"]
-              spec[key]={"id":info["id"],"path":target.relative_to(root).as_posix(),"sha256":info["sha256"]}
-          spec["model_b"]["chat_template"]="chatml"
-          if spec["model_a"]["sha256"]==spec["model_b"]["sha256"]:
-              raise SystemExit("distinct GGUF fixtures required")
-          spec_path = root / "spec.json"
-          spec_path.write_bytes((json.dumps(spec,sort_keys=True)+"\n").encode())
-          receipt = work / "consolidated-receipt.json"
-          env = {k:v for k,v in os.environ.items()
-                 if not k.upper().startswith(("GG_CORE_","ACTIONS_","GITHUB_","GH_"))
-                 and k.upper()!="CORE_AUTH_TOKEN"}
-          result = subprocess.run([sys.executable,str(Path("scripts/qualification/campaign_a_consolidated.py").resolve()),
-                                   "--spec",str(spec_path),"--receipt",str(receipt),
-                                   "--installed-manifest",str(manifest),"--installed-manifest-sha256",pin],
-                                  env=env,timeout=1800,capture_output=True,check=False)
-          if not receipt.is_file():
-              raise SystemExit("consolidated gate produced no receipt")
-          raw = receipt.read_bytes()
-          data = json.loads(raw)
-          print("consolidated receipt_sha256="+hashlib.sha256(raw).hexdigest(),flush=True)
-          print(json.dumps(data,sort_keys=True),flush=True)
-          if any(sha(p)!=h for p,h in pinned.items()) or verify_runtime(binary,manifest,pin,producer)!=expected:
-              raise SystemExit("post-use fixture/runtime mutation")
-          print("CONSOLIDATED_FIXTURES_POST_USE=PASS files="+str(len(pinned)),flush=True)
-          if (result.returncode!=0 or data.get("status")!="PASS"
-              or data.get("runtime_custody")!={"custody":"pinned-installed-package",**expected}
-              or data.get("source_commit")!=producer or data.get("binary_sha256")!=cli_pin
-              or set(data.get("lanes",{}))!={"model_a","model_b"}
-              or set(data["lanes"]["model_a"])!={"structured_control","comparison","typed_cycles"}
-              or set(data["lanes"]["model_b"])!={"structured_control","comparison"}
-              or any(len(data["lanes"][k]["comparison"]["pairs"])!=3 for k in ("model_a","model_b"))
-              or len(data["lanes"]["model_a"]["typed_cycles"]["cycles"])!=4):
-              raise SystemExit("consolidated gate failed or incomplete")
-          print("CONSOLIDATED_A=PASS structured_families=2 typed_cycles=4",flush=True)
-          '@ | python -
-          if ($LASTEXITCODE -ne 0) { throw 'consolidated gate failed' }
+          $prefix = Join-Path $env:RUNNER_TEMP 'gg112-prefix'
+          $data = Join-Path $env:RUNNER_TEMP 'gg112-data'
+          if ((Test-Path $prefix) -or (Test-Path $data)) { throw 'nonfresh install paths' }
+          $old = '0.10.0-rc.1'
+          $new = '1.0.0-dev.20261207'
+          $oldSource = 'bc0cebd3b714e42958bb61d71e8c281acc04de4e'
+          $oldPin = '6c36fec417aaf0db5d187ccdcc5fbe2a309e80200f3eefc80e0fac52a671478e'
+          $root = Join-Path $prefix 'gg-core'
           Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
-          Test-GgPackage -Directory $env:GG_INSTALLED -ManifestSha256 $env:MANIFEST_SHA | Out-Null
-          Write-Output 'PASS scoped hosted Windows consolidated IPC and resource observations'
-          Write-Output 'NOT PROVEN: clean offline host, active-native stop timing, memory/quality acceptance thresholds, historical N7 comparators, independent acceptance, release'
+          Import-Module ./scripts/packaging/lib/GgCoreInstall.psm1 -Force
+          function Assert-Current($version,$source) {
+            if ((Get-GgPointer $root 'current') -cne $version) { throw 'current pointer mismatch' }
+            $launcher = Join-Path $root 'bin/gg-core-cli.cmd'
+            $json = (& $launcher version --json) -join ''
+            if ($LASTEXITCODE -ne 0) { throw 'launcher execution failed' }
+            $id = $json | ConvertFrom-Json
+            if ($id.version -cne $version -or $id.commit -cne $source) { throw 'launcher identity mismatch' }
+          }
+          function Assert-Data {
+            foreach ($name in $sentinels.Keys) {
+              if ((Get-FileHash (Join-Path $data $name)).Hash -cne $sentinels[$name]) { throw 'data changed' }
+            }
+          }
+          & ./scripts/packaging/install-offline.ps1 -Package $env:GG_OLD_ARCHIVE -ManifestSha256 $oldPin -Prefix $prefix -DataDir $data
+          Assert-Current $old $oldSource
+          $oldDir = Join-Path $root $old
+          $newDir = Join-Path $root $new
+          Test-GgPackage -Directory $oldDir -ManifestSha256 $oldPin | Out-Null
+          $sentinels = @{}
+          foreach ($name in @('models/qualification-sentinel','tokenizers/qualification-sentinel','state/qualification-sentinel')) {
+            $file = Join-Path $data $name
+            [IO.File]::WriteAllText($file, 'isolated qualification sentinel')
+            $sentinels[$name] = (Get-FileHash $file).Hash
+          }
+          if ((Get-FileHash $env:GG_ARCHIVE).Hash.ToLowerInvariant() -cne $env:GG_ARCHIVE_SHA) { throw 'successor archive changed' }
+          & ./scripts/packaging/install-offline.ps1 -Package $env:GG_ARCHIVE -ManifestSha256 $env:GG_MANIFEST_SHA -Prefix $prefix -DataDir $data
+          Assert-Current $new $env:SOURCE_SHA
+          if ((Get-GgPointer $root 'previous') -cne $old) { throw 'previous pointer mismatch' }
+          Assert-Data
+          Test-GgPackage -Directory $oldDir -ManifestSha256 $oldPin | Out-Null
+          Test-GgPackage -Directory $newDir -ManifestSha256 $env:GG_MANIFEST_SHA | Out-Null
+          $rollback = Join-Path $newDir 'tools/rollback.ps1'
+          # Discriminating rollback negative: corrupt one old payload, no pointer changes.
+          $victim = Join-Path $oldDir 'gg_core.h'
+          $original = [IO.File]::ReadAllBytes($victim)
+          $refused = $false
+          try {
+            [IO.File]::AppendAllText($victim, 'qualification corruption')
+            try { & $rollback -Prefix $prefix -To $old }
+            catch { if ($_ -notmatch 'failed verification') { throw }; $refused = $true }
+            if (!$refused) { throw 'corrupt rollback unexpectedly succeeded' }
+            Assert-Current $new $env:SOURCE_SHA
+            if ((Get-GgPointer $root 'previous') -cne $old) { throw 'corrupt rollback changed previous pointer' }
+            Assert-Data
+          } finally { [IO.File]::WriteAllBytes($victim, $original) }
+          Test-GgPackage -Directory $oldDir -ManifestSha256 $oldPin | Out-Null
+          & $rollback -Prefix $prefix
+          Assert-Current $old $oldSource
+          if ((Get-GgPointer $root 'previous') -cne $new) { throw 'rollback previous mismatch' }
+          Assert-Data
+          & $rollback -Prefix $prefix -To $new
+          Assert-Current $new $env:SOURCE_SHA
+          if ((Get-GgPointer $root 'previous') -cne $old) { throw 'rollforward previous mismatch' }
+          Assert-Data
+          Test-GgPackage -Directory $oldDir -ManifestSha256 $oldPin | Out-Null
+          Test-GgPackage -Directory $newDir -ManifestSha256 $env:GG_MANIFEST_SHA | Out-Null
+          $receipt = [ordered]@{status='PASS';scope='isolated-hosted-development-package-pointer-and-data-preservation';old_source=$oldSource;new_source=$env:SOURCE_SHA;old_version=$old;new_version=$new;old_manifest_sha256=$oldPin;new_manifest_sha256=$env:GG_MANIFEST_SHA;old_cli_sha256=(Get-FileHash (Join-Path $oldDir 'gg-core-cli.exe')).Hash.ToLowerInvariant();new_cli_sha256=(Get-FileHash (Join-Path $newDir 'gg-core-cli.exe')).Hash.ToLowerInvariant();upgrade=$true;rollback=$true;rollforward=$true;corrupt_target_refused=$true;data_sentinels_preserved=3;release_qualified=$false}
+          $receipt | ConvertTo-Json | Set-Content "$env:GITHUB_WORKSPACE/logs/version-rollback-receipt.json" -Encoding utf8
+          $receipt | ConvertTo-Json -Compress
+          Write-Output 'DISTINCT_VERSION_ROLLBACK=PASS'
 
       - name: Final source identity
         working-directory: src
@@ -547,24 +304,23 @@ jobs:
           $changes | Set-Content "$env:GITHUB_WORKSPACE/logs/final-status.log"
           if (@($changes | Where-Object { $_ -cne ' M core-runtime/include/gg_core.h' }).Count -ne 0) { throw 'unexpected source changes' }
 
-      - name: Retain development archive (not a release)
+      - name: Retain development archive and receipt
         if: always() && env.GG_ARCHIVE != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: gg-core-dev-windows-campaign-a-28ef414
+          name: gg-core-dev-distinct-version-rollback
           path: |
             packages/*.tar.gz
             packages/*.tar.gz.sha256
-            logs/package-identity.log
-            logs/install-receipt.json
+            logs/
           retention-days: 7
           if-no-files-found: error
 
-      - name: Retain diagnostic logs
-        if: always()
+      - name: Retain diagnostics if build failed
+        if: always() && env.GG_ARCHIVE == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: qual-v1-campaign-a-integration-logs
+          name: gg-core-dev-distinct-version-diagnostics
           path: logs/
           retention-days: 7
           if-no-files-found: warn
