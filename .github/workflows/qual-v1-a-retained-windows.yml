@@ -1,8 +1,8 @@
 # Isolated pinned single-model hosted qualification; do not merge or release.
-name: Qualification - Campaign A two-family structured generation
+name: Qualification - Campaign A exact installed history and structured closure
 on:
   push:
-    branches: [qual/v1-a-retained-windows-structured-families]
+    branches: [qual/v1-a-exact-history-structured-closure]
 permissions:
   contents: read
   actions: read
@@ -10,16 +10,16 @@ concurrency:
   group: qual-v1-a-retained-windows-structured-families
   cancel-in-progress: false
 env:
-  TOOLING_SHA: 98235da91e13487a3cda353e9a1294eefb58a297
-  PRODUCER_SHA: bc0cebd3b714e42958bb61d71e8c281acc04de4e
-  ZIP_SHA: a48f33194339de303761b94df3a779bca376306d347b2f51aa31dd5ffcdedbdd
-  ARCHIVE_SHA: f8a456da7af899d43d88eaaf70fb6fdf71c869a9a1bdf04a8978ed7ca5d83ae7
-  MANIFEST_SHA: 6c36fec417aaf0db5d187ccdcc5fbe2a309e80200f3eefc80e0fac52a671478e
+  TOOLING_SHA: 28ef4147d12adc49b809697624735e9fce41ab4d
+  PRODUCER_SHA: 28ef4147d12adc49b809697624735e9fce41ab4d
+  ZIP_SHA: 7384d89280787f8ad4f19afdd9fd00cae366532c2b2ffd94f3652fa2e0dcb80b
+  ARCHIVE_SHA: f8ec922bb890ff5c23dc21242a5659b536b4d629aeddaee6d7fdd255bb33eb63
+  MANIFEST_SHA: 9d65b12bdb9991ca718f53aa6f9497a13e80c6897747d382af872b6363bed103
   PYTHONDONTWRITEBYTECODE: "1"
 jobs:
   retained-package:
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         shell: pwsh
@@ -27,7 +27,7 @@ jobs:
       - name: Check out exact qualification tools
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 98235da91e13487a3cda353e9a1294eefb58a297
+          ref: 28ef4147d12adc49b809697624735e9fce41ab4d
           path: src
           persist-credentials: false
           fetch-depth: 1
@@ -61,13 +61,15 @@ jobs:
               "test_typed_onnx_packaged_acceptance.py": 7,
               "test_structured_cli_gate.py": 4,
               "test_history_replay.py": 6,
+              "test_typed_onnx_stress.py": 3,
+              "test_campaign_a_consolidated.py": 3,
           }
           for pattern, expected in suites.items():
               suite = unittest.defaultTestLoader.discover(".", pattern=pattern)
               result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
               if not result.wasSuccessful() or result.skipped or result.testsRun != expected:
                   raise SystemExit("qualification failed: " + pattern)
-          print("MODEL_FREE_REGRESSIONS=PASS tests=151")
+          print("MODEL_FREE_REGRESSIONS=PASS tests=157")
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw 'model-free regression failure' }
       - name: Retrieve and pin retained package
@@ -79,7 +81,7 @@ jobs:
           if (Test-Path $work) { throw 'nonfresh work directory' }
           New-Item -ItemType Directory $work | Out-Null
           $zip = Join-Path $work 'package.zip'
-          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/MythologIQ-Labs-LLC/GG-CORE/actions/artifacts/15914244821/zip" -o $zip
+          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/MythologIQ-Labs-LLC/GG-CORE/actions/artifacts/16017654272/zip" -o $zip
           if ($LASTEXITCODE -ne 0) { throw 'artifact download failed' }
           if ((Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant() -cne $env:ZIP_SHA) { throw 'artifact digest mismatch' }
           Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $work 'download')
@@ -166,7 +168,9 @@ jobs:
           manifest=Path(os.environ["GG_MANIFEST_FILE"])
           pin=os.environ["MANIFEST_SHA"]
           producer=os.environ["PRODUCER_SHA"]
-          cli_pin="1be1e1694610c0cc800e1dfe5dc6a5f205754085c90fbd5447d517a7ec971fb2"
+          cli_pin="414832dfad63486af0e72c8b3950d100481f993651a28661a1bccea1322484c3"
+          logs=Path(os.environ["GITHUB_WORKSPACE"])/"closure-logs"
+          logs.mkdir(exist_ok=False)
           source=work/"gguf-inputs"
           fixtures=json.loads((source/"provenance.json").read_text(encoding="utf-8"))
           env={k:v for k,v in os.environ.items()
@@ -193,12 +197,36 @@ jobs:
               shutil.copyfile(source/fixture["name"],model)
               if model.stat().st_size!=fixture["size"] or sha(model)!=fixture["sha256"]:
                   raise SystemExit("model pin mismatch")
+              if key=="model_a":
+                  history=logs/"history.json"
+                  result=subprocess.run([sys.executable,str(Path("scripts/qualification/history_replay.py").resolve()),
+                                         "--binary",str(binary),"--model",str(model),
+                                         "--binary-sha256",cli_pin,"--source",producer,
+                                         "--receipt",str(history),"--installed-manifest",str(manifest),
+                                         "--installed-manifest-sha256",pin],
+                                        env=env,timeout=900,capture_output=True,check=False)
+                  if not history.is_file():
+                      raise SystemExit("missing history receipt")
+                  raw=history.read_bytes()
+                  data=json.loads(raw)
+                  print("HISTORY_RECEIPT_SHA256="+hashlib.sha256(raw).hexdigest(),flush=True)
+                  print(json.dumps(data,sort_keys=True),flush=True)
+                  expected={mode+"-"+case:("expected-refusal" if case in ("quoted-history","spoofed-role") else "generated")
+                            for mode in ("unary","stream")
+                            for case in ("clean","benign-history","quoted-history","spoofed-role","recovery")}
+                  if (result.returncode!=0 or data.get("status")!="PASS"
+                      or data.get("source")!=producer or data.get("binary_sha256")!=cli_pin
+                      or data.get("model_sha256")!=fixture["sha256"] or data.get("checks")!=expected
+                      or data.get("runtime_custody")!={"custody":"pinned-installed-package",**custody}
+                      or sha(model)!=fixture["sha256"] or verify_runtime(binary,manifest,pin,producer)!=custody):
+                      raise SystemExit("history gate failed")
+                  print("HISTORY_EXACT=PASS cells=10",flush=True)
               a={"id":fixture["id"],"path":model.relative_to(root).as_posix(),"sha256":fixture["sha256"]}
               spec={"source_commit":producer,"binary":binary.name,"binary_sha256":cli_pin,
                     "model_a":a,"model_b":dict(a,id="unused-single-model-alias")}
               spec_path=root/"spec.json"
               spec_path.write_text(json.dumps(spec),encoding="utf-8")
-              receipt=work/("structured-"+key+".json")
+              receipt=logs/("structured-"+key+".json")
               result=subprocess.run([sys.executable,str(Path("scripts/qualification/structured_cli_gate.py").resolve()),
                                      "--spec",str(spec_path),"--receipt",str(receipt),
                                      "--installed-manifest",str(manifest),"--installed-manifest-sha256",pin],
@@ -222,6 +250,8 @@ jobs:
           outcomes={}
           for key,fixture in fixtures.items():
               outcomes[key]=run(key,fixture)
+              if not outcomes[key]:
+                  raise SystemExit("family gate failed; no further native test")
           print("STRUCTURED_FAMILY_OUTCOMES="+json.dumps(outcomes,sort_keys=True),flush=True)
           if outcomes!={"model_a":True,"model_b":True}:
               raise SystemExit("multi-family structured gate failed")
@@ -231,3 +261,12 @@ jobs:
           Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
           Test-GgPackage -Directory $env:GG_INSTALLED -ManifestSha256 $env:MANIFEST_SHA | Out-Null
           Write-Output 'PASS scoped two-family structured generation; NOT full #315 acceptance, cancellation, adversarial parity, performance or independent review'
+
+      - name: Retain exact closure receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: campaign-a-exact-history-structured-receipts
+          path: closure-logs/
+          retention-days: 7
+          if-no-files-found: warn
