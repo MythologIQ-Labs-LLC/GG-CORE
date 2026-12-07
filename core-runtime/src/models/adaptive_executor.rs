@@ -109,8 +109,12 @@ pub(crate) async fn adaptive_step_signals(
     let now = signals.now;
     let (id, handle, source) = match observe_resident(ctx).await {
         Ok(found) => found,
-        Err(hold) => return StepOutcome::Held(hold),
+        Err(hold) => {
+            state.control.observe_resident(None, now);
+            return StepOutcome::Held(hold);
+        }
     };
+    state.control.observe_resident(Some(handle), now);
     let source = ensure_bound(ctx, state, &id, handle, source).await;
     let custody_verified = source.as_ref().is_some_and(ModelSource::identity_verified);
     let resident = ResidentView {
@@ -172,8 +176,31 @@ async fn execute(
     to: &str,
     guard: Option<tokio::sync::OwnedRwLockWriteGuard<()>>,
 ) -> SwitchOutcome {
+    let Some(index) = ctx
+        .loaded
+        .policy
+        .tiers
+        .iter()
+        .position(|tier| tier.id == to)
+    else {
+        return SwitchOutcome::Refused(super::transition::SwitchRefusal::Preflight(
+            "adaptive target tier missing".into(),
+        ));
+    };
+    let Some(binding) = ctx.loaded.tier_sets.get(index).cloned().flatten() else {
+        return SwitchOutcome::Refused(super::transition::SwitchRefusal::Preflight(
+            "adaptive target inventory missing".into(),
+        ));
+    };
+    let tier = &ctx.loaded.policy.tiers[index];
+    let prep = super::transition::adaptive_pinned_preparer(
+        Arc::clone(&ctx.preparer),
+        tier.path.clone(),
+        tier.sha256.clone(),
+        binding,
+    );
     let lifecycle = Arc::clone(&ctx.lifecycle);
-    let outcome = match spawn_cold_switch(lifecycle, Arc::clone(&ctx.preparer), request) {
+    let outcome = match spawn_cold_switch(lifecycle, prep, request) {
         Ok(task) => {
             // Keep queue custody in a detached owner even if the adaptive
             // loop is cancelled. The cold switch already owns its lifecycle

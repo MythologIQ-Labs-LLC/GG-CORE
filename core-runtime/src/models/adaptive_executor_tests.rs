@@ -2,7 +2,7 @@
 //! preparer (model-free). Evidence and identities are synthetic.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -101,6 +101,10 @@ async fn low_high_low_uses_new_handles_and_returns_budget() {
     assert!(!rig.lc.is_loaded("low").await);
     assert_eq!(rig.lc.get_handle("high").await.map(|h| h.id()), Some(high));
     assert_eq!(rig.limits.current_memory(), 500, "low's budget returned");
+    assert_eq!(
+        rig.lc.source(ModelHandle::new(high)).unwrap().artifact_set,
+        Some(binding('5'))
+    );
     let back = switched(step(&rig, &mut state, 9).await);
     rig.fake.release(LOW);
     assert!(!rig.lc.is_loaded("high").await);
@@ -218,5 +222,84 @@ async fn failed_or_substituted_target_rolls_back_to_the_verified_low_tier() {
             .expect("low");
         assert_eq!(restored.sha256, fill('1'));
         assert_eq!(rig.limits.current_memory(), 300, "only low is charged");
+    }
+}
+
+#[tokio::test]
+async fn operator_reload_restarts_dwell_in_actual_executor() {
+    let mut value = two_tiers();
+    value["dwell_ms"] = json!(1_000);
+    let rig = make_rig(&value, target(500, &fill('2')));
+    let original = operator_load(&rig.lc, &rig.fake, LOW, "low").await;
+    let start = Instant::now();
+    let mut state = ExecutorState::new(start);
+    let observed = start + Duration::from_secs(10);
+
+    // First observation starts dwell even when the controller is old.
+    let first = adaptive_step(&rig.ctx, &mut state, 0, observed).await;
+    assert!(matches!(first, StepOutcome::Held(Hold::Dwell)), "{first:?}");
+
+    // The operator replaces the exact instance, without changing its ID.
+    // No intervening empty-resident observation is needed to detect it.
+    rig.lc.unload("low").await.expect("operator unload");
+    assert_eq!(
+        rig.lc.wait_released("low", Duration::from_secs(5)).await,
+        (true, 0)
+    );
+    let replacement = operator_load(&rig.lc, &rig.fake, LOW, "low").await;
+    assert_ne!(original, replacement);
+    let later = observed + Duration::from_secs(10);
+    let held = adaptive_step(&rig.ctx, &mut state, 0, later).await;
+    assert!(matches!(held, StepOutcome::Held(Hold::Dwell)), "{held:?}");
+    assert_eq!(rig.lc.get_handle("low").await, Some(replacement));
+    assert_eq!(rig.limits.current_memory(), 300);
+
+    let after_dwell = later + Duration::from_secs(1);
+    let high = switched(adaptive_step(&rig.ctx, &mut state, 0, after_dwell).await);
+    rig.fake.release(HIGH);
+    assert!(!rig.lc.is_loaded("low").await);
+    assert_eq!(rig.lc.get_handle("high").await.map(|h| h.id()), Some(high));
+    assert_eq!(rig.limits.current_memory(), 500);
+}
+
+#[tokio::test]
+async fn resident_policy_identity_mismatch_never_switches() {
+    for mismatch in 0..5 {
+        let mut rig = make_rig(&two_tiers(), target(500, &fill('2')));
+        let low = operator_load(&rig.lc, &rig.fake, LOW, "low").await;
+        let mut source = rig.lc.source(low).expect("recorded source");
+        source.artifact_set = Some(binding('a'));
+        match mismatch {
+            0 => source.relative_path = "models/alternate.gguf".into(),
+            1 => source.sha256 = fill('7'),
+            2 => source.backend = ModelBackend::Onnx,
+            3 => {
+                source.artifact_set = Some(binding('5'));
+                rig.ctx.loaded.tier_sets[0] = Some(binding('a'));
+                // Alternate evidence also permits escalation.
+                rig.ctx.loaded.catalog = catalog(
+                    &[
+                        RecordSpec::new('5', 6_000, 100),
+                        RecordSpec::new('a', 9_000, 400),
+                    ],
+                    &rig.ctx.loaded.workload,
+                );
+                rig.ctx.loaded.tier_sets[1] = Some(binding('a'));
+            }
+            4 => rig.ctx.loaded.tier_sets[0] = None,
+            _ => unreachable!(),
+        }
+        assert!(rig.lc.record_source(low, source.clone()).await);
+        let mut state = ExecutorState::new(Instant::now());
+        let outcome = step(&rig, &mut state, 0).await;
+        assert!(
+            matches!(outcome, StepOutcome::Held(Hold::MissingEvidence)),
+            "{outcome:?}"
+        );
+        assert_eq!(rig.lc.get_handle("low").await, Some(low));
+        assert_eq!(rig.lc.source(low), Some(source));
+        assert_eq!(rig.lc.count().await, 1);
+        assert_eq!(rig.limits.current_memory(), 300);
+        assert!(rig.fake.holders.lock().unwrap().is_empty());
     }
 }

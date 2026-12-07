@@ -4,6 +4,8 @@
 
 use std::sync::Arc;
 
+use crate::models::lifecycle::ModelBackend;
+
 use super::{
     AdaptiveContext, BackendKind, EvidenceRecord, ExecutionTarget, ExecutorState, HardwareProfile,
     LiveIdentity, ModelHandle, ModelLifecycle, ModelSource,
@@ -20,9 +22,6 @@ pub(super) async fn ensure_bound(
     source: Option<ModelSource>,
 ) -> Option<ModelSource> {
     let source = source?;
-    if source.artifact_set.is_some() || !state.begin_binding(handle) {
-        return Some(source);
-    }
     let tiers = &ctx.loaded.policy.tiers;
     let Some(index) = tiers.iter().position(|tier| tier.id == id) else {
         return Some(source);
@@ -30,7 +29,12 @@ pub(super) async fn ensure_bound(
     let Some(binding) = ctx.loaded.tier_sets[index].clone() else {
         return Some(source);
     };
-    if source.relative_path != tiers[index].path || source.sha256 != tiers[index].sha256 {
+    if source.backend != ModelBackend::Gguf
+        || source.relative_path != tiers[index].path
+        || source.sha256 != tiers[index].sha256
+        || source.artifact_set.is_some()
+        || !state.begin_binding(handle)
+    {
         return Some(source);
     }
     let (prep, mut candidate) = (Arc::clone(&ctx.preparer), source.clone());
@@ -68,7 +72,16 @@ pub(super) fn tier_evidence<'c>(
         .zip(&loaded.tier_sets)
         .map(|(tier, set)| {
             let artifact_set_sha256 = if tier.id == resident_id {
-                source.and_then(ModelSource::artifact_set_sha256)
+                source
+                    .filter(|source| {
+                        source.backend == ModelBackend::Gguf
+                            && source.relative_path == tier.path
+                            && source.sha256 == tier.sha256
+                            && set.as_ref().is_some_and(|binding| {
+                                source.artifact_set_sha256() == Some(binding.sha256.as_str())
+                            })
+                    })
+                    .and_then(ModelSource::artifact_set_sha256)
             } else {
                 set.as_ref().map(|binding| binding.sha256.as_str())
             };

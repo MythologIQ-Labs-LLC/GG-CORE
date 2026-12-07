@@ -240,3 +240,112 @@ fn decide_is_the_explained_decision_without_the_reason() {
     assert_eq!(up.map(|r| r.to_id), Some("mid".to_string()));
     assert!(decide(&case.policy, &state, signals(2), resident("low"), &facts).is_none());
 }
+
+// A controller that has been alive for hours must not treat a freshly
+// operator-loaded model as if it had already satisfied its dwell period.
+#[test]
+fn exact_resident_change_restarts_dwell_without_resetting_attempt_budget() {
+    let mut case = Case::new();
+    case.policy.dwell_ms = 1_000;
+    case.policy.cooldown_ms = 5_000;
+    case.policy.max_switches_per_window = 1;
+    let start = Instant::now();
+    let mut state = AdaptiveState::new(start);
+    let at = start + Duration::from_secs(60);
+    let handle = ModelHandle::new(7);
+    state.observe_resident(Some(handle), at);
+    assert_eq!(held(case.decide_at(&state, 0, at, "low")), Hold::Dwell);
+    let settled = at + Duration::from_secs(1);
+    state.observe_resident(Some(handle), settled);
+    assert!(matches!(
+        case.decide_at(&state, 0, settled, "low"),
+        Decision::Switch { .. }
+    ));
+    state.record_attempt(settled);
+    let replaced = settled + Duration::from_secs(2);
+    let replacement = ModelHandle::new(8);
+    state.observe_resident(Some(replacement), replaced);
+    let evidence: Vec<_> = case.records.iter().map(Some).collect();
+    let decide_replacement = |at| {
+        let who = ResidentView {
+            handle: replacement,
+            ..resident("low")
+        };
+        held(case.decide_with(&evidence, &state, 0, at, who))
+    };
+    assert_eq!(decide_replacement(replaced), Hold::Dwell);
+    assert_eq!(
+        decide_replacement(replaced + Duration::from_secs(1)),
+        Hold::Cooldown
+    );
+    assert_eq!(
+        decide_replacement(replaced + Duration::from_secs(6)),
+        Hold::WindowBudget
+    );
+}
+
+#[test]
+fn missing_or_ambiguous_resident_clears_stale_pressure_and_restarts_dwell() {
+    let now = Instant::now();
+    let mut state = AdaptiveState::new(now);
+    let handle = ModelHandle::new(7);
+    let window = Duration::from_secs(60);
+    state.observe_resident(Some(handle), now);
+    state.defer_downshift(handle, now, window);
+    assert!(state.deferred_for(handle, now, window));
+    state.observe_resident(None, now + Duration::from_secs(1));
+    assert!(!state.deferred_for(handle, now + Duration::from_secs(1), window));
+    let again = now + Duration::from_secs(2);
+    state.observe_resident(Some(handle), again);
+    assert_eq!(state.entered, again);
+    assert!(!state.deferred_for(handle, again, window));
+    state.defer_downshift(handle, again, window);
+    state.observe_resident(Some(ModelHandle::new(8)), again);
+    assert!(!state.deferred_for(handle, again, window));
+}
+
+#[test]
+fn downshift_must_recover_cold_load_within_operator_horizon() {
+    let mut case = Case::new();
+    case.records[0].p95_cold_load_ms = Some(400);
+    // Current 200 ms, target 100 ms per request. Four requests only
+    // break even; five achieve the configured 10% component-cost gain.
+    for horizon in [1, 4] {
+        case.policy.downshift_cost_horizon_requests = Some(horizon);
+        assert_eq!(held(case.decide(9, "mid")), Hold::TransitionCost);
+    }
+    case.policy.downshift_cost_horizon_requests = Some(5);
+    assert!(matches!(
+        case.decide(9, "mid"),
+        Decision::Switch { to_tier: 0, .. }
+    ));
+    case.policy.min_improvement_bps = 1001;
+    assert_eq!(held(case.decide(9, "mid")), Hold::TransitionCost);
+}
+
+#[test]
+fn cost_gate_does_not_invent_measurements_or_change_idle_escalation() {
+    let mut case = Case::new();
+    case.policy.downshift_cost_horizon_requests = Some(1);
+    case.records[0].p95_cold_load_ms = None;
+    assert_eq!(held(case.decide(9, "mid")), Hold::MissingEvidence);
+    assert!(matches!(
+        case.decide(0, "mid"),
+        Decision::Switch { to_tier: 2, .. }
+    ));
+    case.records[0].p95_cold_load_ms = Some(400);
+    case.policy.downshift_cost_horizon_requests = None;
+    assert!(matches!(
+        case.decide(9, "mid"),
+        Decision::Switch { to_tier: 0, .. }
+    ));
+}
+
+#[test]
+fn cost_gate_rejects_break_even_even_with_zero_required_gain() {
+    let mut case = Case::new();
+    case.policy.min_improvement_bps = 0;
+    case.policy.downshift_cost_horizon_requests = Some(4);
+    case.records[0].p95_cold_load_ms = Some(400);
+    assert_eq!(held(case.decide(9, "mid")), Hold::TransitionCost);
+}
