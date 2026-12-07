@@ -1,8 +1,8 @@
 # Isolated pinned single-model hosted qualification; do not merge or release.
-name: Qualification - Campaign A N7 configuration-paired stop matrix
+name: Qualification - Campaign A N7 reconstructed baseline comparison
 on:
   push:
-    branches: [qual/v1-a-retained-windows-n7-paired]
+    branches: [qual/v1-a-n7-source-comparators]
 permissions:
   contents: read
   actions: read
@@ -10,16 +10,16 @@ concurrency:
   group: qual-v1-a-retained-windows-n7-paired
   cancel-in-progress: false
 env:
-  TOOLING_SHA: 98235da91e13487a3cda353e9a1294eefb58a297
-  PRODUCER_SHA: bc0cebd3b714e42958bb61d71e8c281acc04de4e
-  ZIP_SHA: a48f33194339de303761b94df3a779bca376306d347b2f51aa31dd5ffcdedbdd
-  ARCHIVE_SHA: f8a456da7af899d43d88eaaf70fb6fdf71c869a9a1bdf04a8978ed7ca5d83ae7
-  MANIFEST_SHA: 6c36fec417aaf0db5d187ccdcc5fbe2a309e80200f3eefc80e0fac52a671478e
+  TOOLING_SHA: 28ef4147d12adc49b809697624735e9fce41ab4d
+  PRODUCER_SHA: 28ef4147d12adc49b809697624735e9fce41ab4d
+  ZIP_SHA: 7384d89280787f8ad4f19afdd9fd00cae366532c2b2ffd94f3652fa2e0dcb80b
+  ARCHIVE_SHA: f8ec922bb890ff5c23dc21242a5659b536b4d629aeddaee6d7fdd255bb33eb63
+  MANIFEST_SHA: 9d65b12bdb9991ca718f53aa6f9497a13e80c6897747d382af872b6363bed103
   PYTHONDONTWRITEBYTECODE: "1"
 jobs:
   retained-package:
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 180
     defaults:
       run:
         shell: pwsh
@@ -27,7 +27,7 @@ jobs:
       - name: Check out exact qualification tools
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 98235da91e13487a3cda353e9a1294eefb58a297
+          ref: 28ef4147d12adc49b809697624735e9fce41ab4d
           path: src
           persist-credentials: false
           fetch-depth: 1
@@ -42,34 +42,6 @@ jobs:
           Write-Output "tooling=$env:TOOLING_SHA harness=$env:GITHUB_SHA host=$env:ImageOS run=$env:GITHUB_RUN_ID"
           python --version
           if ($LASTEXITCODE -ne 0) { throw 'Python unavailable' }
-      - name: Parse native harness and execute acceptance-tool regressions
-        working-directory: src/scripts/qualification
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $tokens = $null; $errors = $null
-          $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path n7_packaged_stop_tail.ps1).Path,[ref]$tokens,[ref]$errors)
-          if ($errors.Count) { throw ('PowerShell parse failure: ' + (($errors | ForEach-Object Message) -join '; ')) }
-          @'
-          import sys
-          import unittest
-          suites = {
-              "test_n7_stop_stage_report.py": 93,
-              "test_installed_runtime_pin.py": 12,
-              "test_onnx_fixture_pin.py": 5,
-              "test_standalone_journey.py": 17,
-              "test_journey_typed.py": 7,
-              "test_typed_onnx_packaged_acceptance.py": 7,
-              "test_structured_cli_gate.py": 4,
-              "test_history_replay.py": 6,
-          }
-          for pattern, expected in suites.items():
-              suite = unittest.defaultTestLoader.discover(".", pattern=pattern)
-              result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
-              if not result.wasSuccessful() or result.skipped or result.testsRun != expected:
-                  raise SystemExit("qualification failed: " + pattern)
-          print("MODEL_FREE_REGRESSIONS=PASS tests=151")
-          '@ | python -
-          if ($LASTEXITCODE -ne 0) { throw 'model-free regression failure' }
       - name: Retrieve and pin retained package
         env:
           GH_TOKEN: ${{ github.token }}
@@ -79,7 +51,7 @@ jobs:
           if (Test-Path $work) { throw 'nonfresh work directory' }
           New-Item -ItemType Directory $work | Out-Null
           $zip = Join-Path $work 'package.zip'
-          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/MythologIQ-Labs-LLC/GG-CORE/actions/artifacts/15914244821/zip" -o $zip
+          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/MythologIQ-Labs-LLC/GG-CORE/actions/artifacts/16017654272/zip" -o $zip
           if ($LASTEXITCODE -ne 0) { throw 'artifact download failed' }
           if ((Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant() -cne $env:ZIP_SHA) { throw 'artifact digest mismatch' }
           Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $work 'download')
@@ -125,129 +97,183 @@ jobs:
           if ((Get-FileHash -LiteralPath $fixture).Hash.ToLowerInvariant() -cne $sha) { throw 'fixture hash mismatch' }
           "GG_FIXTURE=$fixture" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           Write-Output "APPROVED_FIXTURE=PASS bytes=491400032 sha256=$sha"
-      - name: Collect adjacent configuration pairs with one daemon at a time
+      - name: Check out exact historical C1 source (reconstruction)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ae55c97632d00079f435abb6d975ae8166d18315
+          path: c1
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+      - name: Check out exact historical C2 source (reconstruction)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 55d9fd0e256896208ffef85af58afbaf6bdb5f7c
+          path: c2
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+      - name: Reconstruct both baselines with matching current compiler and features
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $logs = Join-Path $env:GITHUB_WORKSPACE 'comparison-logs'
+          New-Item -ItemType Directory $logs | Out-Null
+          $llvm = 'C:/Program Files/LLVM/bin'
+          if (!(Test-Path "$llvm/libclang.dll" -PathType Leaf)) { throw 'libclang missing' }
+          $env:LIBCLANG_PATH = $llvm
+          if (!(Get-Command protoc -ErrorAction SilentlyContinue)) {
+            choco install protoc --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'protoc installation failed' }
+            $env:Path += ";$env:ChocolateyInstall/bin"
+          }
+          $env:PROTOC = (Get-Command protoc -ErrorAction Stop).Source
+          rustup toolchain install 1.99.1 --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'toolchain installation failed' }
+          rustc +1.99.1 -Vv | Tee-Object "$logs/toolchain.log"
+          $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'n7-comparator-target'
+          $env:CARGO_INCREMENTAL = '0'
+          $env:CARGO_TERM_COLOR = 'never'
+          $sources = [ordered]@{c1='ae55c97632d00079f435abb6d975ae8166d18315';c2='55d9fd0e256896208ffef85af58afbaf6bdb5f7c'}
+          $pins = [ordered]@{}
+          foreach ($label in $sources.Keys) {
+            $src = Join-Path $env:GITHUB_WORKSPACE $label
+            Push-Location (Join-Path $src 'core-runtime')
+            try {
+              if ((git rev-parse HEAD) -cne $sources[$label] -or @(git status --porcelain --untracked-files=all).Count) { throw 'historical source identity mismatch' }
+              $env:GG_CORE_BUILD_COMMIT = $sources[$label]
+              cargo +1.99.1 build --locked --release --features onnx,gguf,ffi,advanced 2>&1 | Tee-Object "$logs/$label-build.log"
+              if ($LASTEXITCODE -ne 0) { throw "reconstructed $label build failed" }
+              $stage = Join-Path $env:GG_WORK "$label-build"
+              New-Item -ItemType Directory $stage | Out-Null
+              Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR 'release/gg-core-cli.exe'),(Join-Path $env:CARGO_TARGET_DIR 'release/gg_core.dll'),include/gg_core.h -Destination $stage
+              $id = ((& (Join-Path $stage 'gg-core-cli.exe') version --json) -join '') | ConvertFrom-Json
+              if ($LASTEXITCODE -ne 0 -or $id.commit -cne $sources[$label] -or $id.target -cne 'windows-x86_64' -or $id.rust_version -cne '1.99.1') { throw 'reconstructed identity mismatch' }
+              foreach ($f in @('onnx','gguf','ffi','advanced')) { if ($id.features -cnotcontains $f) { throw "missing feature $f" } }
+              $epoch = [long](git log -1 --format=%ct)
+              if (@(git status --porcelain --untracked-files=all | Where-Object { $_ -cne ' M core-runtime/include/gg_core.h' }).Count) { throw 'unexpected historical source change' }
+            } finally { Pop-Location }
+            Push-Location (Join-Path $env:GITHUB_WORKSPACE 'src')
+            try {
+              & ./scripts/stage-windows-msvc-runtime.ps1 -StageDirectory $stage
+              & ./scripts/verify-windows-msvc-runtime.ps1 -StageDirectory $stage
+              python scripts/audit_windows_pe_imports.py $stage
+              if ($LASTEXITCODE -ne 0) { throw 'historical PE audit failed' }
+              $out = Join-Path $env:GG_WORK "$label-packages"
+              # Current packaging envelope, historical source executable identity.
+              & ./scripts/packaging/build-release-package.ps1 -ReleaseDir $stage -OutDir $out -Label dev -SourceDateEpoch $epoch
+              $dirs = @(Get-ChildItem $out -Directory)
+              $archives = @(Get-ChildItem $out -Filter '*.tar.gz' -File)
+              if ($dirs.Count -ne 1 -or $archives.Count -ne 1) { throw 'historical package count' }
+              $pin = (Get-FileHash (Join-Path $dirs[0].FullName 'gg-core-package.json')).Hash.ToLowerInvariant()
+              $prefix = Join-Path $env:GG_WORK "$label-prefix"
+              & ./scripts/packaging/install-offline.ps1 -Package $archives[0].FullName -ManifestSha256 $pin -Prefix $prefix -DataDir (Join-Path $env:GG_WORK "$label-data")
+              $installed = Join-Path $prefix "gg-core/$($id.version)"
+              Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
+              $m = Test-GgPackage -Directory $installed -ManifestSha256 $pin
+              if ($m.commit -cne $sources[$label] -or $m.label -cne 'dev') { throw 'historical package identity mismatch' }
+              $pins[$label] = @{source=$sources[$label];manifest=$pin;path=$installed;archive_sha256=(Get-FileHash $archives[0].FullName).Hash.ToLowerInvariant();binary_sha256=(Get-FileHash (Join-Path $installed 'gg-core-cli.exe')).Hash.ToLowerInvariant();reconstructed=$true}
+            } finally { Pop-Location }
+          }
+          $pins['new'] = @{source=$env:PRODUCER_SHA;manifest=$env:MANIFEST_SHA;path=$env:GG_INSTALLED;archive_sha256=$env:ARCHIVE_SHA;binary_sha256=(Get-FileHash (Join-Path $env:GG_INSTALLED 'gg-core-cli.exe')).Hash.ToLowerInvariant();reconstructed=$false}
+          $pins | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $env:GG_WORK 'comparator-pins.json') -Encoding utf8
+          $pins.Keys | ForEach-Object { $k=$_; $v=$pins[$k]; Write-Output "$k source=$($v.source) manifest=$($v.manifest) cli=$($v.binary_sha256) reconstructed=$($v.reconstructed)" }
+
+      - name: Collect same-host adjacent configuration triples with exact pinned installations
         working-directory: src
         run: |
           $ErrorActionPreference = 'Stop'
           foreach ($e in @(Get-ChildItem Env:)) {
-            if ($e.Name -match '^(GG_CORE_|CORE_AUTH_TOKEN$|ACTIONS_|GITHUB_TOKEN$|GH_TOKEN$)') {
-              Remove-Item -LiteralPath "Env:$($e.Name)"
-            }
+            if ($e.Name -match '^(GG_CORE_|CORE_AUTH_TOKEN$|ACTIONS_|GITHUB_TOKEN$|GH_TOKEN$)') { Remove-Item -LiteralPath "Env:$($e.Name)" }
           }
-          $cli = Join-Path $env:GG_INSTALLED 'gg-core-cli.exe'
-          $harness = './scripts/qualification/n7_packaged_stop_tail.ps1'
-          $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:GG_WORK))
-          if ($drive.AvailableFreeSpace -lt 8GB) { throw 'insufficient disposable staging space' }
+          $pins = Get-Content (Join-Path $env:GG_WORK 'comparator-pins.json') -Raw | ConvertFrom-Json -AsHashtable
           $index = 0
           foreach ($ctx in @(8192,16384)) {
             foreach ($threads in @(0,1,2)) {
-              # Fixed, predeclared counterbalanced order; never select by result.
-              $labels = if (($index % 2) -eq 0) { @('newon','newoff') } else { @('newoff','newon') }
-              Write-Output "N7_PAIR_ORDER ctx=$ctx threads=$threads labels=$($labels -join ',')"
-              foreach ($label in $labels) {
-                $out = Join-Path $env:GG_WORK "n7-$ctx-$threads-$label"
-                $trace = @()
-                if ($label -ceq 'newon') { $trace = @('newon') }
-                & $harness -Daemons @("$label=$cli") -TraceLabels $trace -Out $out -ModelPath $env:GG_FIXTURE -ManifestSha256 $env:MANIFEST_SHA -Contexts @($ctx) -Threads @($threads) -Reps 3
-                if (-not (Test-Path -LiteralPath (Join-Path $out 'DONE'))) { throw "incomplete arm $ctx/$threads/$label" }
-                # No live daemon from the prior measurement may contaminate next arm.
-                $live = @(Get-Process -Name 'gg-core-cli' -ErrorAction SilentlyContinue)
-                if ($live.Count -ne 0) { throw 'prior daemon still alive' }
-                Write-Output "N7_ARM_COMPLETE ctx=$ctx threads=$threads label=$label"
+              $orders = @(@('c1','c2','new'),@('c2','new','c1'),@('new','c1','c2'))
+              $order = $orders[$index % 3]
+              foreach ($label in $order) {
+                $p = $pins[$label]
+                $out = Join-Path $env:GG_WORK "cmp-$ctx-$threads-$label"
+                $exe = Join-Path $p.path 'gg-core-cli.exe'
+                if ((Get-FileHash $exe).Hash.ToLowerInvariant() -cne $p.binary_sha256) { throw 'pre-use executable pin mismatch' }
+                & ./scripts/qualification/n7_packaged_stop_tail.ps1 -Daemons @("$label=$exe") -Out $out -ModelPath $env:GG_FIXTURE -ManifestSha256 $p.manifest -Contexts @($ctx) -Threads @($threads) -Reps 3
+                if (!(Test-Path (Join-Path $out 'DONE'))) { throw "incomplete comparator arm $label/$ctx/$threads" }
+                if (@(Get-Process -Name 'gg-core-cli' -ErrorAction SilentlyContinue).Count) { throw 'previous daemon still alive' }
+                # Persist sanitized evidence and verify each arm before advancing.
+                $env:CMP_OUT=$out; $env:CMP_LABEL=$label; $env:CMP_MANIFEST=Join-Path $p.path 'gg-core-package.json'
+                $env:CMP_PIN=$p.manifest; $env:CMP_SOURCE=$p.source
+                $env:CMP_CTX="$ctx"; $env:CMP_THREADS="$threads"; $env:CMP_CLI=$p.binary_sha256
+                @'
+          import hashlib,json,os,sys
+          from pathlib import Path
+          sys.path.insert(0,str(Path("scripts/qualification").resolve()))
+          import n7_stop_stage_report as report
+          from installed_runtime_pin import verify_runtime
+          out=Path(os.environ["CMP_OUT"])
+          label=os.environ["CMP_LABEL"]
+          stage=out/("stage-"+label)
+          model=stage/"models/qwen/model.gguf"
+          def sha(p):
+              with p.open("rb") as f:
+                  return hashlib.file_digest(f,"sha256").hexdigest()
+          custody=verify_runtime(stage/"gg-core-cli.exe",Path(os.environ["CMP_MANIFEST"]),os.environ["CMP_PIN"],os.environ["CMP_SOURCE"])
+          assert sha(stage/"gg-core-cli.exe")==os.environ["CMP_CLI"]
+          assert model.stat().st_size==491400032 and sha(model)==report.APPROVED_MODEL_SHA
+          rows=report.load_jsonl(out/"results.jsonl","results")
+          report.validate(rows)
+          kinds=("prefillCancel","prefillDeadline","decodeCancel","streamCancel","queuedCancel","throughput","recover")
+          cells=[x for x in rows if x.get("kind") in kinds]
+          assert len(cells)==21 and {(x["kind"],x["rep"]) for x in cells}=={(k,r) for k in kinds for r in range(3)}
+          allowed={"kind","tag","rep","afterMs","timeoutMs","tailWallMs","tailCpuMs","quiesced","terminalMs","errorCode","tokens","busyOk","answeredAfterMs","started","ack","ackCount","terminalCount","lateFrames","dataAfterAck","dataAfterFinal","unexpectedFrames","postTerminalRead","postTerminalProbePhase","ms","ok","outputSha","guestOtherCpuPct","daemonCpuPct","logicalCpus","alive"}
+          data={"label":label,"context":int(os.environ["CMP_CTX"]),"threads":int(os.environ["CMP_THREADS"]),"source":os.environ["CMP_SOURCE"],"binary_sha256":os.environ["CMP_CLI"],"custody":custody,"model_sha256":sha(model),"reconstructed":label!="new","rows":[{k:v for k,v in row.items() if k in allowed} for row in cells]}
+          raw=(json.dumps(data,sort_keys=True)+"\n").encode()
+          dst=Path(os.environ["GITHUB_WORKSPACE"])/"comparison-logs"/("arm-%s-%s-%s.json"%(data["context"],data["threads"],label))
+          with dst.open("xb") as f:
+              f.write(raw)
+          print("N7_COMPARATOR_ARM_SHA256="+hashlib.sha256(raw).hexdigest(),flush=True)
+          '@ | python -
+                if ($LASTEXITCODE -ne 0) { throw 'arm verification failed' }
               }
               $index++
             }
           }
-      - name: Verify all six paired reports and preserve measured evidence
-        if: always()
-        working-directory: src
+      - name: Evaluate historical throughput and output comparison without reclassifying historical binaries
         run: |
           $ErrorActionPreference = 'Stop'
-          if (-not $env:GG_INSTALLED -or -not $env:GG_WORK) { throw 'installation not established' }
-          $env:GG_MANIFEST_FILE = Join-Path $env:GG_INSTALLED 'gg-core-package.json'
           @'
-          import hashlib
-          import json
-          import os
+          import json,statistics,os
           from pathlib import Path
-          import shutil
-          import sys
-          sys.path.insert(0,str(Path("scripts/qualification").resolve()))
-          import n7_stop_stage_report as report
-          from installed_runtime_pin import verify_runtime
-          work=Path(os.environ["GG_WORK"])
-          manifest=Path(os.environ["GG_MANIFEST_FILE"])
-          pin=os.environ["MANIFEST_SHA"]
-          producer=os.environ["PRODUCER_SHA"]
-          verdicts={}
-          nrows=0
-          fields={"kind","label","tag","rep","ready","requestId","afterMs","timeoutMs",
-                  "stopSentUnixMs","tailClockOriginUnixMs","cpuObservationStartUnixMs",
-                  "cpuObservationStartMs","tailWallMs","tailBound","tailCpuMs","quiesced",
-                  "samples","terminalMs","frames","errorCode","tokens","busyOk","answeredAfterMs",
-                  "quiescenceOrigin","started","firstTextMs","prefixFrames","ack","ackCount",
-                  "ackMs","terminalCount","terminalBeforeAck","dataAfterAck","dataAfterFinal",
-                  "lateFrames","unexpectedFrames","readOutcome","postTerminalRead",
-                  "postTerminalProbePhase","ms","ok","outputSha","guestOtherCpuPct","daemonCpuPct",
-                  "logicalCpus","alive","custody","manifest_sha256","producer","runtime_files",
-                  "exe_sha256","model_sha256","trace_enabled"}
+          root=Path(os.environ["GITHUB_WORKSPACE"])/"comparison-logs"
+          arms=[json.loads(p.read_bytes()) for p in sorted(root.glob("arm-*.json"))]
+          lookup={(a["context"],a["threads"],a["label"]):a for a in arms}
+          assert len(arms)==len(lookup)==18
+          summary=[]
           for ctx in (8192,16384):
-              for threads in (0,1,2):
-                  key=f"ctx{ctx}-t{threads}"
-                  combined=work/("paired-"+key)
-                  combined.mkdir()
-                  rows=[]
-                  complete=True
-                  for label in ("newon","newoff"):
-                      root=work/f"n7-{ctx}-{threads}-{label}"
-                      path=root/"results.jsonl"
-                      if not path.is_file():
-                          complete=False
-                          continue
-                      if not (root/"DONE").is_file():
-                          complete=False
-                      arm=report.load_jsonl(path,"results")
-                      report.validate(arm)
-                      for row in arm:
-                          cleaned={k:v for k,v in row.items() if k in fields}
-                          if "terminalError" in row:
-                              cleaned["terminalError"]="cancel" if isinstance(row["terminalError"],str) and "cancel" in row["terminalError"].lower() else ""
-                          print("N7_ROW="+json.dumps(cleaned,sort_keys=True),flush=True)
-                      rows.extend(arm)
-                      for p in sorted(root.glob("*.err")):
-                          for event in report.parse_err(p):
-                              allowed={"message","t","unix_ms","queue_id","request_id","kind","stream","matched",
-                                       "phase","last_decode_ms","last_decode_tokens","dropped","deadline_lag_ms"}
-                              clean={k:v for k,v in event.items() if k in allowed}
-                              clean["tag"]=p.stem
-                              print("N7_TRACE="+json.dumps(clean,sort_keys=True),flush=True)
-                          shutil.copyfile(p,combined/p.name)
-                      stage=root/("stage-"+label)
-                      verify_runtime(stage/"gg-core-cli.exe",manifest,pin,producer)
-                      model=stage/"models"/"qwen"/"model.gguf"
-                      with model.open("rb") as f:
-                          if model.stat().st_size!=491400032 or hashlib.file_digest(f,"sha256").hexdigest()!=report.APPROVED_MODEL_SHA:
-                              raise SystemExit("post-use model mismatch")
-                  if not complete:
-                      verdicts[key]="INCOMPLETE"
-                      continue
-                  nrows+=sum(row.get("kind") not in ("identity","daemon") for row in rows)
-                  (combined/"results.jsonl").write_text("".join(json.dumps(r,sort_keys=True)+"\n" for r in rows),encoding="utf-8")
-                  print("N7_PAIR_REPORT="+key,flush=True)
-                  rc=report.main([str(combined),"--labels","newoff,newon","--hash-labels","newoff,newon",
-                                  "--contexts",str(ctx),"--threads",str(threads),"--reps","3",
-                                  "--trace-label","newon","--off-label","newoff","--require-stream",
-                                  "--installed-manifest","newon="+pin+"="+str(manifest),
-                                  "--installed-manifest","newoff="+pin+"="+str(manifest)])
-                  verdicts[key]=rc
-          print("N7_PAIRED_OUTCOMES="+json.dumps(verdicts,sort_keys=True),flush=True)
-          print("N7_PAIRED_MEASUREMENT_ROWS="+str(nrows),flush=True)
-          print("NOT PROVEN: full #184; historical baselines, 60-second deadline, independent consumer, representative offline hardware; configuration-adjacent arms not repetition-interleaved",flush=True)
-          if nrows!=252 or len(verdicts)!=6 or any(v!=0 for v in verdicts.values()):
-              raise SystemExit("paired matrix incomplete or failed")
-          print("N7_CONFIGURATION_PAIRED=PASS all_six_reports",flush=True)
+              for th in (0,1,2):
+                  cell={}
+                  for label in ("c1","c2","new"):
+                      arm=lookup[ctx,th,label]
+                      rows=arm["rows"]
+                      tp=[r for r in rows if r["kind"]=="throughput"]
+                      assert len(tp)==3 and all(r["ok"] and r["ms"]>0 and r["tokens"]>0 and r["outputSha"] for r in tp)
+                      stops={k:[r for r in rows if r["kind"]==k] for k in ("prefillCancel","prefillDeadline","decodeCancel","streamCancel")}
+                      assert all(len(v)==3 for v in stops.values())
+                      cell[label]={"median_ms":statistics.median(r["ms"] for r in tp),"output_hashes":sorted({r["outputSha"] for r in tp}),"guest_other_cpu_pct":[r["guestOtherCpuPct"] for r in tp],"tails":{k:{"max_ms":max(r.get("tailWallMs") or 0 for r in v),"quiesced":sum(r.get("quiesced") is True for r in v)} for k,v in stops.items()},"recoveries":sum(r.get("ok") is True and r.get("alive") is True for r in rows if r["kind"]=="recover")}
+                  ratios={k:cell["new"]["median_ms"]/cell[k]["median_ms"] for k in ("c1","c2")}
+                  summary.append({"context":ctx,"threads":th,"cells":cell,"ratios":ratios,"historical_auto_10pct_gate":None if th else all(v<=1.1 for v in ratios.values()),"output_equal":cell["new"]["output_hashes"]==cell["c1"]["output_hashes"]==cell["c2"]["output_hashes"]})
+          result={"scope":"same_host_reconstructed_source_comparators_not_original_historical_binaries","rows":summary,"measurement_rows":378,"auto_throughput_pass":all(x["historical_auto_10pct_gate"] for x in summary if x["threads"]==0),"all_output_equal":all(x["output_equal"] for x in summary)}
+          (root/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
+          print(json.dumps(result,sort_keys=True),flush=True)
+          if not result["auto_throughput_pass"] or not result["all_output_equal"]:
+              raise SystemExit("historical comparison gate failed; retain all evidence")
+          print("N7_RECONSTRUCTED_COMPARISON=PASS scoped throughput/output only")
           '@ | python -
-          $reportExit = $LASTEXITCODE
-          Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
-          Test-GgPackage -Directory $env:GG_INSTALLED -ManifestSha256 $env:MANIFEST_SHA | Out-Null
-          if ($reportExit -ne 0) { throw "paired report failed: $reportExit" }
+          if ($LASTEXITCODE -ne 0) { throw 'comparison gate failed' }
+      - name: Retain sanitized comparison evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: campaign-a-n7-source-comparators
+          path: comparison-logs/
+          retention-days: 7
+          if-no-files-found: warn
