@@ -4,7 +4,7 @@ name: Qualification - Campaign A exact integration candidate
 on:
   push:
     branches:
-      - qual/v1-campaign-a-integration
+      - qual/v1-campaign-a-integration-exact-filters
 
 permissions:
   contents: read
@@ -186,17 +186,29 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'rustfmt unavailable' }
           cargo fmt --all --check
           if ($LASTEXITCODE -ne 0) { throw 'format gate failed' }
-          foreach ($filter in @('cli::typed_cmd::','engine::inference_typed::','scheduler::worker_typed::')) {
+          # Exact previously executed Linux module paths, with two Unix-only
+          # CLI socket tests explicitly excluded by their source cfg on Windows.
+          $suites = [ordered]@{
+            'cli::typed_cmd::' = 13
+            'engine::inference::typed::tests::' = 16
+            'scheduler::worker_typed::tests::' = 1
+            'scheduler::worker_typed_tests::' = 8
+            'ipc::protocol_typed::tests::' = 9
+          }
+          foreach ($filter in $suites.Keys) {
+            $expected = $suites[$filter]
             $log = @(cargo test --locked --release --lib --features $env:FEATURES $filter -- --test-threads=1 2>&1)
             $exit = $LASTEXITCODE
             $log | ForEach-Object { Write-Output $_ }
-            if ($exit -ne 0 -or ($log -join "\n") -notmatch 'test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored;') { throw "typed Rust gate failed: $filter" }
+            if ($exit -ne 0 -or ($log -join "\n") -notmatch "test result: ok\. $expected passed; 0 failed; 0 ignored;") { throw "typed Rust gate failed: $filter" }
           }
-          foreach ($test in @('secure_facade_typed_test','public_status_quantiles_test')) {
+          $external = [ordered]@{'secure_facade_typed_test'=5;'public_status_quantiles_test'=2}
+          foreach ($test in $external.Keys) {
+            $expected = $external[$test]
             $log = @(cargo test --locked --release --features $env:FEATURES --test $test -- --test-threads=1 2>&1)
             $exit = $LASTEXITCODE
             $log | ForEach-Object { Write-Output $_ }
-            if ($exit -ne 0 -or ($log -join "\n") -notmatch 'test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored;') { throw "external Rust gate failed: $test" }
+            if ($exit -ne 0 -or ($log -join "\n") -notmatch "test result: ok\. $expected passed; 0 failed; 0 ignored;") { throw "external Rust gate failed: $test" }
           }
           Write-Output 'A_EXACT_SOURCE_CONTRACTS=PASS'
 
@@ -536,7 +548,7 @@ jobs:
           if (@($changes | Where-Object { $_ -cne ' M core-runtime/include/gg_core.h' }).Count -ne 0) { throw 'unexpected source changes' }
 
       - name: Retain development archive (not a release)
-        if: always()
+        if: always() && env.GG_ARCHIVE != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: gg-core-dev-windows-campaign-a-28ef414
@@ -552,7 +564,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: qual-v1-windows-package-bc0cebd-logs
+          name: qual-v1-campaign-a-integration-logs
           path: logs/
           retention-days: 7
           if-no-files-found: warn
