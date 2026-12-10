@@ -52,7 +52,7 @@ metal = { version = "0.28", optional = true }
 half = { version = "2.4", features = ["num-traits"] }
 
 # Error handling
-thiserror = "1.0"
+thiserror = "2.0"
 
 # Async traits
 async-trait = "0.1"
