@@ -325,8 +325,8 @@ spec:
 - [Canary Controller Implementation](../../core-runtime/src/deployment/canary.rs)
 - [Deployment Metrics](../../core-runtime/src/deployment/metrics.rs)
 - [Analysis Thresholds](../../core-runtime/src/deployment/thresholds.rs)
-- [Deployment Troubleshooting Guide](../operations/DEPLOYMENT_TROUBLESHOOTING.md)
-- [Chaos Runbook](../operations/CHAOS_RUNBOOK.md)
+- [Deployment Troubleshooting Guide](../archive/docs/operations/DEPLOYMENT_TROUBLESHOOTING.md)
+- [Chaos Runbook](../archive/docs/operations/CHAOS_RUNBOOK.md)
 
 ---
 

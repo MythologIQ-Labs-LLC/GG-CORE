@@ -107,10 +107,6 @@ blueGreen:
 env:
   - name: RUST_LOG
     value: "debug"
-  - name: VERITAS_ENV
-    value: "development"
-  - name: VERITAS_LOG_FORMAT
-    value: "pretty"
 
 # ConfigMap data
 config:

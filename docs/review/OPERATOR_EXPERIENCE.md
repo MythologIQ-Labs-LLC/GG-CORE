@@ -352,8 +352,8 @@ EVENTS (last 24h):
 
 ## Deploy (3 min)
 
-helm repo add veritas https://charts.GG-CORE.io
-helm install GG-CORE veritas/GG-CORE -f values-dev.yaml
+helm repo add gg-core https://charts.GG-CORE.io
+helm install GG-CORE gg-core/GG-CORE -f values-dev.yaml
 
 ## Verify (2 min)
 

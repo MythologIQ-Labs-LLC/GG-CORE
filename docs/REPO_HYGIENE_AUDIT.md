@@ -4,7 +4,7 @@
 
 This audit lists content that is stale, misleading or misplaced, checks what each item claims against the current source, and recommends **keep**, **update**, **archive** (move under `docs/archive/` with a note) or **delete**. Dates are the last commit to the path (`git log -1 --format=%cs -- <path>`).
 
-Nothing has been deleted or moved. Every delete and archive recommendation below waits for the owner's explicit approval. Release, RC and acceptance evidence documents and `.github/workflows/**` were not changed.
+Sections 1–9 are the findings as first recorded, with the recommendation made at the time; paths are the original ones. The owner's decisions and what was then done are in §10–§12. Release, RC and acceptance evidence documents and `.github/workflows/**` were not changed.
 
 ## Summary
 
@@ -181,22 +181,69 @@ The new README also adds an explicit "what GG-CORE is not" list, a per-platform 
 4. "Pure compute, no business logic" sits beside `src/k8s/`, `src/deployment/` (canary, blue-green) and `src/ab_testing/` inside the runtime. These are not the named forbidden modules, but the August repository review raised the same scope question (M5) and it has no ADR.
 5. No forbidden modules (`auth/`, `vault/`, `synapse/`, `plugins/`, `network/`) or forbidden dependencies (`reqwest`, `hyper`, WebSocket, traversal crates) were found.
 
-## 10. Owner decisions needed
+## 10. Owner decisions (2026-12-17)
 
-| ID | Decision |
+The owner answered D1–D8 on 2026-12-17 and approved the deletions and moves in §11.
+
+| ID | Decision | Done in this change |
+| --- | --- | --- |
+| D1 | **Qortara Logic is canonical.** | `ql-*` bundle archived; CLAUDE.md governance section rewritten; Qortara repository preparation applied (below) |
+| D2 | Preserve the existing Merkle ledger as it is and start a new genesis. | `META_LEDGER.md` moved byte-for-byte (same Git blob `45ae2a7`) to `docs/archive/governance-legacy/`; empty `.qortara/ledger.jsonl` and `.qortara/shadow.jsonl` created as the new genesis |
+| D3 | `qor-logic seed` and `qor-logic init` are not relevant. | Not run; the `qor:seed` block was removed from `.gitignore` |
+| D4 | Community files come from the Qortara preparation defaults. | `GOVERNANCE.md` and `AGENTS.md` added. The preparation kit (0.1.0a1) has no CONTRIBUTING or Code of Conduct template, so none was added |
+| D5 | Archive anything not specifically relevant to current work. | See §11 |
+| D6 | CoreForge will consume GG-CORE; the repository need not name it. | Removed from live docs, source comments and CLAUDE.md. Residual references are listed below |
+| D7 | License stays Apache-2.0. | `LICENSE` copyright line now reads "Copyright 2024-2026 MythologIQ Labs, LLC" |
+| D8 | Remove Hearthlink and Veritas names, including the Kubernetes rename. | Done (below) |
+
+**Qortara Logic preparation.** `qortara_repository_prepare` (kit 0.1.0a1, digest `sha256:cdcbb75e…3ac8`, profile public / solo / invited) produced the files below. Each created file matched its kit SHA-256 and byte count. Root files are pinned to LF in `.gitattributes` so the digests hold on every host.
+
+| Path | Action |
 | --- | --- |
-| D1 | Which governance framework is canonical (Qor-logic S.H.I.E.L.D., the Qortara Logic plugin, or both), and whether to retire the `.claude/` `ql-*` bundle |
-| D2 | The Merkle ledger: (a) forward-only reconciliation entry that declares #1–#208 an unverifiable legacy segment and starts a verified chain, (b) archive it as `docs/archive/META_LEDGER_LEGACY.md` and start a new genesis, or (c) recompute hashes (not recommended: it rewrites history and cannot recover what the placeholder values stood for) |
-| D3 | Whether to run `qor-logic seed` and `qor-logic init` in the repository |
-| D4 | Whether to add `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `GOVERNANCE.md`, issue and PR templates |
-| D5 | Whether to archive the `docs/plan-*` and `docs/research-brief-*` records, given that ledger entries cite their paths |
-| D6 | Whether to rename `COREFORGE_PRODUCER_CONTRACT.md` and drop consumer names from `ARCHITECTURE_INDEX.md` and `CLAUDE.md` |
-| D7 | The `LICENSE` copyright holder line |
-| D8 | Kubernetes: rename the `veritas.hearthlink.ai` CRDs and `gg-core.hearthlink.ai` labels to match `gg-core.io/v1`, or archive the CRDs and canary/blue-green templates |
+| `.qortara/.gitignore`, `.qortara/ledger.jsonl`, `.qortara/shadow.jsonl` | Created from the kit (new genesis; the journals start empty) |
+| `AGENTS.md` | Created from the kit (Qortara governed-work routing) |
+| `GOVERNANCE.md` | Created from the kit with the owner's three answers on roles, decisions and amendments, attributed to MythologIQ Labs, LLC as sole maintainer |
+| `CLAUDE.md` | Kit managed section appended once; section digest verified |
+| `SECURITY.md`, `ARCHITECTURE_INDEX.md`, `docs/README.md` | Kept as owner documents (the kit never overwrites). `ARCHITECTURE_INDEX.md` now routes to `docs/README.md` as the owner register, and `docs/README.md` registers the five `docs/architecture/` pages |
 
-## 11. Deletions and moves awaiting approval
+Open owner actions that the kit reports and this change does not settle:
 
-**Delete**
+- **Architecture acceptance** of the registered owner pages under Qortara Logic: NOT_ESTABLISHED.
+- **Native checks** (`qortara check repository-documents`, `architecture-index`, `all`): NOT_RUN. No native Qortara CLI or local MCP inspection is installed on this host. The hosted `file=validate` path gives only partial evidence and was not run.
+- **MAINTAINERS.md roster**: NOT_ESTABLISHED; the hosted kit cannot create it.
+- **SECURITY.md** keeps its existing reporting channel (GitHub private vulnerability reporting). The kit asks the owner to confirm the response owner and supported-versions policy under Qortara.
+- **CONTRIBUTING.md / CODE_OF_CONDUCT.md**: not produced by the kit; add later if the owner wants them.
+
+**Kubernetes rename (D8).** All CRDs now use group `gg-core.io`, matching the Rust types in `core-runtime/src/k8s/types.rs`:
+
+| Before | After |
+| --- | --- |
+| `veritascanaries.veritas.hearthlink.ai`, kind `VeritasCanary`, short name `vcan` | `ggcorecanaries.gg-core.io`, kind `GgCoreCanary`, short name `ggcan` |
+| `veritasenvironments.veritas.hearthlink.ai`, kind `VeritasEnvironment`, short name `venv` | `ggcoreenvironments.gg-core.io`, kind `GgCoreEnvironment`, short name `ggenv` |
+| `GgModels.veritas.io` (invalid upper-case plural), kind `GgModel` | `ggcoremodels.gg-core.io`, kind `GgCoreModel` (matches the existing RBAC rule) |
+| `GgRuntimes.veritas.io`, kind `GgRuntime` | `ggcoreruntimes.gg-core.io`, kind `GgCoreRuntime` |
+| Helm templates: kinds `GGCORECanary` / `GGCOREEnvironment`, group and labels `gg-core.hearthlink.ai/*` | `GgCoreCanary` / `GgCoreEnvironment`, `gg-core.io/*` |
+| Example namespace `veritas-system`, log path `/var/log/veritas` | `gg-core-system`, `/var/log/gg-core` |
+| Example HPA metrics `veritas_inference_queue_depth`, `veritas_request_latency_p99` | `core_queue_depth` (the gauge the runtime exports), `core_inference_latency_ms_p99` |
+| Example `VERITAS_*` environment variables | Removed. The runtime reads none of them; it reads `GG_CORE_*` |
+
+Renaming labels changes deployed selectors and CRD names, so an existing cluster install would need its resources recreated. The chart is not qualified ([#164](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/164)). Helm is not installed on this host, so the templates were not rendered locally; the YAML in `k8s/crds`, `k8s/examples` and the Helm example values parses, and `scripts/qualification/helm_k8s_security_matrix.sh` asserts no renamed names. CI's `helm-k8s-security` job renders the chart.
+
+Other Hearthlink/Veritas removals: the logo `HEARTHLINK-CORE.png` (deleted), the test pipe name in `core-runtime/tests/ipc_server_test.rs` (`gg-core-test-…`), "Veritas shim" in `ARCHITECTURE_PLAN.md`, `FEATURE_INDEX.md` and `CORE_RUNTIME_ARCHITECTURE.md` (now "rate-limit shim"), the Helm repo alias in `docs/review/OPERATOR_EXPERIENCE.md`, and the rebrand note in `ROADMAP.md`.
+
+**Residual references, by design.**
+
+| Where | Why it stays |
+| --- | --- |
+| `docs/archive/**` | Preserved historical records, including the legacy ledger |
+| `CHANGELOG.md` | Release chronology; release documents are owner-gated by [#130](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/130) |
+| `docs/integration/COREFORGE_PRODUCER_CONTRACT.md` (file name and body) | The RC's verified producer contract, linked from the owner-gated `docs/RELEASE_SUPPORT_AND_MAINTENANCE.md` and `docs/README_VERIFICATION.md`. Renaming it would break or require editing those documents. Proposed for the next owner-gated release-doc pass: rename to `PRODUCER_CONTRACT.md` and neutralize the consumer name |
+| `docs/integration/*_EVIDENCE.md`, `*_BENCHMARKS.md`, `docs/release/WINDOWS_PORTABLE_RUNTIME.md` | Evidence records that name the build VM they ran on |
+| Other `docs/integration/*_PLAN.md` / `*_AUDIT.md` | Dated process records for specific issues |
+
+## 11. Deletions and moves (approved and done)
+
+**Deleted**
 
 ```text
 HEARTHLINK-CORE.png
@@ -213,46 +260,47 @@ core-runtime/run_e2e_test.ps1
 core-runtime/run_e2e_test.bat
 core-runtime/scripts/build_gguf.ps1
 docs/COREFORGE Integration Notes.txt
-.claude/agents/.gitkeep
-.claude/improvements/.gitkeep
 ```
 
-**Untrack and ignore**
+**Untracked and ignored:** `.claude/settings.local.json`.
+
+**Archived** (index in [archive/README.md](archive/README.md); contents unchanged except relative links, which were updated so they still resolve from the new location; the legacy ledger is byte-identical)
 
 ```text
-.claude/settings.local.json
-```
-
-**Archive to `docs/archive/` (with a README note)**
-
-```text
-plans/                               -> docs/archive/plans/
-tools/eval_gates.ps1                 -> docs/archive/plans/
-testing/                             -> docs/archive/testing-harness/
-.agent/staging/*.archived, plan-*.md, BASELINE_METRICS.md, PROBLEM_DIAGNOSTICS.md
-                                     -> docs/archive/agent-staging/
-docs/testing/, docs/build/           -> docs/archive/
-docs/analysis/{BASELINE_METRICS,COMPARATIVE_ANALYSIS,PROJECT_SUMMARY}.md
-docs/security/{SECURITY_REVIEW,SECURITY_ANALYSIS_REPORT,SECURITY_IMPLEMENTATION_SUMMARY,
-               INTERNAL_AUDIT_REPORT,CRYPTOGRAPHIC_DESIGN,SECURITY_POSTURE_BASELINE,
-               FIPS_ASSESSMENT,FIPS_SECURITY_POLICY_DRAFT}.md
-docs/compliance/SOC2_{CONTROLS,POLICIES}.md
-docs/operations/{CHAOS_RUNBOOK,DEPLOYMENT_TROUBLESHOOTING,PERFORMANCE_BASELINES}.md
-docs/architecture/{V0.6.0_TRADE_OFFS,SCALABILITY_REMEDIATION_UPGRADE_PATH}.md
+docs/{META_LEDGER,SHADOW_GENOME,SYSTEM_STATE,GOVERNANCE_INDEX,BACKLOG}.md
+                                       -> docs/archive/governance-legacy/
+docs/plan-*.md (37), docs/runbook-merge-integration-sequence.md
+                                       -> docs/archive/governance-legacy/plans/
+docs/research-brief-*.md (31)          -> docs/archive/governance-legacy/research/
+.qor/gates/                            -> docs/archive/qor-gates/gates/
+.agent/staging/ (all)                  -> docs/archive/agent-staging/
+.claude/ ql-* bundle (agents, commands, docs, hooks, improvements, templates,
+         manifest.json, README.md, INSTALL.md)
+                                       -> docs/archive/qorelogic-aegis-bundle/
+plans/, tools/eval_gates.ps1           -> docs/archive/plans/
+testing/{configs,scripts,docs}         -> docs/archive/testing-harness/
+docs/testing/, docs/build/, docs/analysis/, docs/compliance/, docs/prompts/,
+docs/security/ (8 historical reports), docs/operations/{CHAOS_RUNBOOK,
+DEPLOYMENT_TROUBLESHOOTING,PERFORMANCE_BASELINES,INCIDENT_RESPONSE}.md,
+docs/architecture/{V0.6.0_TRADE_OFFS,SCALABILITY_REMEDIATION_UPGRADE_PATH}.md,
 docs/{HONEST_ASSESSMENT,DEPENDENCY_ANALYSIS,RUST_ENTERPRISE_ANALYSIS,
-       RECOMMENDED_MODELS,TANDEM_EXPERIMENTS_PROPOSAL}.md
-docs/prompts/GG_CORE.md
+      RECOMMENDED_MODELS,TANDEM_EXPERIMENTS_PROPOSAL}.md,
+docs/review/{REPO_REVIEW_2026-08-11,V0.6.0_OUTSIDER_REVIEW}.md,
 core-runtime/docs/P2_GATE_CHECKPOINT.md
+                                       -> docs/archive/docs/ (same sub-paths)
 ```
 
-Pending D1, D5 and D8: the `.claude/` `ql-*` bundle, the `docs/plan-*`/`research-brief-*` records, and `k8s/crds/` plus `k8s/examples/`.
+The newest research brief (`research-brief-speculative-decoding-draft-model-2026-12-09.md`) is current work and moved to `docs/research/` instead. Live documents that cited archived paths (`FEATURE_INDEX.md`, `ARCHITECTURE_PLAN.md`, `ROADMAP.md`, the ADR-007 pages, `CORE_RUNTIME_ARCHITECTURE.md`) now point to the archive.
 
-## 12. Low-risk changes made in this change
+## 12. Changes made
+
+First commits (before the owner decisions):
 
 - `README.md` rewritten (§8).
-- `docs/README.md` rewritten as a current/historical index.
-- 45 stale documents given a dated "Historical document" banner that points to the current sources. Banners were inserted byte-for-byte, keeping each file's encoding and line endings.
-- All 251 broken relative links found by a repository-wide check were repaired: root-relative paths written from subdirectories now resolve, and `file.rs:NN` links now use GitHub `#LNN` anchors. Links to the retired `speculative.rs` and `speculative_v2.rs` became plain text. One remaining broken link (`testing/docs/README.md` to `CONCEPT.md`) was fixed by hand.
+- 45 stale documents given a dated "Historical document" banner, inserted byte-for-byte.
+- All 251 broken relative links repaired.
 - This audit.
 
-Not changed: release, RC and acceptance evidence (`docs/RELEASE_SUPPORT_AND_MAINTENANCE.md`, `docs/release/`, `docs/qualification/`, `docs/review/RC_*`, `docs/integration/*EVIDENCE*`, `docs/README_VERIFICATION.md`, `CHANGELOG.md`), `.github/workflows/**`, `SECURITY.md`, `CLAUDE.md`, `docs/META_LEDGER.md`, source code.
+After the owner decisions: everything in §10 and §11, plus a rewritten `docs/README.md` (owner register, current documents, archive) and `ARCHITECTURE_INDEX.md`. A repository-wide check finds no broken relative Markdown links.
+
+Not changed: release, RC and acceptance evidence (`docs/RELEASE_SUPPORT_AND_MAINTENANCE.md`, `docs/release/`, `docs/qualification/`, `docs/review/RC_*`, `docs/integration/*EVIDENCE*`, `docs/README_VERIFICATION.md`, `CHANGELOG.md`), `.github/workflows/**`, `SECURITY.md`. Source changes are limited to two doc comments and one test pipe name; nothing was compiled locally (Windows Application Control blocks Cargo build scripts on this host), so CI is the compile check.

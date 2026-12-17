@@ -4,7 +4,7 @@
 **Product:** GG-CORE (Greatest Good - Contained Offline Restricted Execution) is a local CPU inference runtime with authenticated IPC, not a plugin or external inference router. Security containment varies by platform; see `SECURITY.md`.
 
 This roadmap is rebuilt from code, green CI, `docs/FEATURE_INDEX.md`,
-`docs/BACKLOG.md`, CHANGELOG, and open issues (per issue #107). Each item
+`docs/archive/governance-legacy/BACKLOG.md`, CHANGELOG, and open issues (per issue #107). Each item
 carries its real maturity. Four maturity levels are used:
 
 - **Shipped** — on `main`, exercised by CI.
@@ -137,7 +137,7 @@ cache, Burn-LM) validates this abstraction; design against it.
 | --- | --- | --- |
 | **0.9.0** | 2026-10-05 source history; not currently tagged | Standalone bootstrap, security suite and supply-chain gate. The `v0.9.0` tag and GitHub Release were absent at the 2026-11-05 check; not an available published binary. |
 | 0.8.2 | 2026-07-27 | Security & dependency hardening (tagged; predates the release pipeline) |
-| 0.8.0/0.8.1 | 2026-02 | GG-CORE rebrand (from Veritas SPARK), hardening |
+| 0.8.0/0.8.1 | 2026-02 | GG-CORE naming, hardening |
 | 0.7.0 | 2026-02-19 | Streaming inference (tagged) |
 | ≤ 0.6.x | 2026-02 | Early development line (0.6.5 tagged) |
 | **0.10.0-rc.1** | **Qualified candidate; unpublished** | CPU GGUF, authenticated local IPC, scoped platform confinement and real packaged inference; exact final tag requires #130 owner GO |

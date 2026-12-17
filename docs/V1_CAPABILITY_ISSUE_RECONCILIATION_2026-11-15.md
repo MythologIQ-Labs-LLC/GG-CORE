@@ -45,7 +45,7 @@
 
 ## Non-negotiable release boundaries
 
-- GG-CORE is upstream, standalone and has no CoreForge runtime dependency. CoreForge owns downstream UI, installer, policy and pins.
+- GG-CORE is upstream, standalone and has no runtime dependency on any consumer. Consumers own downstream UI, installer, policy and pins.
 - Preserve immutable published `v0.10.0-rc.1`, its provenance and downstream fallback; no release/tag/pin changes from this reconciliation.
 - Authenticated local IPC, zero implicit daemon network/model-download authority and fail-closed admission remain defaults. HTTP inference is a pending owner decision, not approved code.
 - Source and feature-index test binding **cannot** substitute for qualified packaged standalone execution, clean install, named-pipe security, model diversity, memory reclamation, real GPU, benchmark security parity or independent release approval.
