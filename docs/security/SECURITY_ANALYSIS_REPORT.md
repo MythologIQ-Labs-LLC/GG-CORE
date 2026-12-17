@@ -1,5 +1,7 @@
 # Security Analysis Report - GG-CORE v0.5.0
 
+> **Historical document (marked 2026-12-17 by the [repository hygiene audit](../../docs/REPO_HYGIENE_AUDIT.md)).** Last changed 2026-02-19. Its status lines, paths, product names, versions and results describe an earlier codebase and are **not current**. For what GG-CORE does today, read the [README](../../README.md), [SECURITY.md](../../SECURITY.md), [release support](../../docs/RELEASE_SUPPORT_AND_MAINTENANCE.md) and the [architecture index](../../ARCHITECTURE_INDEX.md).
+
 **Analysis Date:** 2026-02-17  
 **Analyst:** Code Review + Security Audit  
 **Scope:** Full codebase security review  
@@ -23,7 +25,7 @@
 
 #### CVE-001: AES-ECB Encryption Mode - **FIXED**
 
-**File:** [`security/encryption.rs`](core-runtime/src/security/encryption.rs)  
+**File:** [`security/encryption.rs`](../../core-runtime/src/security/encryption.rs)  
 **Status:** Migrated to AES-256-GCM
 
 **Changes Applied:**
@@ -47,7 +49,7 @@
 
 #### CVE-002: Weak Key Derivation - **FIXED**
 
-**File:** [`security/encryption.rs`](core-runtime/src/security/encryption.rs)  
+**File:** [`security/encryption.rs`](../../core-runtime/src/security/encryption.rs)  
 **Status:** PBKDF2 with 100,000 iterations
 
 **Changes Applied:**
@@ -59,7 +61,7 @@
 
 #### CVE-003: Default Machine Key Fallback - **FIXED**
 
-**File:** [`security/encryption.rs`](core-runtime/src/security/encryption.rs)  
+**File:** [`security/encryption.rs`](../../core-runtime/src/security/encryption.rs)  
 **Status:** Secure failure mode
 
 **Changes Applied:**
@@ -75,7 +77,7 @@
 
 #### CVE-004: TOCTOU in Persistence - **FIXED**
 
-**File:** [`models/persistence.rs`](core-runtime/src/models/persistence.rs)  
+**File:** [`models/persistence.rs`](../../core-runtime/src/models/persistence.rs)  
 **Status:** Direct file operations
 
 **Changes Applied:**
@@ -87,7 +89,7 @@
 
 #### CVE-005: K8s CRD Input Validation - **FIXED**
 
-**File:** [`k8s/types.rs`](core-runtime/src/k8s/types.rs)  
+**File:** [`k8s/types.rs`](../../core-runtime/src/k8s/types.rs)  
 **Status:** Comprehensive validation
 
 **Changes Added:**
@@ -101,7 +103,7 @@
 
 #### CVE-006: IPC Message Size Race - **FIXED**
 
-**File:** [`ipc/protocol.rs`](core-runtime/src/ipc/protocol.rs)  
+**File:** [`ipc/protocol.rs`](../../core-runtime/src/ipc/protocol.rs)  
 **Status:** Atomic size enforcement
 
 **Changes Applied:**
@@ -117,7 +119,7 @@
 
 #### CVE-007: Binary Protocol Versioning - **ADDED**
 
-**File:** [`ipc/protocol.rs`](core-runtime/src/ipc/protocol.rs)  
+**File:** [`ipc/protocol.rs`](../../core-runtime/src/ipc/protocol.rs)  
 **Status:** Version negotiation implemented
 
 **Changes Added:**
@@ -141,7 +143,7 @@
 
 ### Constant-Time Auth Token Comparison
 
-**File:** [`ipc/auth.rs`](core-runtime/src/ipc/auth.rs)  
+**File:** [`ipc/auth.rs`](../../core-runtime/src/ipc/auth.rs)  
 **Status:** Already implemented, verified
 
 - Uses `subtle::subtle_compare()` for constant-time comparison
@@ -150,7 +152,7 @@
 
 ### IPC Size Limit Enforcement
 
-**File:** [`ipc/handler.rs`](core-runtime/src/ipc/handler.rs)  
+**File:** [`ipc/handler.rs`](../../core-runtime/src/ipc/handler.rs)  
 **Status:** Implemented
 
 - Maximum message size: 16MB
@@ -159,7 +161,7 @@
 
 ### Response Size Limits
 
-**File:** [`ipc/protocol.rs`](core-runtime/src/ipc/protocol.rs)  
+**File:** [`ipc/protocol.rs`](../../core-runtime/src/ipc/protocol.rs)  
 **Status:** Implemented
 
 - `encode_response()` enforces size limits
@@ -172,7 +174,7 @@
 
 ### Audit Logging Module
 
-**File:** [`security/audit.rs`](core-runtime/src/security/audit.rs) - **NEW**
+**File:** [`security/audit.rs`](../../core-runtime/src/security/audit.rs) - **NEW**
 
 **Features:**
 

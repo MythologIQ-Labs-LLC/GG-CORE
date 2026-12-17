@@ -1,5 +1,7 @@
 # Security Implementation Summary
 
+> **Historical document (marked 2026-12-17 by the [repository hygiene audit](../../docs/REPO_HYGIENE_AUDIT.md)).** Last changed 2026-02-17. Its status lines, paths, product names, versions and results describe an earlier codebase and are **not current**. For what GG-CORE does today, read the [README](../../README.md), [SECURITY.md](../../SECURITY.md), [release support](../../docs/RELEASE_SUPPORT_AND_MAINTENANCE.md) and the [architecture index](../../ARCHITECTURE_INDEX.md).
+
 **Date:** 2026-02-16  
 **Status:** ✅ COMPLETE  
 **Build Status:** ✅ PASSING
@@ -16,7 +18,7 @@ All four security gaps identified in the security review have been successfully 
 
 ### 1. CSPRNG Session IDs ✅
 
-**File:** [`core-runtime/src/ipc/auth.rs`](core-runtime/src/ipc/auth.rs)
+**File:** [`core-runtime/src/ipc/auth.rs`](../../core-runtime/src/ipc/auth.rs)
 
 **Change:** Replaced timestamp+PID based session ID generation with cryptographically secure random generation using `rand::rngs::OsRng`.
 
@@ -33,7 +35,7 @@ fn generate_session_id() -> String {
 
 ### 2. Rate Limiting for Authentication ✅
 
-**File:** [`core-runtime/src/ipc/auth.rs`](core-runtime/src/ipc/auth.rs)
+**File:** [`core-runtime/src/ipc/auth.rs`](../../core-runtime/src/ipc/auth.rs)
 
 **Change:** Added rate limiting with configurable thresholds:
 
@@ -50,7 +52,7 @@ const ATTEMPT_WINDOW: Duration = Duration::from_secs(60);
 
 ### 3. Security Audit Logging ✅
 
-**File:** [`core-runtime/src/telemetry/security_log.rs`](core-runtime/src/telemetry/security_log.rs)
+**File:** [`core-runtime/src/telemetry/security_log.rs`](../../core-runtime/src/telemetry/security_log.rs)
 
 **Change:** Created comprehensive security event logging module with:
 
@@ -78,7 +80,7 @@ const ATTEMPT_WINDOW: Duration = Duration::from_secs(60);
 
 ### 4. Windows Job Objects Sandbox ✅
 
-**File:** [`core-runtime/src/sandbox/windows.rs`](core-runtime/src/sandbox/windows.rs)
+**File:** [`core-runtime/src/sandbox/windows.rs`](../../core-runtime/src/sandbox/windows.rs)
 
 **Change:** Implemented actual Windows Job Objects integration using `windows-sys` crate:
 

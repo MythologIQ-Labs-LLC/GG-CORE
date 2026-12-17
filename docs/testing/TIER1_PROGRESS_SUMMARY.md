@@ -1,5 +1,7 @@
 # Tier 1 Validation - Progress Summary
 
+> **Historical document (marked 2026-12-17 by the [repository hygiene audit](../../docs/REPO_HYGIENE_AUDIT.md)).** Last changed 2026-02-17. Its status lines, paths, product names, versions and results describe an earlier codebase and are **not current**. For what GG-CORE does today, read the [README](../../README.md), [SECURITY.md](../../SECURITY.md), [release support](../../docs/RELEASE_SUPPORT_AND_MAINTENANCE.md) and the [architecture index](../../ARCHITECTURE_INDEX.md).
+
 **Date:** 2026-02-14  
 **Status:** ~65% IN PROGRESS  
 **Completion:** ~65% (Infrastructure complete, awaiting build dependencies)
@@ -16,7 +18,7 @@ Tier 1 infrastructure validation is substantially complete. All infrastructure b
 
 ### 1. Infrastructure Benchmarks (100%)
 
-**File:** [`BASELINE_METRICS.md`](BASELINE_METRICS.md)
+**File:** [`BASELINE_METRICS.md`](../analysis/BASELINE_METRICS.md)
 
 All 6 criterion benchmarks executed successfully:
 
@@ -39,11 +41,11 @@ Created comprehensive documentation suite:
 
 | Document                                                 | Purpose                        | Status   |
 | -------------------------------------------------------- | ------------------------------ | -------- |
-| [`BASELINE_METRICS.md`](BASELINE_METRICS.md)             | Benchmark results and analysis | Complete |
+| [`BASELINE_METRICS.md`](../analysis/BASELINE_METRICS.md)             | Benchmark results and analysis | Complete |
 | [`TIER1_SETUP_GUIDE.md`](TIER1_SETUP_GUIDE.md)           | Build and setup instructions   | Complete |
 | [`TIER1_EXECUTION_PLAN.md`](TIER1_EXECUTION_PLAN.md)     | Step-by-step execution plan    | Complete |
 | [`TIER1_PROGRESS_SUMMARY.md`](TIER1_PROGRESS_SUMMARY.md) | This progress summary          | Complete |
-| [`PROJECT_SUMMARY.md`](PROJECT_SUMMARY.md)               | Comprehensive project summary  | Complete |
+| [`PROJECT_SUMMARY.md`](../analysis/PROJECT_SUMMARY.md)               | Comprehensive project summary  | Complete |
 
 ---
 
@@ -64,7 +66,7 @@ core-runtime/fixtures/
 
 ### 4. Automation Scripts (100%)
 
-**File:** [`core-runtime/scripts/README.md`](core-runtime/scripts/README.md)
+**File:** [`core-runtime/scripts/README.md`](../../core-runtime/scripts/README.md)
 
 PowerShell script that:
 
@@ -208,7 +210,7 @@ cargo bench --features onnx inference_latency
 
 ### 6. Final Reporting (0%)
 
-**Update [`BASELINE_METRICS.md`](BASELINE_METRICS.md) with:**
+**Update [`BASELINE_METRICS.md`](../analysis/BASELINE_METRICS.md) with:**
 
 - Model loading times
 - Inference latency per model
@@ -315,15 +317,15 @@ Tier 1 validation is complete when:
 
 ### Documentation
 
-1. [`BASELINE_METRICS.md`](BASELINE_METRICS.md) - Complete benchmark results
+1. [`BASELINE_METRICS.md`](../analysis/BASELINE_METRICS.md) - Complete benchmark results
 2. [`TIER1_SETUP_GUIDE.md`](TIER1_SETUP_GUIDE.md) - Detailed setup instructions
 3. [`TIER1_EXECUTION_PLAN.md`](TIER1_EXECUTION_PLAN.md) - Step-by-step execution plan
 4. [`TIER1_PROGRESS_SUMMARY.md`](TIER1_PROGRESS_SUMMARY.md) - This progress summary
-5. [`PROJECT_SUMMARY.md`](PROJECT_SUMMARY.md) - Comprehensive project summary
+5. [`PROJECT_SUMMARY.md`](../analysis/PROJECT_SUMMARY.md) - Comprehensive project summary
 
 ### Scripts
 
-1. [`core-runtime/scripts/download_models.ps1`](core-runtime/scripts/download_models.ps1) - Model download automation
+1. [`core-runtime/scripts/download_models.ps1`](../../core-runtime/scripts/download_models.ps1) - Model download automation
 
 ### Directories
 

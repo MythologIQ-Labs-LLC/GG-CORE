@@ -1,5 +1,7 @@
 # CORE Runtime Security Review
 
+> **Historical document (marked 2026-12-17 by the [repository hygiene audit](../../docs/REPO_HYGIENE_AUDIT.md)).** Last changed 2026-02-17. Its status lines, paths, product names, versions and results describe an earlier codebase and are **not current**. For what GG-CORE does today, read the [README](../../README.md), [SECURITY.md](../../SECURITY.md), [release support](../../docs/RELEASE_SUPPORT_AND_MAINTENANCE.md) and the [architecture index](../../ARCHITECTURE_INDEX.md).
+
 **Date:** 2026-02-16  
 **Status:** 🔍 IN PROGRESS  
 **Scope:** Full codebase security audit before Tier 3 testing
@@ -22,10 +24,10 @@ The codebase demonstrates security-conscious design with multiple layers of defe
 
 | Control                    | Status  | Implementation                                        | Notes                         |
 | -------------------------- | ------- | ----------------------------------------------------- | ----------------------------- |
-| Handshake Token Validation | ✅ PASS | [`auth.rs:67-74`](core-runtime/src/ipc/auth.rs:67)    | SHA-256 hash comparison       |
-| Constant-Time Comparison   | ✅ PASS | [`auth.rs:137-142`](core-runtime/src/ipc/auth.rs:137) | Prevents timing attacks       |
-| Session Timeout            | ✅ PASS | [`auth.rs:97-100`](core-runtime/src/ipc/auth.rs:97)   | Configurable timeout enforced |
-| Session Cleanup            | ✅ PASS | [`auth.rs:107-110`](core-runtime/src/ipc/auth.rs:107) | Expired sessions removed      |
+| Handshake Token Validation | ✅ PASS | [`auth.rs:67-74`](../../core-runtime/src/ipc/auth.rs#L67)    | SHA-256 hash comparison       |
+| Constant-Time Comparison   | ✅ PASS | [`auth.rs:137-142`](../../core-runtime/src/ipc/auth.rs#L137) | Prevents timing attacks       |
+| Session Timeout            | ✅ PASS | [`auth.rs:97-100`](../../core-runtime/src/ipc/auth.rs#L97)   | Configurable timeout enforced |
+| Session Cleanup            | ✅ PASS | [`auth.rs:107-110`](../../core-runtime/src/ipc/auth.rs#L107) | Expired sessions removed      |
 
 **Finding:** Session ID generation uses timestamp + PID. Consider using a CSPRNG for improved entropy.
 
@@ -46,9 +48,9 @@ fn generate_session_id() -> String {
 
 | Control               | Status  | Implementation                                          | Notes                     |
 | --------------------- | ------- | ------------------------------------------------------- | ------------------------- |
-| Text Size Limits      | ✅ PASS | [`input.rs:63-75`](core-runtime/src/engine/input.rs:63) | 64KB max, fail-closed     |
-| Batch Size Limits     | ✅ PASS | [`input.rs:77-94`](core-runtime/src/engine/input.rs:77) | 32 items max              |
-| Empty Input Rejection | ✅ PASS | [`input.rs:64-66`](core-runtime/src/engine/input.rs:64) | All empty inputs rejected |
+| Text Size Limits      | ✅ PASS | [`input.rs:63-75`](../../core-runtime/src/engine/input.rs#L63) | 64KB max, fail-closed     |
+| Batch Size Limits     | ✅ PASS | [`input.rs:77-94`](../../core-runtime/src/engine/input.rs#L77) | 32 items max              |
+| Empty Input Rejection | ✅ PASS | [`input.rs:64-66`](../../core-runtime/src/engine/input.rs#L64) | All empty inputs rejected |
 | UTF-8 Validation      | ✅ PASS | Rust native                                             | Invalid UTF-8 rejected    |
 
 **Assessment:** Input validation is comprehensive and follows fail-closed principles.
@@ -57,8 +59,8 @@ fn generate_session_id() -> String {
 
 | Control                 | Status  | Implementation                                            | Notes                               |
 | ----------------------- | ------- | --------------------------------------------------------- | ----------------------------------- |
-| Path Canonicalization   | ✅ PASS | [`loader.rs:51-53`](core-runtime/src/models/loader.rs:51) | Resolves symlinks, `..`             |
-| Allowed Directories     | ✅ PASS | [`loader.rs:36`](core-runtime/src/models/loader.rs:36)    | Whitelist: `models/`, `tokenizers/` |
+| Path Canonicalization   | ✅ PASS | [`loader.rs:51-53`](../../core-runtime/src/models/loader.rs#L51) | Resolves symlinks, `..`             |
+| Allowed Directories     | ✅ PASS | [`loader.rs:36`](../../core-runtime/src/models/loader.rs#L36)    | Whitelist: `models/`, `tokenizers/` |
 | Absolute Path Rejection | ✅ PASS | Tests confirm                                             | Unix and Windows paths              |
 | UNC Path Rejection      | ✅ PASS | Tests confirm                                             | `\\server\share` blocked            |
 | Null Byte Injection     | ✅ PASS | Tests confirm                                             | `\0` in paths rejected              |
@@ -69,10 +71,10 @@ fn generate_session_id() -> String {
 
 | Control                   | Status  | Implementation                                            | Notes                                |
 | ------------------------- | ------- | --------------------------------------------------------- | ------------------------------------ |
-| Blocklist Filtering       | ✅ PASS | [`filter.rs:69-81`](core-runtime/src/engine/filter.rs:69) | Case-insensitive                     |
-| Regex Patterns            | ✅ PASS | [`filter.rs:83-88`](core-runtime/src/engine/filter.rs:83) | Compiled at startup                  |
-| Unicode NFC Normalization | ✅ PASS | [`filter.rs:72-74`](core-runtime/src/engine/filter.rs:72) | Prevents bypass via decomposed chars |
-| Length Truncation         | ✅ PASS | [`filter.rs:91-93`](core-runtime/src/engine/filter.rs:91) | Configurable max output              |
+| Blocklist Filtering       | ✅ PASS | [`filter.rs:69-81`](../../core-runtime/src/engine/filter.rs#L69) | Case-insensitive                     |
+| Regex Patterns            | ✅ PASS | [`filter.rs:83-88`](../../core-runtime/src/engine/filter.rs#L83) | Compiled at startup                  |
+| Unicode NFC Normalization | ✅ PASS | [`filter.rs:72-74`](../../core-runtime/src/engine/filter.rs#L72) | Prevents bypass via decomposed chars |
+| Length Truncation         | ✅ PASS | [`filter.rs:91-93`](../../core-runtime/src/engine/filter.rs#L91) | Configurable max output              |
 | ReDoS Prevention          | ✅ PASS | Tests confirm                                             | Regex timeout enforced               |
 
 **Assessment:** Output filtering is well-implemented with proper Unicode handling.
@@ -81,10 +83,10 @@ fn generate_session_id() -> String {
 
 | Control               | Status  | Implementation                                               | Notes                   |
 | --------------------- | ------- | ------------------------------------------------------------ | ----------------------- |
-| Memory Per-Call Limit | ✅ PASS | [`limits.rs:61-66`](core-runtime/src/memory/limits.rs:61)    | Default 1GB             |
-| Total Memory Limit    | ✅ PASS | [`limits.rs:69-76`](core-runtime/src/memory/limits.rs:69)    | Default 2GB             |
-| Concurrency Limit     | ✅ PASS | [`limits.rs:79-87`](core-runtime/src/memory/limits.rs:79)    | Default 2 concurrent    |
-| RAII Guard Release    | ✅ PASS | [`limits.rs:112-116`](core-runtime/src/memory/limits.rs:112) | Resources freed on drop |
+| Memory Per-Call Limit | ✅ PASS | [`limits.rs:61-66`](../../core-runtime/src/memory/limits.rs#L61)    | Default 1GB             |
+| Total Memory Limit    | ✅ PASS | [`limits.rs:69-76`](../../core-runtime/src/memory/limits.rs#L69)    | Default 2GB             |
+| Concurrency Limit     | ✅ PASS | [`limits.rs:79-87`](../../core-runtime/src/memory/limits.rs#L79)    | Default 2 concurrent    |
+| RAII Guard Release    | ✅ PASS | [`limits.rs:112-116`](../../core-runtime/src/memory/limits.rs#L112) | Resources freed on drop |
 
 **Assessment:** Resource limits prevent DoS and resource exhaustion attacks.
 
@@ -92,19 +94,19 @@ fn generate_session_id() -> String {
 
 | Control                     | Status         | Implementation                                              | Notes                |
 | --------------------------- | -------------- | ----------------------------------------------------------- | -------------------- |
-| Message Size Limit          | ✅ PASS        | [`protocol.rs:215`](core-runtime/src/ipc/protocol.rs:215)   | 16MB max             |
-| Auth Required for Inference | ✅ PASS        | [`handler.rs:116`](core-runtime/src/ipc/handler.rs:116)     | Session validated    |
-| Auth Required for Cancel    | ✅ PASS        | [`handler.rs:134-135`](core-runtime/src/ipc/handler.rs:134) | Session validated    |
-| Health/Metrics No Auth      | ✅ INTENTIONAL | [`handler.rs:122-130`](core-runtime/src/ipc/handler.rs:122) | Orchestrator pattern |
-| Request Validation          | ✅ PASS        | [`handler.rs:178-179`](core-runtime/src/ipc/handler.rs:178) | Before enqueue       |
+| Message Size Limit          | ✅ PASS        | [`protocol.rs:215`](../../core-runtime/src/ipc/protocol.rs#L215)   | 16MB max             |
+| Auth Required for Inference | ✅ PASS        | [`handler.rs:116`](../../core-runtime/src/ipc/handler.rs#L116)     | Session validated    |
+| Auth Required for Cancel    | ✅ PASS        | [`handler.rs:134-135`](../../core-runtime/src/ipc/handler.rs#L134) | Session validated    |
+| Health/Metrics No Auth      | ✅ INTENTIONAL | [`handler.rs:122-130`](../../core-runtime/src/ipc/handler.rs#L122) | Orchestrator pattern |
+| Request Validation          | ✅ PASS        | [`handler.rs:178-179`](../../core-runtime/src/ipc/handler.rs#L178) | Before enqueue       |
 
 ### 7. Sandbox Implementation
 
 | Control                  | Status  | Implementation                                               | Notes                       |
 | ------------------------ | ------- | ------------------------------------------------------------ | --------------------------- |
-| Memory Limit Enforcement | ⚠️ STUB | [`windows.rs:32-44`](core-runtime/src/sandbox/windows.rs:32) | Job Objects not implemented |
-| CPU Time Limit           | ⚠️ STUB | [`windows.rs:32-44`](core-runtime/src/sandbox/windows.rs:32) | Job Objects not implemented |
-| Configurable Limits      | ✅ PASS | [`mod.rs:16-24`](core-runtime/src/sandbox/mod.rs:16)         | 2GB/30s defaults            |
+| Memory Limit Enforcement | ⚠️ STUB | [`windows.rs:32-44`](../../core-runtime/src/sandbox/windows.rs#L32) | Job Objects not implemented |
+| CPU Time Limit           | ⚠️ STUB | [`windows.rs:32-44`](../../core-runtime/src/sandbox/windows.rs#L32) | Job Objects not implemented |
+| Configurable Limits      | ✅ PASS | [`mod.rs:16-24`](../../core-runtime/src/sandbox/mod.rs#L16)         | 2GB/30s defaults            |
 
 **Finding:** Windows sandbox is a stub implementation. Real Job Object integration needed for production.
 

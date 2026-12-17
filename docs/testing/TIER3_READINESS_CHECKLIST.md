@@ -1,5 +1,7 @@
 # Tier 3 Readiness Checklist
 
+> **Historical document (marked 2026-12-17 by the [repository hygiene audit](../../docs/REPO_HYGIENE_AUDIT.md)).** Last changed 2026-02-17. Its status lines, paths, product names, versions and results describe an earlier codebase and are **not current**. For what GG-CORE does today, read the [README](../../README.md), [SECURITY.md](../../SECURITY.md), [release support](../../docs/RELEASE_SUPPORT_AND_MAINTENANCE.md) and the [architecture index](../../ARCHITECTURE_INDEX.md).
+
 **Date:** 2026-02-16  
 **Status:** ✅ READY FOR TIER 3  
 **Prerequisites:** All Complete
@@ -15,7 +17,7 @@ All prerequisites for Tier 3 testing have been completed. The CORE Runtime is re
 | Prerequisite             | Status      | Document                                                           |
 | ------------------------ | ----------- | ------------------------------------------------------------------ |
 | Tier 2 Testing           | ✅ Complete | [`TIER2_COMPLETION_REPORT.md`](TIER2_COMPLETION_REPORT.md)         |
-| Security Review          | ✅ Complete | [`SECURITY_REVIEW.md`](SECURITY_REVIEW.md)                         |
+| Security Review          | ✅ Complete | [`SECURITY_REVIEW.md`](../security/SECURITY_REVIEW.md)                         |
 | Benchmark Infrastructure | ✅ Ready    | [`TIER3_BENCHMARK_PREPARATION.md`](TIER3_BENCHMARK_PREPARATION.md) |
 | Optimization Analysis    | ✅ Complete | [`TIER3_OPTIMIZATION_ANALYSIS.md`](TIER3_OPTIMIZATION_ANALYSIS.md) |
 
@@ -246,12 +248,12 @@ cargo build --release --features full
 | Document                                                           | Purpose                  |
 | ------------------------------------------------------------------ | ------------------------ |
 | [`TIER2_COMPLETION_REPORT.md`](TIER2_COMPLETION_REPORT.md)         | Tier 2 test results      |
-| [`SECURITY_REVIEW.md`](SECURITY_REVIEW.md)                         | Security audit results   |
+| [`SECURITY_REVIEW.md`](../security/SECURITY_REVIEW.md)                         | Security audit results   |
 | [`TIER3_BENCHMARK_PREPARATION.md`](TIER3_BENCHMARK_PREPARATION.md) | Benchmark infrastructure |
 | [`TIER3_OPTIMIZATION_ANALYSIS.md`](TIER3_OPTIMIZATION_ANALYSIS.md) | Optimization roadmap     |
-| [`BASELINE_METRICS.md`](BASELINE_METRICS.md)                       | Tier 1 baseline          |
-| [`OPTIMIZATION_VERIFICATION.md`](OPTIMIZATION_VERIFICATION.md)     | Optimization results     |
-| [`OLLAMA_COMPARISON_ANALYSIS.md`](OLLAMA_COMPARISON_ANALYSIS.md)   | Competitive analysis     |
+| [`BASELINE_METRICS.md`](../analysis/BASELINE_METRICS.md)                       | Tier 1 baseline          |
+| [`OPTIMIZATION_VERIFICATION.md`](../build/OPTIMIZATION_VERIFICATION.md)     | Optimization results     |
+| [`OLLAMA_COMPARISON_ANALYSIS.md`](../analysis/OLLAMA_COMPARISON_ANALYSIS.md)   | Competitive analysis     |
 
 ---
 

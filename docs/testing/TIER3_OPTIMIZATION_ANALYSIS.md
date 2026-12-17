@@ -1,5 +1,7 @@
 # Tier 3 Optimization Analysis
 
+> **Historical document (marked 2026-12-17 by the [repository hygiene audit](../../docs/REPO_HYGIENE_AUDIT.md)).** Last changed 2026-02-17. Its status lines, paths, product names, versions and results describe an earlier codebase and are **not current**. For what GG-CORE does today, read the [README](../../README.md), [SECURITY.md](../../SECURITY.md), [release support](../../docs/RELEASE_SUPPORT_AND_MAINTENANCE.md) and the [architecture index](../../ARCHITECTURE_INDEX.md).
+
 **Date:** 2026-02-16  
 **Status:** 📊 ANALYSIS COMPLETE  
 **Based On:** Tier 2 Results + Security Review + Benchmark Infrastructure
@@ -35,7 +37,7 @@ The binary encoding path using bincode provides significant performance improvem
 | Decode    | 4,271 ns      | 189.93 ns          | 22.5x   |
 | Roundtrip | 5,305 ns      | 370.30 ns          | 14.3x   |
 
-**Implementation:** [`protocol.rs:242-263`](core-runtime/src/ipc/protocol.rs:242)
+**Implementation:** [`protocol.rs:242-263`](../../core-runtime/src/ipc/protocol.rs#L242)
 
 ```rust
 pub fn encode_message_binary(message: &IpcMessage) -> Result<Vec<u8>, ProtocolError> {
@@ -56,7 +58,7 @@ Lock-free resource tracking with atomic operations:
 | Memory acquire       | 1,050 ns | 30.46 ns | 34.5x       |
 | Current memory check | ~500 ns  | 0.67 ns  | 746x        |
 
-**Implementation:** [`limits.rs:57-93`](core-runtime/src/memory/limits.rs:57)
+**Implementation:** [`limits.rs:57-93`](../../core-runtime/src/memory/limits.rs#L57)
 
 ### 3. SIMD Matrix Multiplication ✅
 
@@ -70,7 +72,7 @@ Runtime dispatch to best available SIMD kernel:
 | aarch64  | NEON       | ✅ Implemented |
 | Fallback | Scalar     | ✅ Implemented |
 
-**Implementation:** [`simd_matmul.rs`](core-runtime/src/engine/simd_matmul.rs)
+**Implementation:** [`simd_matmul.rs`](../../core-runtime/src/engine/simd_matmul.rs)
 
 ```rust
 pub fn dot_q8(q_data: &[u8], input: &[f32], scale: f32) -> f32 {
@@ -94,7 +96,7 @@ Lock-free bump allocation for request-scoped memory:
 | Deallocation  | Bulk reset              |
 | Thread Safety | Atomic compare-exchange |
 
-**Implementation:** [`arena.rs`](core-runtime/src/memory/arena.rs)
+**Implementation:** [`arena.rs`](../../core-runtime/src/memory/arena.rs)
 
 ### 5. Zero-Copy Model Loading ✅
 
@@ -114,7 +116,7 @@ impl MappedModel {
 }
 ```
 
-**Implementation:** [`loader.rs:102-136`](core-runtime/src/models/loader.rs:102)
+**Implementation:** [`loader.rs:102-136`](../../core-runtime/src/models/loader.rs#L102)
 
 ### 6. Unicode NFC Normalization ✅
 
@@ -131,7 +133,7 @@ let normalized_blocklist = config
     .collect();
 ```
 
-**Implementation:** [`filter.rs:53-58`](core-runtime/src/engine/filter.rs:53)
+**Implementation:** [`filter.rs:53-58`](../../core-runtime/src/engine/filter.rs#L53)
 
 ---
 
@@ -142,7 +144,7 @@ let normalized_blocklist = config
 **Status:** Planned  
 **Expected Impact:** 2-3x generation throughput improvement
 
-**Current Implementation:** [`paged.rs`](core-runtime/src/memory/paged.rs) exists but needs integration
+**Current Implementation:** [`paged.rs`](../../core-runtime/src/memory/paged.rs) exists but needs integration
 
 **Requirements:**
 
@@ -171,7 +173,7 @@ struct KVPage {
 **Status:** Planned  
 **Expected Impact:** 1.5-2x generation throughput improvement
 
-**Current Implementation:** [`speculative.rs`](core-runtime/src/engine/speculative.rs) exists but needs backend integration
+**Current Implementation:** `speculative.rs` (retired in B-21b1) exists but needs backend integration
 
 **Requirements:**
 
@@ -194,7 +196,7 @@ pub struct SpeculativeDecoder {
 **Status:** Planned  
 **Expected Impact:** 2-3x tokenization speedup
 
-**Current Implementation:** [`simd_tokenizer.rs`](core-runtime/src/engine/simd_tokenizer.rs) exists with basic structure
+**Current Implementation:** [`simd_tokenizer.rs`](../../core-runtime/src/engine/simd_tokenizer.rs) exists with basic structure
 
 **Requirements:**
 
@@ -220,7 +222,7 @@ pub struct SpeculativeDecoder {
 **Status:** Planned  
 **Expected Impact:** Reduced memory for long sequences
 
-**Current Implementation:** [`flash_attn.rs`](core-runtime/src/engine/flash_attn.rs) exists with interface
+**Current Implementation:** [`flash_attn.rs`](../../core-runtime/src/engine/flash_attn.rs) exists with interface
 
 **Requirements:**
 
@@ -268,21 +270,21 @@ pub struct SpeculativeDecoder {
 
 ### Phase 1: KV Cache (Week 1-2)
 
-1. Integrate existing [`paged.rs`](core-runtime/src/memory/paged.rs)
-2. Add KV quantization from [`kv_quant.rs`](core-runtime/src/memory/kv_quant.rs)
+1. Integrate existing [`paged.rs`](../../core-runtime/src/memory/paged.rs)
+2. Add KV quantization from [`kv_quant.rs`](../../core-runtime/src/memory/kv_quant.rs)
 3. Benchmark generation throughput
 4. Target: 2x improvement
 
 ### Phase 2: Speculative Decoding (Week 3-4)
 
-1. Complete [`speculative.rs`](core-runtime/src/engine/speculative.rs) integration
+1. Complete `speculative.rs` (retired in B-21b1) integration
 2. Add draft model support
 3. Implement verification logic
 4. Target: 1.5x improvement
 
 ### Phase 3: SIMD Tokenizer (Week 5)
 
-1. Complete [`simd_tokenizer.rs`](core-runtime/src/engine/simd_tokenizer.rs)
+1. Complete [`simd_tokenizer.rs`](../../core-runtime/src/engine/simd_tokenizer.rs)
 2. Add AVX2/NEON implementations
 3. Benchmark tokenization speed
 4. Target: 2x improvement

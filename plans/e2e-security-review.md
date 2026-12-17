@@ -1,5 +1,7 @@
 # E2E Security Review: MythologIQ CORE
 
+> **Historical document (marked 2026-12-17 by the [repository hygiene audit](../docs/REPO_HYGIENE_AUDIT.md)).** Last changed 2026-03-23. Its status lines, paths, product names, versions and results describe an earlier codebase and are **not current**. For what GG-CORE does today, read the [README](../README.md), [SECURITY.md](../SECURITY.md), [release support](../docs/RELEASE_SUPPORT_AND_MAINTENANCE.md) and the [architecture index](../ARCHITECTURE_INDEX.md).
+
 **Review Date:** 2026-02-20  
 **Reviewer:** Security Architecture Analysis  
 **Version:** 1.0.0  
@@ -31,7 +33,7 @@ This end-to-end security review evaluates the security posture of the MythologIQ
 
 ### 1.1 Implementation Analysis
 
-**Location:** [`core-runtime/src/ipc/auth.rs`](core-runtime/src/ipc/auth.rs)
+**Location:** [`core-runtime/src/ipc/auth.rs`](../core-runtime/src/ipc/auth.rs)
 
 #### Strengths
 
@@ -89,7 +91,7 @@ flowchart TD
 
 ### 2.1 AES-256-GCM Implementation
 
-**Location:** [`core-runtime/src/security/encryption.rs`](core-runtime/src/security/encryption.rs)
+**Location:** [`core-runtime/src/security/encryption.rs`](../core-runtime/src/security/encryption.rs)
 
 #### Strengths
 
@@ -118,7 +120,7 @@ flowchart TD
 
 ### 2.2 Key Rotation (SOC2-2 Compliance)
 
-**Location:** [`core-runtime/src/security/key_rotation.rs`](core-runtime/src/security/key_rotation.rs)
+**Location:** [`core-runtime/src/security/key_rotation.rs`](../core-runtime/src/security/key_rotation.rs)
 
 #### Strengths
 
@@ -137,7 +139,7 @@ flowchart TD
 
 ### 2.3 FIPS 140-3 Self-Tests
 
-**Location:** [`core-runtime/src/security/fips_tests.rs`](core-runtime/src/security/fips_tests.rs)
+**Location:** [`core-runtime/src/security/fips_tests.rs`](../core-runtime/src/security/fips_tests.rs)
 
 #### Verified Tests
 
@@ -161,7 +163,7 @@ flowchart TD
 
 ### 3.1 Implementation Analysis
 
-**Location:** [`core-runtime/src/security/prompt_injection.rs`](core-runtime/src/security/prompt_injection.rs)
+**Location:** [`core-runtime/src/security/prompt_injection.rs`](../core-runtime/src/security/prompt_injection.rs)
 
 #### Strengths
 
@@ -378,16 +380,16 @@ graph LR
    - Consistent null validation
    - Clear error messages via `set_last_error`
 
-2. **Error Code System** ([`error.rs`](core-runtime/src/ffi/error.rs:13-33))
+2. **Error Code System** ([`error.rs`](core-runtime/src/ffi/error.rs#L13-L33))
    - Comprehensive error codes
    - Thread-local error messages
    - Safe error propagation
 
-3. **Session Handle Management** ([`auth.rs`](core-runtime/src/ffi/auth.rs:14-19))
+3. **Session Handle Management** ([`auth.rs`](core-runtime/src/ffi/auth.rs#L14-L19))
    - Reference-counted runtime
    - Safe handle lifecycle
 
-4. **UTF-8 Validation** ([`auth.rs`](core-runtime/src/ffi/auth.rs:34-40))
+4. **UTF-8 Validation** ([`auth.rs`](core-runtime/src/ffi/auth.rs#L34-L40))
    - Input string validation
    - Clear error on invalid encoding
 
@@ -444,13 +446,13 @@ graph LR
 
 ### 9.2 Verified Invariants
 
-From [`fuzz_prompt_injection.rs`](core-runtime/fuzz/fuzz_targets/fuzz_prompt_injection.rs:17-32):
+From [`fuzz_prompt_injection.rs`](core-runtime/fuzz/fuzz_targets/fuzz_prompt_injection.rs#L17-L32):
 
 - No panics on arbitrary input
 - Consistent detection/severity relationship
 - Bounded output size
 
-From [`fuzz_pii_detection.rs`](core-runtime/fuzz/fuzz_targets/fuzz_pii_detection.rs:17-42):
+From [`fuzz_pii_detection.rs`](core-runtime/fuzz/fuzz_targets/fuzz_pii_detection.rs#L17-L42):
 
 - `contains_pii()` consistent with `detect()`
 - Bounded redaction output

@@ -1,5 +1,7 @@
 # Tier 3 Optimization Report
 
+> **Historical document (marked 2026-12-17 by the [repository hygiene audit](../../docs/REPO_HYGIENE_AUDIT.md)).** Last changed 2026-02-17. Its status lines, paths, product names, versions and results describe an earlier codebase and are **not current**. For what GG-CORE does today, read the [README](../../README.md), [SECURITY.md](../../SECURITY.md), [release support](../../docs/RELEASE_SUPPORT_AND_MAINTENANCE.md) and the [architecture index](../../ARCHITECTURE_INDEX.md).
+
 **Date:** 2026-02-16  
 **Status:** ✅ IMPLEMENTATION COMPLETE, BENCHMARK IN PROGRESS
 
@@ -16,7 +18,7 @@ Tier 3 optimizations have been successfully implemented, adding advanced perform
 
 ### 1. KV Cache with Paged Attention ✅
 
-**File:** [`core-runtime/src/memory/kv_cache.rs`](core-runtime/src/memory/kv_cache.rs)
+**File:** [`core-runtime/src/memory/kv_cache.rs`](../../core-runtime/src/memory/kv_cache.rs)
 
 **Features:**
 
@@ -49,7 +51,7 @@ pub struct KvCacheManager {
 
 ### 2. Speculative Decoding v2 ✅
 
-**File:** [`core-runtime/src/engine/speculative_v2.rs`](core-runtime/src/engine/speculative_v2.rs)
+**File:** `core-runtime/src/engine/speculative_v2.rs` (retired in B-21b2)
 
 **Features:**
 
@@ -80,7 +82,7 @@ pub struct SpeculativeDecoder<D, T> {
 
 ### 3. SIMD Tokenizer v2 ✅
 
-**File:** [`core-runtime/src/engine/simd_tokenizer_v2.rs`](core-runtime/src/engine/simd_tokenizer_v2.rs)
+**File:** [`core-runtime/src/engine/simd_tokenizer_v2.rs`](../../core-runtime/src/engine/simd_tokenizer_v2.rs)
 
 **Features:**
 
@@ -114,7 +116,7 @@ pub fn find_whitespace(text: &[u8]) -> Vec<usize> {
 
 ### 4. Thread Pool Tuning ✅
 
-**File:** [`core-runtime/src/scheduler/thread_pool.rs`](core-runtime/src/scheduler/thread_pool.rs)
+**File:** [`core-runtime/src/scheduler/thread_pool.rs`](../../core-runtime/src/scheduler/thread_pool.rs)
 
 **Features:**
 
@@ -186,20 +188,20 @@ cargo build --release --features onnx,gguf
 
 All Tier 3 modules have been integrated into the main module structure:
 
-### [`core-runtime/src/memory/mod.rs`](core-runtime/src/memory/mod.rs)
+### [`core-runtime/src/memory/mod.rs`](../../core-runtime/src/memory/mod.rs)
 
 ```rust
 pub mod kv_cache;  // NEW: KV Cache with Paged Attention
 ```
 
-### [`core-runtime/src/engine/mod.rs`](core-runtime/src/engine/mod.rs)
+### [`core-runtime/src/engine/mod.rs`](../../core-runtime/src/engine/mod.rs)
 
 ```rust
 pub mod speculative_v2;     // NEW: Enhanced Speculative Decoding
 pub mod simd_tokenizer_v2;  // NEW: SIMD-accelerated Tokenizer
 ```
 
-### [`core-runtime/src/scheduler/mod.rs`](core-runtime/src/scheduler/mod.rs)
+### [`core-runtime/src/scheduler/mod.rs`](../../core-runtime/src/scheduler/mod.rs)
 
 ```rust
 pub mod thread_pool;  // NEW: Work-stealing Thread Pool

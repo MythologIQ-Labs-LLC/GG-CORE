@@ -1,5 +1,7 @@
 # Deployment Troubleshooting Guide
 
+> **Historical document (marked 2026-12-17 by the [repository hygiene audit](../../docs/REPO_HYGIENE_AUDIT.md)).** Last changed 2026-02-19. Its status lines, paths, product names, versions and results describe an earlier codebase and are **not current**. For what GG-CORE does today, read the [README](../../README.md), [SECURITY.md](../../SECURITY.md), [release support](../../docs/RELEASE_SUPPORT_AND_MAINTENANCE.md) and the [architecture index](../../ARCHITECTURE_INDEX.md).
+
 **Document Version:** 1.0.0
 **Last Updated:** 2026-02-18
 **Applies To:** COREFORGE CORE Runtime v0.6.0+

@@ -1,5 +1,7 @@
 # Tier 1 Full Validation - Execution Plan
 
+> **Historical document (marked 2026-12-17 by the [repository hygiene audit](../../docs/REPO_HYGIENE_AUDIT.md)).** Last changed 2026-02-17. Its status lines, paths, product names, versions and results describe an earlier codebase and are **not current**. For what GG-CORE does today, read the [README](../../README.md), [SECURITY.md](../../SECURITY.md), [release support](../../docs/RELEASE_SUPPORT_AND_MAINTENANCE.md) and the [architecture index](../../ARCHITECTURE_INDEX.md).
+
 **Status:** 🚧 IN PROGRESS  
 **Date:** 2026-02-14  
 **Objective:** Complete Tier 1 validation with actual model inference backends
@@ -26,7 +28,7 @@ Tier 1 infrastructure benchmarks have been completed successfully, confirming th
 
 ### 1. Infrastructure Benchmarks ✅
 
-**File:** [`BASELINE_METRICS.md`](BASELINE_METRICS.md:1)
+**File:** [`BASELINE_METRICS.md`](../analysis/BASELINE_METRICS.md#L1)
 
 All 6 criterion benchmarks executed successfully:
 
@@ -43,7 +45,7 @@ All 6 criterion benchmarks executed successfully:
 
 ### 2. Setup Documentation ✅
 
-**File:** [`TIER1_SETUP_GUIDE.md`](TIER1_SETUP_GUIDE.md:1)
+**File:** [`TIER1_SETUP_GUIDE.md`](TIER1_SETUP_GUIDE.md#L1)
 
 Comprehensive guide covering:
 
@@ -68,7 +70,7 @@ core-runtime/fixtures/
 
 ### 4. Download Script ✅
 
-**File:** [`core-runtime/scripts/download_models.ps1`](core-runtime/scripts/download_models.ps1:1)
+**File:** [`core-runtime/scripts/download_models.ps1`](../../core-runtime/scripts/download_models.ps1#L1)
 
 PowerShell script that:
 
@@ -200,7 +202,7 @@ cargo bench --features onnx inference_latency
 
 ### Phase 4: Final Reporting
 
-Update [`BASELINE_METRICS.md`](BASELINE_METRICS.md:1) with:
+Update [`BASELINE_METRICS.md`](../analysis/BASELINE_METRICS.md#L1) with:
 
 1. Model loading times
 2. Inference latency per model
@@ -299,7 +301,7 @@ cargo bench --features onnx,gguf
 
 ### Getting Help
 
-1. Check [`TIER1_SETUP_GUIDE.md`](TIER1_SETUP_GUIDE.md:1) for detailed instructions
+1. Check [`TIER1_SETUP_GUIDE.md`](TIER1_SETUP_GUIDE.md#L1) for detailed instructions
 2. Review error messages carefully
 3. Verify all dependencies are installed
 4. Try building each backend separately
@@ -378,10 +380,10 @@ cargo bench --features onnx,gguf
 
 ## Documents Created
 
-1. **[`BASELINE_METRICS.md`](BASELINE_METRICS.md:1)** - Infrastructure benchmark results
-2. **[`TIER1_SETUP_GUIDE.md`](TIER1_SETUP_GUIDE.md:1)** - Detailed setup instructions
-3. **[`TIER1_EXECUTION_PLAN.md`](TIER1_EXECUTION_PLAN.md:1)** - This execution plan
-4. **[`core-runtime/scripts/download_models.ps1`](core-runtime/scripts/download_models.ps1:1)** - Model download script
+1. **[`BASELINE_METRICS.md`](../analysis/BASELINE_METRICS.md#L1)** - Infrastructure benchmark results
+2. **[`TIER1_SETUP_GUIDE.md`](TIER1_SETUP_GUIDE.md#L1)** - Detailed setup instructions
+3. **[`TIER1_EXECUTION_PLAN.md`](TIER1_EXECUTION_PLAN.md#L1)** - This execution plan
+4. **[`core-runtime/scripts/download_models.ps1`](../../core-runtime/scripts/download_models.ps1#L1)** - Model download script
 
 ---
 

@@ -1,5 +1,7 @@
 # Tier 2 Testing Plan
 
+> **Historical document (marked 2026-12-17 by the [repository hygiene audit](../../docs/REPO_HYGIENE_AUDIT.md)).** Last changed 2026-02-17. Its status lines, paths, product names, versions and results describe an earlier codebase and are **not current**. For what GG-CORE does today, read the [README](../../README.md), [SECURITY.md](../../SECURITY.md), [release support](../../docs/RELEASE_SUPPORT_AND_MAINTENANCE.md) and the [architecture index](../../ARCHITECTURE_INDEX.md).
+
 **Date:** 2026-02-15  
 **Status:** 🔄 IN PROGRESS  
 **Objective:** Validate end-to-end performance with actual model inference
@@ -69,7 +71,7 @@ Tier 2 testing focuses on validating end-to-end performance with actual model in
 3. **Alternative:** Use pre-built bindings
 4. **Alternative:** Use alternative GGUF crate (candle-gguf, ggml)
 
-**Documentation:** See [`GGUF_BUILD_TROUBLESHOOTING.md`](GGUF_BUILD_TROUBLESHOOTING.md)
+**Documentation:** See [`GGUF_BUILD_TROUBLESHOOTING.md`](../build/GGUF_BUILD_TROUBLESHOOTING.md)
 
 ### 2. Model File Availability
 

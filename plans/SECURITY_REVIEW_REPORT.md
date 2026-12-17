@@ -1,5 +1,7 @@
 # GG-CORE Security Review Report
 
+> **Historical document (marked 2026-12-17 by the [repository hygiene audit](../docs/REPO_HYGIENE_AUDIT.md)).** Last changed 2026-03-23. Its status lines, paths, product names, versions and results describe an earlier codebase and are **not current**. For what GG-CORE does today, read the [README](../README.md), [SECURITY.md](../SECURITY.md), [release support](../docs/RELEASE_SUPPORT_AND_MAINTENANCE.md) and the [architecture index](../ARCHITECTURE_INDEX.md).
+
 **Review Date:** 2026-02-22  
 **Reviewer:** Security Architecture Analysis  
 **Version Reviewed:** 0.8.1  
@@ -29,7 +31,7 @@ GG-CORE demonstrates a **security-first architecture** with comprehensive protec
 
 ## 1. Cryptographic Implementation Review
 
-### 1.1 Encryption Module ([`encryption.rs`](core-runtime/src/security/encryption.rs))
+### 1.1 Encryption Module ([`encryption.rs`](../core-runtime/src/security/encryption.rs))
 
 **Rating: A+ (Excellent)**
 
@@ -78,7 +80,7 @@ pub fn from_password(password: &str, salt: &[u8]) -> Self {
 
 ## 2. Sandbox Isolation Review
 
-### 2.1 Windows Sandbox ([`windows.rs`](core-runtime/src/sandbox/windows.rs))
+### 2.1 Windows Sandbox ([`windows.rs`](../core-runtime/src/sandbox/windows.rs))
 
 **Rating: A (Strong)**
 
@@ -100,7 +102,7 @@ The Windows implementation uses Job Objects for process isolation:
 3. **Security Logging**
    - Logs sandbox application success/failure via `log_security_event`
 
-### 2.2 Unix Sandbox ([`unix.rs`](core-runtime/src/sandbox/unix.rs))
+### 2.2 Unix Sandbox ([`unix.rs`](../core-runtime/src/sandbox/unix.rs))
 
 **Rating: A (Strong)**
 
@@ -141,7 +143,7 @@ const ALLOWED_SYSCALLS_X86_64: &[i32] = &[
 
 ## 3. Authentication & Session Management Review
 
-### 3.1 IPC Authentication ([`auth.rs`](core-runtime/src/ipc/auth.rs))
+### 3.1 IPC Authentication ([`auth.rs`](../core-runtime/src/ipc/auth.rs))
 
 **Rating: A (Strong)**
 
@@ -184,7 +186,7 @@ fn constant_time_compare(a: &[u8], b: &[u8]) -> bool {
 
 ## 4. Input Validation & Filtering Review
 
-### 4.1 Prompt Injection Filter ([`prompt_injection.rs`](core-runtime/src/security/prompt_injection.rs))
+### 4.1 Prompt Injection Filter ([`prompt_injection.rs`](../core-runtime/src/security/prompt_injection.rs))
 
 **Rating: A (Strong)**
 
@@ -215,7 +217,7 @@ const ZERO_WIDTH_CHARS: &[char] = &[
    - Configurable blocking threshold
    - Sanitization with `[FILTERED]` replacement
 
-### 4.2 PII Detector ([`pii_detector.rs`](core-runtime/src/security/pii_detector.rs))
+### 4.2 PII Detector ([`pii_detector.rs`](../core-runtime/src/security/pii_detector.rs))
 
 **Rating: A (Strong)**
 
@@ -242,7 +244,7 @@ const ZERO_WIDTH_CHARS: &[char] = &[
 
 ## 5. FFI Boundary Security Review
 
-### 5.1 C FFI Interface ([`ffi/`](core-runtime/src/ffi/))
+### 5.1 C FFI Interface ([`ffi/`](../core-runtime/src/ffi))
 
 **Rating: B+ (Good)**
 
@@ -289,7 +291,7 @@ pub unsafe extern "C" fn core_infer(
 
 ## 6. Audit Logging Review
 
-### 6.1 Audit Module ([`audit.rs`](core-runtime/src/security/audit.rs))
+### 6.1 Audit Module ([`audit.rs`](../core-runtime/src/security/audit.rs))
 
 **Rating: A (Strong)**
 
@@ -500,24 +502,24 @@ This section documents the verification of security controls through source code
 
 | Control                    | Status      | Evidence                                                                                                       |
 | -------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------- |
-| AES-256-GCM Encryption     | ✅ Verified | [`encryption.rs:22-25`](core-runtime/src/security/encryption.rs:22) - Uses `aes-gcm` crate with 256-bit keys   |
-| Key Zeroing                | ✅ Verified | [`encryption.rs:33`](core-runtime/src/security/encryption.rs:33) - `zeroize` crate with `ZeroizeOnDrop` derive |
-| Nonce Reuse Detection      | ✅ Verified | [`encryption.rs:64-92`](core-runtime/src/security/encryption.rs:64) - Global tracker with `MAX_NONCE_HISTORY`  |
-| Installation-Specific Salt | ✅ Verified | [`encryption.rs:104-132`](core-runtime/src/security/encryption.rs:104) - CSPRNG salt stored per-installation   |
-| Constant-Time Comparison   | ✅ Verified | [`auth.rs:338-346`](core-runtime/src/ipc/auth.rs:338) - XOR-based constant-time algorithm                      |
-| Timing Attack Prevention   | ✅ Verified | [`auth.rs:296-302`](core-runtime/src/ipc/auth.rs:296) - `MIN_VALIDATION_TIME_MICROS: 100`                      |
-| Rate Limiting              | ✅ Verified | [`auth.rs:24-36`](core-runtime/src/ipc/auth.rs:24) - 5 attempts, 30s lockout, 1000 req/min                     |
-| CSPRNG Session IDs         | ✅ Verified | [`auth.rs:350-359`](core-runtime/src/ipc/auth.rs:350) - 32 bytes from `OsRng`                                  |
-| Windows Job Objects        | ✅ Verified | [`windows.rs:103-168`](core-runtime/src/sandbox/windows.rs:103) - Memory/CPU limits enforced                   |
-| Linux cgroups v2           | ✅ Verified | [`unix.rs:154-204`](core-runtime/src/sandbox/unix.rs:154) - `memory.max`, `cpu.max` controls                   |
-| seccomp-bpf Filtering      | ✅ Verified | [`unix.rs:222-376`](core-runtime/src/sandbox/unix.rs:222) - 40+ whitelisted syscalls                           |
-| Zero-Width Stripping       | ✅ Verified | [`prompt_injection.rs:15-33`](core-runtime/src/security/prompt_injection.rs:15) - 16 invisible chars stripped  |
-| FFI Null Checks            | ✅ Verified | [`inference.rs:25-32`](core-runtime/src/ffi/inference.rs:25) - All pointers validated                          |
-| Audit Event IDs            | ✅ Verified | [`audit.rs:217-222`](core-runtime/src/security/audit.rs:217) - CSPRNG-generated unique IDs                     |
+| AES-256-GCM Encryption     | ✅ Verified | [`encryption.rs:22-25`](../core-runtime/src/security/encryption.rs#L22) - Uses `aes-gcm` crate with 256-bit keys   |
+| Key Zeroing                | ✅ Verified | [`encryption.rs:33`](../core-runtime/src/security/encryption.rs#L33) - `zeroize` crate with `ZeroizeOnDrop` derive |
+| Nonce Reuse Detection      | ✅ Verified | [`encryption.rs:64-92`](../core-runtime/src/security/encryption.rs#L64) - Global tracker with `MAX_NONCE_HISTORY`  |
+| Installation-Specific Salt | ✅ Verified | [`encryption.rs:104-132`](../core-runtime/src/security/encryption.rs#L104) - CSPRNG salt stored per-installation   |
+| Constant-Time Comparison   | ✅ Verified | [`auth.rs:338-346`](../core-runtime/src/ipc/auth.rs#L338) - XOR-based constant-time algorithm                      |
+| Timing Attack Prevention   | ✅ Verified | [`auth.rs:296-302`](../core-runtime/src/ipc/auth.rs#L296) - `MIN_VALIDATION_TIME_MICROS: 100`                      |
+| Rate Limiting              | ✅ Verified | [`auth.rs:24-36`](../core-runtime/src/ipc/auth.rs#L24) - 5 attempts, 30s lockout, 1000 req/min                     |
+| CSPRNG Session IDs         | ✅ Verified | [`auth.rs:350-359`](../core-runtime/src/ipc/auth.rs#L350) - 32 bytes from `OsRng`                                  |
+| Windows Job Objects        | ✅ Verified | [`windows.rs:103-168`](../core-runtime/src/sandbox/windows.rs#L103) - Memory/CPU limits enforced                   |
+| Linux cgroups v2           | ✅ Verified | [`unix.rs:154-204`](../core-runtime/src/sandbox/unix.rs#L154) - `memory.max`, `cpu.max` controls                   |
+| seccomp-bpf Filtering      | ✅ Verified | [`unix.rs:222-376`](../core-runtime/src/sandbox/unix.rs#L222) - 40+ whitelisted syscalls                           |
+| Zero-Width Stripping       | ✅ Verified | [`prompt_injection.rs:15-33`](../core-runtime/src/security/prompt_injection.rs#L15) - 16 invisible chars stripped  |
+| FFI Null Checks            | ✅ Verified | [`inference.rs:25-32`](../core-runtime/src/ffi/inference.rs#L25) - All pointers validated                          |
+| Audit Event IDs            | ✅ Verified | [`audit.rs:217-222`](../core-runtime/src/security/audit.rs#L217) - CSPRNG-generated unique IDs                     |
 
 ### 13.2 Dependency Verification
 
-All dependencies in [`Cargo.toml`](core-runtime/Cargo.toml) verified as safe:
+All dependencies in [`Cargo.toml`](../core-runtime/Cargo.toml) verified as safe:
 
 | Dependency     | Version | Security Status           |
 | -------------- | ------- | ------------------------- |
@@ -541,7 +543,7 @@ All dependencies in [`Cargo.toml`](core-runtime/Cargo.toml) verified as safe:
 
 The Unix sandbox now includes GPU-specific syscalls when `gpu_enabled` is true:
 
-- [`unix.rs:206-218`](core-runtime/src/sandbox/unix.rs:206) - `ioctl`, `mmap`, `mprotect`, `mremap`, `mincore`, `prlimit64`
+- [`unix.rs:206-218`](../core-runtime/src/sandbox/unix.rs#L206) - `ioctl`, `mmap`, `mprotect`, `mremap`, `mincore`, `prlimit64`
 
 This addresses the previous recommendation about GPU driver syscalls.
 
@@ -549,13 +551,13 @@ This addresses the previous recommendation about GPU driver syscalls.
 
 The FFI inference function still lacks explicit length parameters for string inputs:
 
-- [`inference.rs:17-24`](core-runtime/src/ffi/inference.rs:17) - `prompt: *const c_char` without length
+- [`inference.rs:17-24`](../core-runtime/src/ffi/inference.rs#L17) - `prompt: *const c_char` without length
 
 **Recommendation remains:** Add explicit length parameters for all array/string inputs in FFI.
 
 #### 13.3.3 PBKDF2 Iterations (Verified)
 
-Current: 100,000 iterations at [`encryption.rs:280`](core-runtime/src/security/encryption.rs:280)
+Current: 100,000 iterations at [`encryption.rs:280`](../core-runtime/src/security/encryption.rs#L280)
 OWASP 2023 recommends 600,000 for PBKDF2-SHA256.
 
 **Recommendation remains:** Consider increasing iterations for new deployments.
@@ -583,12 +585,12 @@ None identified. Security posture remains strong.
 ### Medium Priority
 
 1. **FFI Bounds Parameters** - Add explicit length parameters to FFI functions
-   - Location: [`ffi/inference.rs`](core-runtime/src/ffi/inference.rs)
+   - Location: [`ffi/inference.rs`](../core-runtime/src/ffi/inference.rs)
    - Risk: Buffer over-read if C code passes unterminated strings
    - Effort: Low
 
 2. **PBKDF2 Iteration Increase** - Update to 600,000 for new deployments
-   - Location: [`encryption.rs:280`](core-runtime/src/security/encryption.rs:280)
+   - Location: [`encryption.rs:280`](../core-runtime/src/security/encryption.rs#L280)
    - Risk: Brute-force resistance below current OWASP guidance
    - Effort: Low (configuration change)
 

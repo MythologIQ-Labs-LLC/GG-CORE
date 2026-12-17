@@ -1,5 +1,7 @@
 # Tier 3 Benchmark Preparation
 
+> **Historical document (marked 2026-12-17 by the [repository hygiene audit](../../docs/REPO_HYGIENE_AUDIT.md)).** Last changed 2026-02-17. Its status lines, paths, product names, versions and results describe an earlier codebase and are **not current**. For what GG-CORE does today, read the [README](../../README.md), [SECURITY.md](../../SECURITY.md), [release support](../../docs/RELEASE_SUPPORT_AND_MAINTENANCE.md) and the [architecture index](../../ARCHITECTURE_INDEX.md).
+
 **Date:** 2026-02-16  
 **Status:** 📋 READY  
 **Prerequisites:** Tier 2 Complete ✅, Security Review Complete ✅
@@ -27,12 +29,12 @@ This document outlines the benchmarking infrastructure and preparation required 
 
 | Benchmark             | File                                                                        | Purpose               | Status   |
 | --------------------- | --------------------------------------------------------------------------- | --------------------- | -------- |
-| IPC Throughput        | [`ipc_throughput.rs`](core-runtime/benches/ipc_throughput.rs)               | Message encode/decode | ✅ Ready |
-| Scheduler Throughput  | [`scheduler_throughput.rs`](core-runtime/benches/scheduler_throughput.rs)   | Request scheduling    | ✅ Ready |
-| Inference Latency     | [`inference_latency.rs`](core-runtime/benches/inference_latency.rs)         | Input validation      | ✅ Ready |
-| Generation Throughput | [`generation_throughput.rs`](core-runtime/benches/generation_throughput.rs) | Output creation       | ✅ Ready |
-| Memory Overhead       | [`memory_overhead.rs`](core-runtime/benches/memory_overhead.rs)             | Allocation tracking   | ✅ Ready |
-| Concurrent Load       | [`concurrent_load.rs`](core-runtime/benches/concurrent_load.rs)             | Parallel requests     | ✅ Ready |
+| IPC Throughput        | [`ipc_throughput.rs`](../../core-runtime/benches/ipc_throughput.rs)               | Message encode/decode | ✅ Ready |
+| Scheduler Throughput  | [`scheduler_throughput.rs`](../../core-runtime/benches/scheduler_throughput.rs)   | Request scheduling    | ✅ Ready |
+| Inference Latency     | [`inference_latency.rs`](../../core-runtime/benches/inference_latency.rs)         | Input validation      | ✅ Ready |
+| Generation Throughput | [`generation_throughput.rs`](../../core-runtime/benches/generation_throughput.rs) | Output creation       | ✅ Ready |
+| Memory Overhead       | [`memory_overhead.rs`](../../core-runtime/benches/memory_overhead.rs)             | Allocation tracking   | ✅ Ready |
+| Concurrent Load       | [`concurrent_load.rs`](../../core-runtime/benches/concurrent_load.rs)             | Parallel requests     | ✅ Ready |
 
 ### Test Fixtures Required
 

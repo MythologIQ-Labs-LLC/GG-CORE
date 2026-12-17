@@ -1,5 +1,7 @@
 # GG-CORE Scalability Execution Plan by Phase and Sprint
 
+> **Historical document (marked 2026-12-17 by the [repository hygiene audit](../docs/REPO_HYGIENE_AUDIT.md)).** Last changed 2026-02-22. Its status lines, paths, product names, versions and results describe an earlier codebase and are **not current**. For what GG-CORE does today, read the [README](../README.md), [SECURITY.md](../SECURITY.md), [release support](../docs/RELEASE_SUPPORT_AND_MAINTENANCE.md) and the [architecture index](../ARCHITECTURE_INDEX.md).
+
 **Version:** 1.0  
 **Date:** 2026-02-22  
 **Status:** planned  

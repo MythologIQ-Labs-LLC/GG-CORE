@@ -1,5 +1,7 @@
 # GG-CORE Scalability Remediation and Upgrade Path
 
+> **Historical document (marked 2026-12-17 by the [repository hygiene audit](../../docs/REPO_HYGIENE_AUDIT.md)).** Last changed 2026-02-22. Its status lines, paths, product names, versions and results describe an earlier codebase and are **not current**. For what GG-CORE does today, read the [README](../../README.md), [SECURITY.md](../../SECURITY.md), [release support](../../docs/RELEASE_SUPPORT_AND_MAINTENANCE.md) and the [architecture index](../../ARCHITECTURE_INDEX.md).
+
 **Version:** 1.0
 **Date:** 2026-02-22
 **Status:** planned
@@ -464,15 +466,15 @@ The remediation document accurately identifies core architectural gaps. However,
 
 | Claim in Document                      | Code Evidence                                                                                                                                       | Verification  | Notes                                              |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | -------------------------------------------------- |
-| Runtime enqueues but never dequeues    | [`handler.rs:230-238`](core-runtime/src/ipc/handler.rs:230) enqueues; [`handler.rs:247-281`](core-runtime/src/ipc/handler.rs:247) executes directly | **CONFIRMED** | Queue is tracking-only, not scheduling             |
-| Queue has dequeue API, no callsites    | [`queue.rs:148`](core-runtime/src/scheduler/queue.rs:148) defines `dequeue()`                                                                       | **CONFIRMED** | No runtime consumption of queued requests          |
-| FFI model load registers metadata only | [`ffi/models.rs:46-51`](core-runtime/src/ffi/models.rs:46) calls `register(metadata, 0)`                                                            | **CONFIRMED** | Memory=0, no inference engine registration         |
-| Inference requires registered models   | [`inference.rs:137-141`](core-runtime/src/engine/inference.rs:137) checks `models.get(model_id)`                                                    | **CONFIRMED** | Will fail with `ModelNotLoaded`                    |
-| max_context hardcoded to 4096          | [`main.rs:463`](core-runtime/src/main.rs:463), [`lib.rs:101`](core-runtime/src/lib.rs:101)                                                          | **CONFIRMED** | Environment variable `GG_CORE_MAX_CONTEXT` ignored |
-| GGUF defaults CPU-first                | [`gguf/mod.rs:38`](core-runtime/src/engine/gguf/mod.rs:38) `n_gpu_layers: 0`                                                                        | **CONFIRMED** | Safe default but requires explicit config for GPU  |
-| GPU allocation uses null pointers      | [`gpu.rs:297`](core-runtime/src/engine/gpu.rs:297) `ptr: std::ptr::null_mut()`                                                                      | **CONFIRMED** | Placeholder only, no real allocation               |
-| ResourceLimits exists but not wired    | [`limits.rs:57`](core-runtime/src/memory/limits.rs:57) has `try_acquire()`                                                                          | **CONFIRMED** | No callsite in inference hot path                  |
-| InferenceParams disables max_memory    | [`inference.rs:78`](core-runtime/src/engine/inference.rs:78) `max_memory_bytes: None`                                                               | **CONFIRMED** | Per-call memory limit bypassed                     |
+| Runtime enqueues but never dequeues    | [`handler.rs:230-238`](../../core-runtime/src/ipc/handler.rs#L230) enqueues; [`handler.rs:247-281`](../../core-runtime/src/ipc/handler.rs#L247) executes directly | **CONFIRMED** | Queue is tracking-only, not scheduling             |
+| Queue has dequeue API, no callsites    | [`queue.rs:148`](../../core-runtime/src/scheduler/queue.rs#L148) defines `dequeue()`                                                                       | **CONFIRMED** | No runtime consumption of queued requests          |
+| FFI model load registers metadata only | [`ffi/models.rs:46-51`](../../core-runtime/src/ffi/models.rs#L46) calls `register(metadata, 0)`                                                            | **CONFIRMED** | Memory=0, no inference engine registration         |
+| Inference requires registered models   | [`inference.rs:137-141`](../../core-runtime/src/engine/inference.rs#L137) checks `models.get(model_id)`                                                    | **CONFIRMED** | Will fail with `ModelNotLoaded`                    |
+| max_context hardcoded to 4096          | [`main.rs:463`](../../core-runtime/src/main.rs#L463), [`lib.rs:101`](../../core-runtime/src/lib.rs#L101)                                                          | **CONFIRMED** | Environment variable `GG_CORE_MAX_CONTEXT` ignored |
+| GGUF defaults CPU-first                | [`gguf/mod.rs:38`](../../core-runtime/src/engine/gguf/mod.rs#L38) `n_gpu_layers: 0`                                                                        | **CONFIRMED** | Safe default but requires explicit config for GPU  |
+| GPU allocation uses null pointers      | [`gpu.rs:297`](../../core-runtime/src/engine/gpu.rs#L297) `ptr: std::ptr::null_mut()`                                                                      | **CONFIRMED** | Placeholder only, no real allocation               |
+| ResourceLimits exists but not wired    | [`limits.rs:57`](../../core-runtime/src/memory/limits.rs#L57) has `try_acquire()`                                                                          | **CONFIRMED** | No callsite in inference hot path                  |
+| InferenceParams disables max_memory    | [`inference.rs:78`](../../core-runtime/src/engine/inference.rs#L78) `max_memory_bytes: None`                                                               | **CONFIRMED** | Per-call memory limit bypassed                     |
 
 ---
 
@@ -480,7 +482,7 @@ The remediation document accurately identifies core architectural gaps. However,
 
 #### Gap 1: Queue is Not a Queue—It Is a Metrics Sidecar
 
-The document correctly identifies that `dequeue()` is never called, but understates the implication. The current architecture in [`handler.rs:230-281`](core-runtime/src/ipc/handler.rs:230) shows:
+The document correctly identifies that `dequeue()` is never called, but understates the implication. The current architecture in [`handler.rs:230-281`](../../core-runtime/src/ipc/handler.rs#L230) shows:
 
 ```
 enqueue() → immediate inference_engine.run() → response
@@ -500,8 +502,8 @@ The queue serves only to:
 
 The document identifies that FFI loads metadata-only, but does not trace the full implication:
 
-- [`ModelRegistry`](core-runtime/src/models/registry.rs) tracks metadata (name, size, state)
-- [`InferenceEngine`](core-runtime/src/engine/inference.rs:93) tracks loaded model instances for execution
+- [`ModelRegistry`](../../core-runtime/src/models/registry.rs) tracks metadata (name, size, state)
+- [`InferenceEngine`](../../core-runtime/src/engine/inference.rs#L93) tracks loaded model instances for execution
 - These are **separate data structures** with no synchronization
 
 The FFI path populates `ModelRegistry`. The inference path queries `InferenceEngine.models`. A model can be "loaded" in one but not the other. P0 Workstream 0.2 must create a **unified load pipeline** that atomically updates both registries, or merge them into a single source of truth.
@@ -510,7 +512,7 @@ The FFI path populates `ModelRegistry`. The inference path queries `InferenceEng
 
 #### Gap 3: Smart Loader Returns Placeholder Handles
 
-[`smart_loader.rs:262`](core-runtime/src/models/smart_loader.rs:262) and [`smart_loader.rs:371`](core-runtime/src/models/smart_loader.rs:371) show:
+[`smart_loader.rs:262`](../../core-runtime/src/models/smart_loader.rs#L262) and [`smart_loader.rs:371`](../../core-runtime/src/models/smart_loader.rs#L371) show:
 
 ```rust
 ModelHandle::new(1) // Placeholder
@@ -522,7 +524,7 @@ The smart loader's predictive caching and tier-based hints are sophisticated, bu
 
 #### Gap 4: GPU Memory Pool Is Allocation-Free
 
-[`gpu.rs:383-400`](core-runtime/src/engine/gpu.rs:383) shows `GpuMemoryPool::allocate()` creates a `GpuMemory` struct with `ptr: std::ptr::null_mut()`. No actual GPU memory is allocated. The pool tracks sizes but does not interact with CUDA/Metal backends.
+[`gpu.rs:383-400`](../../core-runtime/src/engine/gpu.rs#L383) shows `GpuMemoryPool::allocate()` creates a `GpuMemory` struct with `ptr: std::ptr::null_mut()`. No actual GPU memory is allocated. The pool tracks sizes but does not interact with CUDA/Metal backends.
 
 P2 Workstream 2.1 must implement real allocation, but the document does not address:
 
@@ -534,7 +536,7 @@ P2 Workstream 2.1 must implement real allocation, but the document does not addr
 
 #### Gap 5: Context Length Check Is Byte-Based, Not Token-Based
 
-[`inference.rs:144`](core-runtime/src/engine/inference.rs:144):
+[`inference.rs:144`](../../core-runtime/src/engine/inference.rs#L144):
 
 ```rust
 if prompt.len() > self.max_context_length {
@@ -631,7 +633,7 @@ The current code has no sharding logic. The gate should be **conditional on shar
 
 #### Risk: Cancellation Token Race
 
-[`queue.rs:72-74`](core-runtime/src/scheduler/queue.rs:72) uses `Ordering::Relaxed` for cancellation flag:
+[`queue.rs:72-74`](../../core-runtime/src/scheduler/queue.rs#L72) uses `Ordering::Relaxed` for cancellation flag:
 
 ```rust
 pub fn is_cancelled(&self) -> bool {
@@ -645,7 +647,7 @@ Under high contention, a request may be dequeued and start execution after cance
 
 #### Risk: Inference Engine Handle Lookup Race
 
-[`inference.rs:197-205`](core-runtime/src/engine/inference.rs:197) iterates to find handle by model_id:
+[`inference.rs:197-205`](../../core-runtime/src/engine/inference.rs#L197) iterates to find handle by model_id:
 
 ```rust
 for (&handle_id, id) in handles.iter() {
@@ -661,7 +663,7 @@ This is O(n) and holds a read lock during iteration. Under high model count and 
 
 #### Risk: Smart Loader Semaphore Bypass
 
-[`smart_loader.rs:233-235`](core-runtime/src/models/smart_loader.rs:233):
+[`smart_loader.rs:233-235`](../../core-runtime/src/models/smart_loader.rs#L233):
 
 ```rust
 if self.load_semaphore.available_permits() == 0 {

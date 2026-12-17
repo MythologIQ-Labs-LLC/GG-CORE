@@ -1,5 +1,7 @@
 # GG-CORE Security & Performance Review Report
 
+> **Historical document (marked 2026-12-17 by the [repository hygiene audit](../docs/REPO_HYGIENE_AUDIT.md)).** Last changed 2026-03-23. Its status lines, paths, product names, versions and results describe an earlier codebase and are **not current**. For what GG-CORE does today, read the [README](../README.md), [SECURITY.md](../SECURITY.md), [release support](../docs/RELEASE_SUPPORT_AND_MAINTENANCE.md) and the [architecture index](../ARCHITECTURE_INDEX.md).
+
 **Review Date:** 2026-02-22  
 **Reviewer:** Architecture Analysis  
 **Version Reviewed:** 0.8.1  
@@ -39,12 +41,12 @@ The performance architecture shows strong foundations with SIMD optimizations, p
 
 | Control | Status | Location |
 |---------|--------|----------|
-| AES-256-GCM Encryption | ✅ Verified | [`encryption_core.rs:11-14`](core-runtime/src/security/encryption_core.rs:11) |
-| Key Zeroing | ✅ Verified | [`encryption_core.rs:95-99`](core-runtime/src/security/encryption_core.rs:95) - `ZeroizeOnDrop` derive |
-| Nonce Reuse Detection | ✅ Verified | [`encryption_core.rs:43-62`](core-runtime/src/security/encryption_core.rs:43) - Global tracker with 10K history |
-| PBKDF2 Iterations | ✅ Updated | [`encryption_core.rs:117`](core-runtime/src/security/encryption_core.rs:117) - 600,000 iterations (OWASP 2023) |
-| Installation-Specific Salt | ✅ Verified | [`encryption_key.rs:26-48`](core-runtime/src/security/encryption_key.rs:26) - CSPRNG per-installation |
-| Hardware Acceleration | ✅ Verified | [`encryption_core.rs:105-108`](core-runtime/src/security/encryption_core.rs:105) - AES-NI detection |
+| AES-256-GCM Encryption | ✅ Verified | [`encryption_core.rs:11-14`](../core-runtime/src/security/encryption_core.rs#L11) |
+| Key Zeroing | ✅ Verified | [`encryption_core.rs:95-99`](../core-runtime/src/security/encryption_core.rs#L95) - `ZeroizeOnDrop` derive |
+| Nonce Reuse Detection | ✅ Verified | [`encryption_core.rs:43-62`](../core-runtime/src/security/encryption_core.rs#L43) - Global tracker with 10K history |
+| PBKDF2 Iterations | ✅ Updated | [`encryption_core.rs:117`](../core-runtime/src/security/encryption_core.rs#L117) - 600,000 iterations (OWASP 2023) |
+| Installation-Specific Salt | ✅ Verified | [`encryption_key.rs:26-48`](../core-runtime/src/security/encryption_key.rs#L26) - CSPRNG per-installation |
+| Hardware Acceleration | ✅ Verified | [`encryption_core.rs:105-108`](../core-runtime/src/security/encryption_core.rs#L105) - AES-NI detection |
 
 #### Key Management Strengths
 
@@ -70,9 +72,9 @@ The performance architecture shows strong foundations with SIMD optimizations, p
 
 | Control | Status | Location |
 |---------|--------|----------|
-| Constant-Time Comparison | ✅ Verified | [`auth.rs:79`](core-runtime/src/ipc/auth.rs:79) - XOR-based algorithm |
-| Timing Attack Prevention | ✅ Verified | [`auth.rs:139-142`](core-runtime/src/ipc/auth.rs:139) - 100µs minimum validation time |
-| Rate Limiting | ✅ Verified | [`auth_session.rs`](core-runtime/src/ipc/auth_session.rs) - 5 attempts, 30s lockout |
+| Constant-Time Comparison | ✅ Verified | [`auth.rs:79`](../core-runtime/src/ipc/auth.rs#L79) - XOR-based algorithm |
+| Timing Attack Prevention | ✅ Verified | [`auth.rs:139-142`](../core-runtime/src/ipc/auth.rs#L139) - 100µs minimum validation time |
+| Rate Limiting | ✅ Verified | [`auth_session.rs`](../core-runtime/src/ipc/auth_session.rs) - 5 attempts, 30s lockout |
 | Session Rate Limiting | ✅ Verified | 1000 requests/minute per session |
 | CSPRNG Session IDs | ✅ Verified | 32-byte session IDs from `OsRng` |
 | Token Hashing | ✅ Verified | SHA-256 hash stored, not original token |
@@ -110,11 +112,11 @@ sequenceDiagram
 
 | Control | Status | Location |
 |---------|--------|----------|
-| cgroups v2 Memory Limits | ✅ Verified | [`unix.rs:166-175`](core-runtime/src/sandbox/unix.rs:166) |
-| cgroups v2 CPU Limits | ✅ Verified | [`unix.rs:178-191`](core-runtime/src/sandbox/unix.rs:178) |
-| seccomp-bpf Filtering | ✅ Verified | [`unix.rs:222-376`](core-runtime/src/sandbox/unix.rs:222) |
-| GPU Syscall Whitelist | ✅ Verified | [`unix.rs:206-218`](core-runtime/src/sandbox/unix.rs:206) - Conditional GPU syscalls |
-| NO_NEW_PRIVS | ✅ Verified | [`unix.rs:361`](core-runtime/src/sandbox/unix.rs:361) - Prevents privilege escalation |
+| cgroups v2 Memory Limits | ✅ Verified | [`unix.rs:166-175`](../core-runtime/src/sandbox/unix.rs#L166) |
+| cgroups v2 CPU Limits | ✅ Verified | [`unix.rs:178-191`](../core-runtime/src/sandbox/unix.rs#L178) |
+| seccomp-bpf Filtering | ✅ Verified | [`unix.rs:222-376`](../core-runtime/src/sandbox/unix.rs#L222) |
+| GPU Syscall Whitelist | ✅ Verified | [`unix.rs:206-218`](../core-runtime/src/sandbox/unix.rs#L206) - Conditional GPU syscalls |
+| NO_NEW_PRIVS | ✅ Verified | [`unix.rs:361`](../core-runtime/src/sandbox/unix.rs#L361) - Prevents privilege escalation |
 
 **Allowed Syscalls (40+ whitelisted):**
 - File operations: read, write, open, close, mmap, munmap
@@ -127,7 +129,7 @@ sequenceDiagram
 
 | Control | Status | Location |
 |---------|--------|----------|
-| Job Object Creation | ✅ Verified | [`windows.rs`](core-runtime/src/sandbox/windows.rs) |
+| Job Object Creation | ✅ Verified | [`windows.rs`](../core-runtime/src/sandbox/windows.rs) |
 | Memory Limits | ✅ Verified | `JOB_OBJECT_LIMIT_JOB_MEMORY` |
 | CPU Time Limits | ✅ Verified | `JOB_OBJECT_LIMIT_JOB_TIME` |
 | Process Assignment | ✅ Verified | Current process assigned to job |
@@ -143,7 +145,7 @@ sequenceDiagram
 | Control | Status | Location |
 |---------|--------|----------|
 | Pattern Coverage | ✅ Verified | 55+ injection patterns |
-| Zero-Width Stripping | ✅ Verified | [`prompt_injection.rs:15-33`](core-runtime/src/security/prompt_injection.rs:15) - 16 invisible chars |
+| Zero-Width Stripping | ✅ Verified | [`prompt_injection.rs:15-33`](../core-runtime/src/security/prompt_injection.rs#L15) - 16 invisible chars |
 | High-Risk Patterns | ✅ Verified | DAN, jailbreak always blocked |
 | Context-Aware Detection | ✅ Verified | Pattern + nearby keyword analysis |
 | Aho-Corasick Matcher | ✅ Verified | O(n) multi-pattern matching |
@@ -161,7 +163,7 @@ sequenceDiagram
 | Control | Status | Location |
 |---------|--------|----------|
 | PII Types | ✅ Verified | 13 types detected |
-| NFKC Normalization | ✅ Verified | [`pii_detector.rs:79`](core-runtime/src/security/pii_detector.rs:79) - Prevents homograph attacks |
+| NFKC Normalization | ✅ Verified | [`pii_detector.rs:79`](../core-runtime/src/security/pii_detector.rs#L79) - Prevents homograph attacks |
 | Luhn Validation | ✅ Verified | Credit card validation |
 | Confidence Scoring | ✅ Verified | Threshold-based filtering |
 
@@ -175,16 +177,16 @@ sequenceDiagram
 
 | Control | Status | Location |
 |---------|--------|----------|
-| Null Pointer Checks | ✅ Verified | [`inference.rs:27-34`](core-runtime/src/ffi/inference.rs:27) |
-| UTF-8 Validation | ✅ Verified | [`inference.rs:46-60`](core-runtime/src/ffi/inference.rs:46) |
-| Session Validation | ✅ Verified | [`inference.rs:40-44`](core-runtime/src/ffi/inference.rs:40) |
-| Buffer Bounds Check | ✅ Verified | [`inference.rs:222-225`](core-runtime/src/ffi/inference.rs:222) - `core_infer_bounded` |
+| Null Pointer Checks | ✅ Verified | [`inference.rs:27-34`](../core-runtime/src/ffi/inference.rs#L27) |
+| UTF-8 Validation | ✅ Verified | [`inference.rs:46-60`](../core-runtime/src/ffi/inference.rs#L46) |
+| Session Validation | ✅ Verified | [`inference.rs:40-44`](../core-runtime/src/ffi/inference.rs#L40) |
+| Buffer Bounds Check | ✅ Verified | [`inference.rs:222-225`](../core-runtime/src/ffi/inference.rs#L222) - `core_infer_bounded` |
 
 #### Concerns
 
 | Priority | Finding | Location | Recommendation |
 |----------|---------|----------|----------------|
-| MEDIUM | No explicit length params | [`inference.rs:19-26`](core-runtime/src/ffi/inference.rs:19) | Add `prompt_len` parameter for bounds |
+| MEDIUM | No explicit length params | [`inference.rs:19-26`](../core-runtime/src/ffi/inference.rs#L19) | Add `prompt_len` parameter for bounds |
 | LOW | Missing Safety docs | Various FFI functions | Add `/// # Safety` documentation blocks |
 
 ---
@@ -232,10 +234,10 @@ flowchart TD
 
 | Priority | Finding | Location | Impact |
 |----------|---------|----------|--------|
-| HIGH | Queue not consumed | [`handler.rs:236-273`](core-runtime/src/ipc/handler.rs:236) | No scheduling, prioritization, or batching |
-| MEDIUM | Byte-based context check | [`inference.rs:133-140`](core-runtime/src/engine/inference.rs:133) | Incorrect token limit enforcement |
-| MEDIUM | Read lock held during inference | [`inference.rs:47`](core-runtime/src/engine/inference.rs:47) | Blocks model registration during inference |
-| LOW | O(n) model lookup | [`inference.rs:127-130`](core-runtime/src/engine/inference.rs:127) | Linear scan for model by ID |
+| HIGH | Queue not consumed | [`handler.rs:236-273`](../core-runtime/src/ipc/handler.rs#L236) | No scheduling, prioritization, or batching |
+| MEDIUM | Byte-based context check | [`inference.rs:133-140`](../core-runtime/src/engine/inference.rs#L133) | Incorrect token limit enforcement |
+| MEDIUM | Read lock held during inference | [`inference.rs:47`](../core-runtime/src/engine/inference.rs#L47) | Blocks model registration during inference |
+| LOW | O(n) model lookup | [`inference.rs:127-130`](../core-runtime/src/engine/inference.rs#L127) | Linear scan for model by ID |
 
 #### Recommendations
 
@@ -270,17 +272,17 @@ flowchart LR
 
 | Control | Status | Location |
 |---------|--------|----------|
-| Paged Allocation | ✅ Verified | [`kv_cache_core.rs:46`](core-runtime/src/memory/kv_cache_core.rs:46) |
-| LRU Eviction | ✅ Verified | [`kv_cache_core.rs:155-161`](core-runtime/src/memory/kv_cache_core.rs:155) |
-| Q8 Quantization | ✅ Verified | [`kv_cache_core.rs:60-64`](core-runtime/src/memory/kv_cache_core.rs:60) |
-| Poison Recovery | ✅ Verified | [`kv_cache_config.rs`](core-runtime/src/memory/kv_cache_config.rs) - Lock recovery |
+| Paged Allocation | ✅ Verified | [`kv_cache_core.rs:46`](../core-runtime/src/memory/kv_cache_core.rs#L46) |
+| LRU Eviction | ✅ Verified | [`kv_cache_core.rs:155-161`](../core-runtime/src/memory/kv_cache_core.rs#L155) |
+| Q8 Quantization | ✅ Verified | [`kv_cache_core.rs:60-64`](../core-runtime/src/memory/kv_cache_core.rs#L60) |
+| Poison Recovery | ✅ Verified | [`kv_cache_config.rs`](../core-runtime/src/memory/kv_cache_config.rs) - Lock recovery |
 
 #### Performance Concerns
 
 | Priority | Finding | Location | Impact |
 |----------|---------|----------|--------|
-| MEDIUM | Multiple locks | [`kv_cache_core.rs:36-40`](core-runtime/src/memory/kv_cache_core.rs:36) | RwLock + Mutex contention |
-| LOW | O(n) eviction scan | [`kv_cache_core.rs:155-161`](core-runtime/src/memory/kv_cache_core.rs:155) | Linear scan for LRU victim |
+| MEDIUM | Multiple locks | [`kv_cache_core.rs:36-40`](../core-runtime/src/memory/kv_cache_core.rs#L36) | RwLock + Mutex contention |
+| LOW | O(n) eviction scan | [`kv_cache_core.rs:155-161`](../core-runtime/src/memory/kv_cache_core.rs#L155) | Linear scan for LRU victim |
 
 #### Recommendations
 
@@ -310,9 +312,9 @@ fn allocate(&self, size: usize) -> Result<GpuAllocation, GpuError> {
 
 | Control | Status | Location |
 |---------|--------|----------|
-| Mock Allocator | ✅ Verified | [`gpu_allocator.rs:35-86`](core-runtime/src/engine/gpu_allocator.rs:35) |
-| CUDA Allocator Stub | ⚠️ Stub | [`gpu_allocator.rs:90-140`](core-runtime/src/engine/gpu_allocator.rs:90) |
-| Metal Allocator Stub | ⚠️ Stub | [`gpu_allocator.rs:144-194`](core-runtime/src/engine/gpu_allocator.rs:144) |
+| Mock Allocator | ✅ Verified | [`gpu_allocator.rs:35-86`](../core-runtime/src/engine/gpu_allocator.rs#L35) |
+| CUDA Allocator Stub | ⚠️ Stub | [`gpu_allocator.rs:90-140`](../core-runtime/src/engine/gpu_allocator.rs#L90) |
+| Metal Allocator Stub | ⚠️ Stub | [`gpu_allocator.rs:144-194`](../core-runtime/src/engine/gpu_allocator.rs#L144) |
 | Capacity Enforcement | ✅ Verified | OOM returned when capacity exceeded |
 
 #### Recommendations
@@ -352,18 +354,18 @@ flowchart TD
 
 | Control | Status | Location |
 |---------|--------|----------|
-| Priority Queue | ✅ Verified | [`queue.rs:38-44`](core-runtime/src/scheduler/queue.rs:38) |
-| Max Pending Limit | ✅ Verified | [`queue.rs:97-99`](core-runtime/src/scheduler/queue.rs:97) |
-| Context Estimation | ✅ Verified | [`queue.rs:216-225`](core-runtime/src/scheduler/queue.rs:216) - Byte-based heuristic |
-| Cancellation | ✅ Verified | [`queue.rs:114-123`](core-runtime/src/scheduler/queue.rs:114) |
-| Notification | ✅ Verified | [`queue.rs:138-145`](core-runtime/src/scheduler/queue.rs:138) - `wait_and_dequeue` |
+| Priority Queue | ✅ Verified | [`queue.rs:38-44`](../core-runtime/src/scheduler/queue.rs#L38) |
+| Max Pending Limit | ✅ Verified | [`queue.rs:97-99`](../core-runtime/src/scheduler/queue.rs#L97) |
+| Context Estimation | ✅ Verified | [`queue.rs:216-225`](../core-runtime/src/scheduler/queue.rs#L216) - Byte-based heuristic |
+| Cancellation | ✅ Verified | [`queue.rs:114-123`](../core-runtime/src/scheduler/queue.rs#L114) |
+| Notification | ✅ Verified | [`queue.rs:138-145`](../core-runtime/src/scheduler/queue.rs#L138) - `wait_and_dequeue` |
 
 #### Performance Concerns
 
 | Priority | Finding | Location | Impact |
 |----------|---------|----------|--------|
 | CRITICAL | dequeue never called | Runtime sources | Queue is metrics-only, no scheduling |
-| MEDIUM | Relaxed ordering for cancel | [`queued_request.rs`](core-runtime/src/scheduler/queued_request.rs) | Potential race condition |
+| MEDIUM | Relaxed ordering for cancel | [`queued_request.rs`](../core-runtime/src/scheduler/queued_request.rs) | Potential race condition |
 | LOW | Two separate queues | Regular + streaming | Double lock acquisition |
 
 ---
@@ -376,8 +378,8 @@ flowchart TD
 
 | Control | Status | Location |
 |---------|--------|----------|
-| Memory Pool | ✅ Verified | [`pool.rs`](core-runtime/src/memory/pool.rs) |
-| Resource Limits | ✅ Verified | [`limits.rs`](core-runtime/src/memory/limits.rs) |
+| Memory Pool | ✅ Verified | [`pool.rs`](../core-runtime/src/memory/pool.rs) |
+| Resource Limits | ✅ Verified | [`limits.rs`](../core-runtime/src/memory/limits.rs) |
 | Guard Pattern | ✅ Verified | RAII release on drop |
 | Concurrent Tracking | ✅ Verified | Atomic counters |
 
@@ -385,7 +387,7 @@ flowchart TD
 
 | Priority | Finding | Location | Impact |
 |----------|---------|----------|--------|
-| MEDIUM | Not wired to inference | [`inference.rs`](core-runtime/src/engine/inference.rs) | `max_memory_bytes: None` in hot path |
+| MEDIUM | Not wired to inference | [`inference.rs`](../core-runtime/src/engine/inference.rs) | `max_memory_bytes: None` in hot path |
 
 ---
 
@@ -397,9 +399,9 @@ The codebase includes SIMD-optimized paths for critical operations:
 
 | Module | Optimization | Location |
 |--------|--------------|----------|
-| Tokenizer | SIMD tokenization | [`simd_tokenizer.rs`](core-runtime/src/engine/simd_tokenizer.rs) |
-| MatMul | AVX2/NEON dot products | [`simd_matmul.rs`](core-runtime/src/engine/simd_matmul.rs) |
-| Pattern Matching | Aho-Corasick | [`prompt_injection.rs`](core-runtime/src/security/prompt_injection.rs) |
+| Tokenizer | SIMD tokenization | [`simd_tokenizer.rs`](../core-runtime/src/engine/simd_tokenizer.rs) |
+| MatMul | AVX2/NEON dot products | [`simd_matmul.rs`](../core-runtime/src/engine/simd_matmul.rs) |
+| Pattern Matching | Aho-Corasick | [`prompt_injection.rs`](../core-runtime/src/security/prompt_injection.rs) |
 
 ---
 
@@ -439,14 +441,14 @@ The codebase includes SIMD-optimized paths for critical operations:
 
 | Benchmark | Location | Coverage |
 |-----------|----------|----------|
-| IPC Throughput | [`ipc_throughput.rs`](core-runtime/benches/ipc_throughput.rs) | ✅ |
-| Scheduler Throughput | [`scheduler_throughput.rs`](core-runtime/benches/scheduler_throughput.rs) | ✅ |
-| Inference Latency | [`inference_latency.rs`](core-runtime/benches/inference_latency.rs) | ✅ |
-| Memory Overhead | [`memory_overhead.rs`](core-runtime/benches/memory_overhead.rs) | ✅ |
-| Concurrent Load | [`concurrent_load.rs`](core-runtime/benches/concurrent_load.rs) | ✅ |
-| GPU Allocation | [`gpu_allocation.rs`](core-runtime/benches/gpu_allocation.rs) | ✅ |
-| Multi-GPU Scaling | [`multi_gpu_scaling.rs`](core-runtime/benches/multi_gpu_scaling.rs) | ✅ |
-| KV Cache Throughput | [`kv_cache_throughput.rs`](core-runtime/benches/kv_cache_throughput.rs) | ✅ |
+| IPC Throughput | [`ipc_throughput.rs`](../core-runtime/benches/ipc_throughput.rs) | ✅ |
+| Scheduler Throughput | [`scheduler_throughput.rs`](../core-runtime/benches/scheduler_throughput.rs) | ✅ |
+| Inference Latency | [`inference_latency.rs`](../core-runtime/benches/inference_latency.rs) | ✅ |
+| Memory Overhead | [`memory_overhead.rs`](../core-runtime/benches/memory_overhead.rs) | ✅ |
+| Concurrent Load | [`concurrent_load.rs`](../core-runtime/benches/concurrent_load.rs) | ✅ |
+| GPU Allocation | [`gpu_allocation.rs`](../core-runtime/benches/gpu_allocation.rs) | ✅ |
+| Multi-GPU Scaling | [`multi_gpu_scaling.rs`](../core-runtime/benches/multi_gpu_scaling.rs) | ✅ |
+| KV Cache Throughput | [`kv_cache_throughput.rs`](../core-runtime/benches/kv_cache_throughput.rs) | ✅ |
 
 ### Missing Benchmarks
 
