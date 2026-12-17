@@ -92,3 +92,13 @@ Recommended crates: `candle` or `llama-cpp-rs`, `serde`, `tokio` (native Unix so
 - `docs/ARCHITECTURE_PLAN.md` - File tree contract, interface specs, risk grade
 - `docs/META_LEDGER.md` - Merkle-chained decision log with hash integrity
 - `docs/architecture/CORE_RUNTIME_ARCHITECTURE.md` - Full technical specification
+
+## Windows code signing
+
+GG-CORE is in the MythologIQ Labs Windows code-signing scope. Follow the canonical standard, `MythologIQ-Labs-LLC/Myth-Tech-Forge` at `docs/WINDOWS_CODE_SIGNING_STANDARD.md`; don't improvise a different signing path.
+
+- Sign **release builds only** (a release tag or a manual release), never dev, PR, CI, qualification or test builds. Sign `gg-core-cli.exe`, `gg_core.dll` and any GG-CORE installer (inner binaries first, then the installer). Leave bundled third-party DLLs, such as the MSVC runtime, with their vendor signatures.
+- Service: Azure Artifact Signing, endpoint `https://eus.codesigning.azure.net/`, account `MythologIQ-Labs-Signing`, certificate profile `mythologiq-labs-public-release`. Publisher: `MythologIQ Labs, LLC`. Always timestamp.
+- Never call a binary or release signed until `signtool verify /pa` passes and the signer is `MythologIQ Labs, LLC`. Record that output in the release evidence.
+- Only the owner account can sign, locally. Do not add CI signing or touch `.github/workflows` for it. Do not create service principals, secrets, role assignments or federated credentials for signing without owner approval, and never commit credentials.
+- Dev/test binaries are not signed, with one owner-approved exception (2026-12-17): GPU qualification test executables for [#289](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/289), signed locally by the owner under the conditions recorded in the standard ([Myth-Tech-Forge#511](https://github.com/MythologIQ-Labs-LLC/Myth-Tech-Forge/pull/511)).
