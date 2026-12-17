@@ -51,6 +51,8 @@ mod stop_observe;
 pub(crate) mod test_fixture;
 pub mod threads;
 pub mod working_memory;
+pub mod working_memory_hybrid;
+mod working_memory_hybrid_meta;
 mod working_memory_kv;
 
 #[cfg(all(feature = "gguf", feature = "advanced"))]

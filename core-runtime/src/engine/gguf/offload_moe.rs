@@ -17,6 +17,7 @@ use llama_cpp_2::model::LlamaModel;
 use super::super::working_memory::{
     model_dims, shape_for_config, working_memory_estimate, ContextShape, ModelDims,
 };
+use super::super::working_memory_hybrid::{hybrid_dims, hybrid_estimate, HYBRID_ARCHES};
 use super::super::{GgufConfig, MoeExpertPlacement};
 
 const DENSE_KEYS: [&str; 5] = [
@@ -43,7 +44,23 @@ pub(super) fn context_for(model: &LlamaModel, config: &GgufConfig) -> (ContextSh
     if bytes != usize::MAX || config.moe_experts != MoeExpertPlacement::Cpu {
         return (shape, bytes);
     }
-    (shape, moe_estimate(model, &shape).unwrap_or(usize::MAX))
+    let bytes = moe_estimate(model, &shape).or_else(|| hybrid_moe_estimate(model, &shape));
+    (shape, bytes.unwrap_or(usize::MAX))
+}
+
+/// The hybrid attention + recurrent + QSA bound for an allowlisted
+/// architecture (`working_memory_hybrid.rs`), with the same MoE rows.
+fn hybrid_moe_estimate(model: &LlamaModel, shape: &ContextShape) -> Option<usize> {
+    let arch = model.meta_val_str("general.architecture").ok()?;
+    if !HYBRID_ARCHES.contains(&arch.as_str()) || !model.is_hybrid() {
+        return None;
+    }
+    let meta = Meta { model, arch };
+    let n_vocab = u64::try_from(model.n_vocab()).ok()?;
+    let dims = hybrid_dims(&|key: &str| meta.raw(key), n_vocab)?;
+    let moe = moe_shape(|key| meta.scalar(key))?;
+    let bytes = hybrid_estimate(&dims, moe.rows(dims.n_embd)?, shape);
+    (bytes != usize::MAX).then_some(bytes)
 }
 
 /// `{arch}.{key}` metadata reader.
