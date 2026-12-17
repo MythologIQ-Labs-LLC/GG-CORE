@@ -10,9 +10,9 @@
 
 use std::path::{Path, PathBuf};
 
-use super::integrity::{check_identity_unchanged, hash_file, FileIdentity};
+use super::integrity::{check_identity_unchanged, hash_file, open_nofollow, FileIdentity};
 use super::manifest::{ModelManifest, ShardManifest};
-use crate::engine::gguf::offload_projection::gguf_split;
+use crate::engine::gguf::offload_projection::{gguf_dir, gguf_split};
 use crate::engine::InferenceError;
 
 /// Hashed identities of the files after the first one.
@@ -52,13 +52,7 @@ pub fn verify_companions(
     first: &Path,
     manifest: Option<&ModelManifest>,
 ) -> Result<CompanionCustody, InferenceError> {
-    // Bytes that are not GGUF make llama.cpp open no other file (and fail
-    // the load); the first file's own custody still covers them.
-    let paths = if starts_with_gguf_magic(first) {
-        companion_paths(first)?
-    } else {
-        Vec::new()
-    };
+    let paths = declared_companions(first)?;
     let pinned = manifest.map_or(&[][..], |m| m.shards.as_slice());
     if paths.is_empty() && pinned.is_empty() {
         return Ok(CompanionCustody::default());
@@ -100,31 +94,46 @@ fn verify_one(
     Ok((path, identity))
 }
 
-/// Bytes of every file of the GGUF model at `first`; a non-GGUF file is
-/// counted alone. Used for the pre-load host-memory reservation.
+/// Bytes of every file of the GGUF model at `first`. A nonregular entry
+/// (left to dispatch custody to refuse) or non-GGUF bytes count alone.
+/// Used for the pre-load host-memory reservation.
 pub fn logical_size(first: &Path) -> Result<u64, InferenceError> {
-    let own = std::fs::metadata(first)
-        .map_err(|e| InferenceError::ModelError(format!("cannot stat model: {e}")))?
-        .len();
-    if !starts_with_gguf_magic(first) {
+    let stat = |path: &Path| {
+        std::fs::metadata(path)
+            .map(|m| m.len())
+            .map_err(|e| refused(&format!("cannot stat model file: {e}")))
+    };
+    let own = stat(first)?;
+    let regular = std::fs::symlink_metadata(first).is_ok_and(|m| m.is_file());
+    if !regular {
         return Ok(own);
     }
-    companion_paths(first)?.iter().try_fold(own, |total, path| {
-        let len = std::fs::metadata(path)
-            .map_err(|e| refused(&format!("split file unavailable: {e}")))?
-            .len();
-        total
-            .checked_add(len)
-            .ok_or_else(|| refused("split model size overflow"))
-    })
+    declared_companions(first)?
+        .iter()
+        .try_fold(own, |total, path| {
+            total
+                .checked_add(stat(path)?)
+                .ok_or_else(|| refused("split model size overflow"))
+        })
 }
 
-fn starts_with_gguf_magic(path: &Path) -> bool {
-    let mut magic = [0u8; 4];
-    std::fs::File::open(path)
-        .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut magic))
-        .is_ok()
-        && &magic == b"GGUF"
+/// The other files llama.cpp will open for `first`. Reads only the header
+/// and key/value section through a no-follow, regular-file handle (a FIFO
+/// or link is refused without blocking); a split model is then fully
+/// validated by `companion_paths`.
+fn declared_companions(first: &Path) -> Result<Vec<PathBuf>, InferenceError> {
+    let file = open_nofollow(first)?;
+    let len = file
+        .metadata()
+        .map_err(|e| refused(&format!("cannot stat model file: {e}")))?
+        .len();
+    let reader = std::io::BufReader::new(file);
+    match gguf_dir::read_split_meta(reader, len).map_err(|e| refused(&e))? {
+        Some(split) if split.count > 1 || split.no.is_some_and(|no| no > 0) => {
+            companion_paths(first)
+        }
+        _ => Ok(Vec::new()),
+    }
 }
 
 fn refused(reason: &str) -> InferenceError {

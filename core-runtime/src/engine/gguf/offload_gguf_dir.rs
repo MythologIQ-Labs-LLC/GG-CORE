@@ -23,7 +23,7 @@ mod split_meta;
 #[cfg(test)]
 use split_meta::single_file;
 use split_meta::SplitFields;
-pub(crate) use split_meta::SplitMeta;
+pub(crate) use split_meta::{read_split_meta, SplitMeta};
 
 const MAGIC: [u8; 4] = *b"GGUF";
 const MAX_TENSORS: u64 = 1 << 20;

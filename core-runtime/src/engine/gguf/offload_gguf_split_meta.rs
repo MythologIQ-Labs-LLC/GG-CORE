@@ -80,3 +80,33 @@ impl SplitFields {
         })
     }
 }
+
+/// Split metadata from the header and key/value section only, or `None`
+/// for bytes llama.cpp cannot parse as GGUF at all (too short for a header,
+/// or no magic), for which it opens no other file. The tensor directory is
+/// not read, so single-file models keep llama.cpp's own tensor checks.
+pub(crate) fn read_split_meta<R: Read>(reader: R, len: u64) -> Result<Option<SplitMeta>, String> {
+    const HEADER_BYTES: u64 = 24;
+    if len < HEADER_BYTES {
+        return Ok(None);
+    }
+    let mut cursor = Cursor {
+        inner: reader,
+        pos: 0,
+        len,
+    };
+    let mut magic = [0u8; 4];
+    cursor.exact(&mut magic)?;
+    if magic != super::MAGIC {
+        return Ok(None);
+    }
+    if !(2..=3).contains(&cursor.u32()?) {
+        return Err("unsupported GGUF version".into());
+    }
+    let _tensors = cursor.u64()?;
+    let n_kv = cursor.u64()?;
+    if n_kv > super::MAX_KV {
+        return Err("GGUF metadata count is out of bounds".into());
+    }
+    Ok(Some(super::skip_metadata(&mut cursor, n_kv)?.1))
+}

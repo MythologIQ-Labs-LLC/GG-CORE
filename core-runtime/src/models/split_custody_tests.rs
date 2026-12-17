@@ -152,3 +152,32 @@ fn shard_entries_are_validated_and_totalled() {
         assert!(pinned.validate().is_err(), "{bad}");
     }
 }
+
+#[test]
+fn single_file_tensor_directories_are_left_to_llama_cpp() {
+    let dir = tempfile::tempdir().expect("dir");
+    let stub = dir.path().join("stub.gguf");
+    std::fs::write(&stub, b"GGUF").expect("stub");
+    assert!(verify_companions(&stub, None).expect("short").is_empty());
+    let vocab_only = dir.path().join("vocab.gguf");
+    std::fs::write(&vocab_only, Synth::new().build()).expect("vocab");
+    assert!(verify_companions(&vocab_only, None)
+        .expect("no tensors")
+        .is_empty());
+    assert_eq!(
+        logical_size(&vocab_only).expect("size"),
+        std::fs::metadata(&vocab_only).unwrap().len()
+    );
+}
+
+#[test]
+fn shards_are_refused_for_other_architectures() {
+    let mut onnx = manifest(vec![ShardManifest {
+        file: "q-00002-of-00002.gguf".into(),
+        sha256: "a".repeat(64),
+        size_bytes: 10,
+    }]);
+    onnx.sha256 = "b".repeat(64);
+    onnx.architecture = ModelArchitecture::Onnx;
+    assert!(onnx.validate().is_err());
+}

@@ -56,6 +56,10 @@ fn hybrid_moe_estimate(model: &LlamaModel, shape: &ContextShape) -> Option<usize
         return None;
     }
     let meta = Meta { model, arch };
+    // Per-layer expert arrays would fall back to a smaller dense width.
+    if MOE_KEYS.iter().any(|k| meta.malformed(k)) {
+        return None;
+    }
     let n_vocab = u64::try_from(model.n_vocab()).ok()?;
     let dims = hybrid_dims(&|key: &str| meta.raw(key), n_vocab)?;
     let moe = moe_shape(|key| meta.scalar(key))?;

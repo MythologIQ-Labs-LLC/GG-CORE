@@ -99,6 +99,11 @@ impl ModelManifest {
                 "sha256 must be 64 hex characters".into(),
             ));
         }
+        if !self.shards.is_empty() && self.architecture != ModelArchitecture::Gguf {
+            return Err(InferenceError::ModelError(
+                "shards are only valid for a GGUF model".into(),
+            ));
+        }
         if !self.shards.iter().all(ShardManifest::is_well_formed) {
             return Err(InferenceError::ModelError(
                 "each shard needs a bare .gguf file name, 64 hex sha256 and nonzero size".into(),

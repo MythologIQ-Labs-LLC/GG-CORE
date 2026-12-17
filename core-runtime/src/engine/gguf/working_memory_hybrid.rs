@@ -34,7 +34,9 @@ const OVERHEAD: u64 = 64 * 1024 * 1024;
 /// `moe_rows` are the routed + shared expert rows (`MoeShape::rows`).
 pub fn hybrid_estimate(d: &HybridDims, moe_rows: u64, shape: &ContextShape) -> usize {
     let bytes = (|| {
-        if shape.kv_type != KvCacheKind::F16 || shape.n_ctx == 0 || shape.n_ubatch == 0 {
+        let dims_ok = d.kpool > 1 && d.d_conv > 1;
+        if !dims_ok || shape.kv_type != KvCacheKind::F16 || shape.n_ctx == 0 || shape.n_ubatch == 0
+        {
             return None;
         }
         let kv = u64::from(shape.n_ctx)
