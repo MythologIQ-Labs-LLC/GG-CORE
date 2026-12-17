@@ -64,7 +64,9 @@ pub fn hybrid_dims(meta: &impl MetaSource, n_vocab: u64) -> Option<HybridDims> {
     let n_all = meta.nonzero("block_count")?;
     let n_layer = n_all.checked_sub(meta.scalar("nextn_predict_layers").unwrap_or(0))?;
     let n_head = meta.nonzero("attention.head_count")?;
-    let n_head_kv = meta.nonzero("attention.head_count_kv").filter(|kv| *kv <= n_head)?;
+    let n_head_kv = meta
+        .nonzero("attention.head_count_kv")
+        .filter(|kv| *kv <= n_head)?;
     let (top_k, kpool) = qsa(meta)?;
     Some(HybridDims {
         n_layer: Some(n_layer).filter(|n| *n > 0)?,

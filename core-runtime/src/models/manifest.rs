@@ -116,7 +116,9 @@ impl ModelManifest {
     pub fn total_size_bytes(&self) -> Option<u64> {
         self.shards
             .iter()
-            .try_fold(self.size_bytes, |total, shard| total.checked_add(shard.size_bytes))
+            .try_fold(self.size_bytes, |total, shard| {
+                total.checked_add(shard.size_bytes)
+            })
     }
 
     /// Check if this model supports a specific capability.

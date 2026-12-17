@@ -27,11 +27,11 @@ pub mod selection_live_evidence;
 pub(crate) mod selection_trace;
 pub mod selection_workload;
 pub mod smart_loader;
-pub mod split_custody;
 mod smart_loader_ops;
 pub mod smart_loader_types;
 #[cfg(feature = "advanced")]
 pub mod speculative_config;
+pub mod split_custody;
 #[cfg(feature = "advanced")]
 pub mod tier_synergy;
 #[cfg(feature = "advanced")]

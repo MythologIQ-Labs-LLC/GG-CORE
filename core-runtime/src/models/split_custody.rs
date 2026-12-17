@@ -52,16 +52,26 @@ pub fn verify_companions(
     first: &Path,
     manifest: Option<&ModelManifest>,
 ) -> Result<CompanionCustody, InferenceError> {
-    let paths = companion_paths(first)?;
+    // Bytes that are not GGUF make llama.cpp open no other file (and fail
+    // the load); the first file's own custody still covers them.
+    let paths = if starts_with_gguf_magic(first) {
+        companion_paths(first)?
+    } else {
+        Vec::new()
+    };
     let pinned = manifest.map_or(&[][..], |m| m.shards.as_slice());
     if paths.is_empty() && pinned.is_empty() {
         return Ok(CompanionCustody::default());
     }
     if manifest.is_none() {
-        return Err(refused("a split GGUF model requires a manifest pinning every file"));
+        return Err(refused(
+            "a split GGUF model requires a manifest pinning every file",
+        ));
     }
     if paths.len() != pinned.len() {
-        return Err(refused("manifest shards do not match the model's split files"));
+        return Err(refused(
+            "manifest shards do not match the model's split files",
+        ));
     }
     let files = paths
         .into_iter()
@@ -71,12 +81,17 @@ pub fn verify_companions(
     Ok(CompanionCustody { files })
 }
 
-fn verify_one(path: PathBuf, shard: &ShardManifest) -> Result<(PathBuf, FileIdentity), InferenceError> {
+fn verify_one(
+    path: PathBuf,
+    shard: &ShardManifest,
+) -> Result<(PathBuf, FileIdentity), InferenceError> {
     if path.file_name().and_then(|name| name.to_str()) != Some(shard.file.as_str()) {
-        return Err(refused("manifest shard order or names differ from the split file names"));
+        return Err(refused(
+            "manifest shard order or names differ from the split file names",
+        ));
     }
     let (digest, identity) = hash_file(&path)?;
-    if identity.len() != shard.size_bytes || !digest.eq_ignore_ascii_case(&shard.sha256) {
+    if identity.size_bytes() != shard.size_bytes || !digest.eq_ignore_ascii_case(&shard.sha256) {
         return Err(InferenceError::ModelError(format!(
             "split file {} does not match its pinned size and sha256",
             shard.file
@@ -98,7 +113,9 @@ pub fn logical_size(first: &Path) -> Result<u64, InferenceError> {
         let len = std::fs::metadata(path)
             .map_err(|e| refused(&format!("split file unavailable: {e}")))?
             .len();
-        total.checked_add(len).ok_or_else(|| refused("split model size overflow"))
+        total
+            .checked_add(len)
+            .ok_or_else(|| refused("split model size overflow"))
     })
 }
 

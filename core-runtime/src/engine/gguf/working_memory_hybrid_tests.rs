@@ -6,8 +6,18 @@ use std::collections::HashMap;
 use super::*;
 
 fn qwen4() -> HashMap<&'static str, String> {
-    let recurrent: Vec<&str> = (0..41).map(|i| if i % 4 == 3 || i == 40 { "false" } else { "true" }).collect();
-    let ratios: Vec<&str> = (0..41).map(|i| if i % 4 == 3 || i == 40 { "4" } else { "0" }).collect();
+    let recurrent: Vec<&str> = (0..41)
+        .map(|i| {
+            if i % 4 == 3 || i == 40 {
+                "false"
+            } else {
+                "true"
+            }
+        })
+        .collect();
+    let ratios: Vec<&str> = (0..41)
+        .map(|i| if i % 4 == 3 || i == 40 { "4" } else { "0" })
+        .collect();
     let pairs = [
         ("block_count", "41"),
         ("nextn_predict_layers", "1"),
@@ -32,8 +42,14 @@ fn qwen4() -> HashMap<&'static str, String> {
         ("embedding_length_per_layer_input", "128"),
     ];
     let mut meta: HashMap<_, _> = pairs.iter().map(|(k, v)| (*k, (*v).to_owned())).collect();
-    meta.insert("attention.recurrent_layers", format!("[{}]", recurrent.join(", ")));
-    meta.insert("attention.compress_ratios", format!("[{}]", ratios.join(", ")));
+    meta.insert(
+        "attention.recurrent_layers",
+        format!("[{}]", recurrent.join(", ")),
+    );
+    meta.insert(
+        "attention.compress_ratios",
+        format!("[{}]", ratios.join(", ")),
+    );
     meta
 }
 
@@ -42,13 +58,19 @@ fn dims_of(meta: &HashMap<&'static str, String>) -> Option<HybridDims> {
 }
 
 fn shape(n_ctx: u32) -> ContextShape {
-    ContextShape { gpu_offload: true, ..ContextShape::new(n_ctx) }
+    ContextShape {
+        gpu_offload: true,
+        ..ContextShape::new(n_ctx)
+    }
 }
 
 #[test]
 fn qwen4_metadata_reads_exactly() {
     let d = dims_of(&qwen4()).expect("qwen4 dims");
-    assert_eq!((d.n_layer, d.attn_layers, d.kpool, d.top_k), (40, 10, 4, 2048));
+    assert_eq!(
+        (d.n_layer, d.attn_layers, d.kpool, d.top_k),
+        (40, 10, 4, 2048)
+    );
     assert_eq!(d.ple, Some([1, 3, 8, 4, 128]));
 }
 
@@ -59,7 +81,10 @@ fn caches_match_the_upstream_allocation_formulas() {
     let indexer = 10 * 8192 * (2 * 128) * 2;
     let recurrent = 30 * (3 * (4096 + 2 * 16 * 128) + 128 * 4096) * 4;
     let ple = 3 * 3 * 4 * 2048 * 4;
-    assert_eq!(caches(&d, 8192), Some(attention + indexer + recurrent + ple));
+    assert_eq!(
+        caches(&d, 8192),
+        Some(attention + indexer + recurrent + ple)
+    );
 }
 
 #[test]
@@ -75,7 +100,10 @@ fn estimate_is_finite_monotonic_and_pads_the_cache() {
 #[test]
 fn unmodelled_shapes_are_inadmissible() {
     let d = dims_of(&qwen4()).expect("qwen4 dims");
-    let q8 = ContextShape { kv_type: KvCacheKind::Q8_0, ..shape(8192) };
+    let q8 = ContextShape {
+        kv_type: KvCacheKind::Q8_0,
+        ..shape(8192)
+    };
     assert_eq!(hybrid_estimate(&d, 0, &q8), usize::MAX);
     assert_eq!(hybrid_estimate(&d, 0, &shape(0)), usize::MAX);
     assert_eq!(hybrid_estimate(&d, u64::MAX, &shape(8192)), usize::MAX);
@@ -99,7 +127,12 @@ fn metadata_llama_cpp_would_reject_has_no_dims() {
         meta.insert(key, value.to_owned());
         assert!(dims_of(&meta).is_none(), "{key} = {value}");
     }
-    for key in ["ssm.inner_size", "attention.indexer.head_count", "ple.ngram_size", "embedding_length"] {
+    for key in [
+        "ssm.inner_size",
+        "attention.indexer.head_count",
+        "ple.ngram_size",
+        "embedding_length",
+    ] {
         let mut meta = qwen4();
         meta.remove(key);
         assert!(dims_of(&meta).is_none(), "missing {key}");
@@ -110,7 +143,12 @@ fn metadata_llama_cpp_would_reject_has_no_dims() {
 fn interval_layout_and_absent_ple_are_supported() {
     let mut meta = qwen4();
     meta.remove("attention.recurrent_layers");
-    for key in ["ple.layers", "ple.ngram_size", "ple.heads_per_ngram", "ple.conv_kernel"] {
+    for key in [
+        "ple.layers",
+        "ple.ngram_size",
+        "ple.heads_per_ngram",
+        "ple.conv_kernel",
+    ] {
         meta.remove(key);
     }
     let d = dims_of(&meta).expect("interval dims");

@@ -31,6 +31,7 @@ impl Default for SplitMeta {
 }
 
 /// A file that is not part of a multi-file model (`split.count` absent or 1).
+#[cfg(test)]
 pub(super) fn single_file(split: SplitMeta) -> Result<(), String> {
     if split.count != 1 || split.no.is_some_and(|no| no != 0) {
         return Err("split GGUF models are not projected from one file; refusing".into());
@@ -48,7 +49,12 @@ pub(super) struct SplitFields {
 
 impl SplitFields {
     /// Consume `key` if it is a split key; refuse a wrong type or a repeat.
-    pub(super) fn take<R: Read>(&mut self, c: &mut Cursor<R>, key: &str, ty: u32) -> Result<bool, String> {
+    pub(super) fn take<R: Read>(
+        &mut self,
+        c: &mut Cursor<R>,
+        key: &str,
+        ty: u32,
+    ) -> Result<bool, String> {
         let duplicate = || format!("GGUF {key} is duplicated or has the wrong type");
         match key {
             SPLIT_KEY if ty == TYPE_U16 && self.count.is_none() => self.count = Some(c.u16()?),

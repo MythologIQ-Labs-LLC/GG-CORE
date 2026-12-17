@@ -7,7 +7,7 @@
 //! types, oversized counts/strings, non-UTF-8 names, duplicate names or
 //! offsets and unaligned or out-of-file offsets all refuse. Split metadata
 //! (`split.no`, `split.count`, `split.tensors.count`) is read with its exact
-//! upstream types; [`read_tensor_extents`] still refuses a multi-file model,
+//! upstream types; the test-only `read_tensor_extents` still refuses a multi-file model,
 //! whose complete directory only `offload_gguf_split.rs` may assemble.
 
 use std::collections::HashSet;
@@ -20,8 +20,10 @@ mod cursor;
 use cursor::Cursor;
 #[path = "offload_gguf_split_meta.rs"]
 mod split_meta;
+#[cfg(test)]
+use split_meta::single_file;
+use split_meta::SplitFields;
 pub(crate) use split_meta::SplitMeta;
-use split_meta::{single_file, SplitFields};
 
 const MAGIC: [u8; 4] = *b"GGUF";
 const MAX_TENSORS: u64 = 1 << 20;
@@ -47,6 +49,7 @@ pub(crate) struct TensorExtent {
 }
 
 /// Upper-bound tensor extents of a single-file GGUF at `path`.
+#[cfg(test)]
 pub(crate) fn read_tensor_extents(path: &Path) -> Result<Vec<TensorExtent>, String> {
     let (split, extents) = read_file(path)?;
     single_file(split)?;
@@ -64,6 +67,7 @@ pub(crate) fn read_file(path: &Path) -> Result<(SplitMeta, Vec<TensorExtent>), S
 }
 
 /// Parse a single-file GGUF stream of `file_len` bytes (testable without a file).
+#[cfg(test)]
 pub(crate) fn parse<R: Read>(reader: R, file_len: u64) -> Result<Vec<TensorExtent>, String> {
     let (split, extents) = parse_file(reader, file_len)?;
     single_file(split)?;

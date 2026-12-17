@@ -56,7 +56,10 @@ fn single_file_models_need_no_shards() {
     std::fs::write(&path, Synth::new().tensor("a", 40).build()).expect("write");
     assert!(verify_companions(&path, None).expect("single").is_empty());
     let extra = manifest(vec![shard_for(&path)]);
-    assert!(verify_companions(&path, Some(&extra)).is_err(), "shards on a single file");
+    assert!(
+        verify_companions(&path, Some(&extra)).is_err(),
+        "shards on a single file"
+    );
 }
 
 #[test]
@@ -77,7 +80,10 @@ fn pinned_split_files_pass_and_are_rechecked() {
     custody.recheck().expect("unchanged");
     std::fs::remove_file(&second).expect("remove");
     std::fs::write(&second, split_file(1, None, "per_layer_token_embd.weight")).expect("replace");
-    assert!(custody.recheck().is_err(), "a replaced file must fail the recheck");
+    assert!(
+        custody.recheck().is_err(),
+        "a replaced file must fail the recheck"
+    );
 }
 
 #[test]
@@ -86,14 +92,26 @@ fn wrong_digest_size_or_name_is_refused() {
     let (first, second) = two_files(dir.path());
     let mut wrong = shard_for(&second);
     wrong.sha256 = "f".repeat(64);
-    assert!(verify_companions(&first, Some(&manifest(vec![wrong]))).is_err(), "digest");
+    assert!(
+        verify_companions(&first, Some(&manifest(vec![wrong]))).is_err(),
+        "digest"
+    );
     let mut short = shard_for(&second);
     short.size_bytes -= 1;
-    assert!(verify_companions(&first, Some(&manifest(vec![short]))).is_err(), "size");
+    assert!(
+        verify_companions(&first, Some(&manifest(vec![short]))).is_err(),
+        "size"
+    );
     let mut renamed = shard_for(&second);
     renamed.file = "other-00002-of-00002.gguf".into();
-    assert!(verify_companions(&first, Some(&manifest(vec![renamed]))).is_err(), "name");
-    assert!(verify_companions(&first, Some(&manifest(vec![]))).is_err(), "unpinned");
+    assert!(
+        verify_companions(&first, Some(&manifest(vec![renamed]))).is_err(),
+        "name"
+    );
+    assert!(
+        verify_companions(&first, Some(&manifest(vec![]))).is_err(),
+        "unpinned"
+    );
 }
 
 #[test]
@@ -110,7 +128,10 @@ fn logical_size_counts_every_file() {
     let dir = tempfile::tempdir().expect("dir");
     let (first, second) = two_files(dir.path());
     let len = |p: &Path| std::fs::metadata(p).expect("stat").len();
-    assert_eq!(logical_size(&first).expect("size"), len(&first) + len(&second));
+    assert_eq!(
+        logical_size(&first).expect("size"),
+        len(&first) + len(&second)
+    );
     let other = dir.path().join("model.onnx");
     std::fs::write(&other, b"not gguf").expect("write");
     assert_eq!(logical_size(&other).expect("size"), 8);

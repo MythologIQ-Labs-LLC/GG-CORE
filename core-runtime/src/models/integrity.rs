@@ -50,7 +50,7 @@ pub struct FileIdentity {
 
 impl FileIdentity {
     /// Size of the file when its identity was captured.
-    pub fn len(&self) -> u64 {
+    pub fn size_bytes(&self) -> u64 {
         self.len
     }
 

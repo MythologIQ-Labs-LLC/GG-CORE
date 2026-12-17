@@ -25,7 +25,9 @@ pub(crate) fn split_paths(first: &Path, count: u16) -> Result<Vec<PathBuf>, Stri
         return Ok(vec![first.to_path_buf()]);
     }
     if count > MAX_SPLITS {
-        return Err(format!("split GGUF declares {count} files; at most {MAX_SPLITS} are accepted"));
+        return Err(format!(
+            "split GGUF declares {count} files; at most {MAX_SPLITS} are accepted"
+        ));
     }
     let name = first
         .file_name()
@@ -35,7 +37,9 @@ pub(crate) fn split_paths(first: &Path, count: u16) -> Result<Vec<PathBuf>, Stri
     let prefix = name
         .strip_suffix(&postfix)
         .filter(|prefix| !prefix.is_empty())
-        .ok_or_else(|| format!("a split GGUF model must be loaded from its first file, <name>{postfix}"))?;
+        .ok_or_else(|| {
+            format!("a split GGUF model must be loaded from its first file, <name>{postfix}")
+        })?;
     Ok((1..=count)
         .map(|no| first.with_file_name(format!("{prefix}-{no:05}-of-{count:05}.gguf")))
         .collect())
@@ -71,7 +75,10 @@ pub(crate) fn read_model_extents(first: &Path) -> Result<Vec<TensorExtent>, Stri
         let (meta, extents) =
             gguf_dir::read_file(path).map_err(|e| format!("split file {}: {e}", index + 1))?;
         if meta.count != split.count || meta.no != u16::try_from(index).ok() {
-            return Err(format!("split file {} has the wrong split.no or split.count", index + 1));
+            return Err(format!(
+                "split file {} has the wrong split.no or split.count",
+                index + 1
+            ));
         }
         all.extend(extents);
     }
