@@ -38,7 +38,7 @@ tokenizers = { version = "0.21", default-features = false, features = [
 ], optional = true }
 
 # GGUF inference backend (llama-cpp-rs)
-llama-cpp-2 = { version = "0.1.161", optional = true }
+llama-cpp-2 = { git = "https://github.com/dialai-ca/llama-cpp-rs", rev = "8057364c9055b371cd81a5a37d4b3c1cf5e7df7b", optional = true }
 # Self-referential persistent KV session (B-21f): owns Arc<LlamaBackendInner> + its borrowed LlamaContext
 self_cell = { version = "1", optional = true }
 
