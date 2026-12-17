@@ -25,6 +25,12 @@ impl<R: Read> Cursor<R> {
         Ok(())
     }
 
+    pub(super) fn u16(&mut self) -> Result<u16, String> {
+        let mut raw = [0u8; 2];
+        self.exact(&mut raw)?;
+        Ok(u16::from_le_bytes(raw))
+    }
+
     pub(super) fn u32(&mut self) -> Result<u32, String> {
         let mut raw = [0u8; 4];
         self.exact(&mut raw)?;

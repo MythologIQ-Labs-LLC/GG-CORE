@@ -13,13 +13,18 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::engine::error::InferenceError;
-use crate::engine::gguf::{load_gguf_model, GgufConfig};
+use crate::engine::gguf::load_gguf_model;
 use crate::engine::onnx::{load_onnx_from_manifest, plan_onnx_load, OnnxConfig};
 use crate::engine::Model;
 use crate::models::integrity::{
     check_identity_unchanged, custody_identity, verify_manifest_hash, FileIdentity,
 };
 use crate::models::manifest::{ModelArchitecture, ModelManifest};
+use crate::models::split_custody::{verify_companions, CompanionCustody};
+
+#[path = "backend_dispatch_gguf.rs"]
+mod gguf_settings;
+use gguf_settings::gguf_load_config;
 
 /// Selected model backend. A manifest declaring an unknown serving format
 /// MUST NOT downgrade into a different backend. Explicit GGUF manifests are
@@ -136,22 +141,6 @@ pub fn read_sibling_manifest(model_path: &Path) -> Result<Option<ModelManifest>,
     Ok(Some(manifest))
 }
 
-/// Map the already parsed daemon settings into actual model-load settings.
-/// `workers` = contexts the caller's path can run at once (thread policy,
-/// HOL plan Addendum A). Pure, so it is testable without a native fixture.
-fn gguf_load_config(env: &crate::config::GgufEnvConfig, workers: usize) -> GgufConfig {
-    GgufConfig {
-        n_ctx: env.n_ctx,
-        n_threads: crate::engine::gguf::threads::per_context_for_host(env.n_threads, workers),
-        n_gpu_layers: env.n_gpu_layers,
-        flash_attn: env.flash_attn,
-        moe_experts: env.moe_experts,
-        kv_type: env.kv_type,
-        prefix_cache: env.prefix_cache,
-        ..GgufConfig::default()
-    }
-}
-
 /// Resolve and validate the backend a model file selects without reading model bytes
 /// (sibling manifest, backend choice, unsupported/undescribed refusals). Shared by the
 /// loader and the non-disruptive cold-switch preflight so both apply identical rules.
@@ -222,6 +211,13 @@ pub fn load_model_dispatch_for_workers(
         BackendChoice::GgufDefault => Some(custody_identity(model_path)?),
         BackendChoice::Unsupported(_) => None,
     };
+    // Every other file of a split GGUF is pinned and hashed before the
+    // backend opens it by name; a single-file model has no companions.
+    let companions = match &choice {
+        BackendChoice::GgufManifest(m) => verify_companions(model_path, Some(m))?,
+        BackendChoice::GgufDefault => verify_companions(model_path, None)?,
+        _ => CompanionCustody::default(),
+    };
     let model = match choice {
         BackendChoice::Onnx(m) => load_onnx_from_manifest(&m, model_path, &OnnxConfig::default()),
         BackendChoice::GgufManifest(_) | BackendChoice::GgufDefault => {
@@ -238,6 +234,7 @@ pub fn load_model_dispatch_for_workers(
     if let Some(identity) = hashed {
         check_identity_unchanged(model_path, &identity)?;
     }
+    companions.recheck()?;
     Ok(model)
 }
 

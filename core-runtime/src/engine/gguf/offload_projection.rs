@@ -32,6 +32,8 @@ use super::offload_moe_policy::{is_expert_tensor, MoeExpertPlacement};
 
 #[path = "offload_gguf_dir.rs"]
 pub(crate) mod gguf_dir;
+#[path = "offload_gguf_split.rs"]
+pub(crate) mod gguf_split;
 
 use gguf_dir::TensorExtent;
 

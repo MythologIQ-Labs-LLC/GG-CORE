@@ -128,7 +128,9 @@ impl ModelLoader {
             return Err(LoadError::NotFound(path.to_path_buf()));
         }
 
-        let size = std::fs::metadata(path)?.len();
+        // Every file of a split GGUF counts toward the pre-load reservation.
+        let size = super::split_custody::logical_size(path)
+            .map_err(|e| LoadError::InvalidFormat(e.to_string()))?;
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())

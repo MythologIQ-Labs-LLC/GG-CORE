@@ -5,7 +5,10 @@
 //! `alignment - 1` padding) that needs no per-quantization size table.
 //! Nothing is mapped and no native code runs. Version 1, unknown or nested
 //! types, oversized counts/strings, non-UTF-8 names, duplicate names or
-//! offsets, unaligned or out-of-file offsets and split models all refuse.
+//! offsets and unaligned or out-of-file offsets all refuse. Split metadata
+//! (`split.no`, `split.count`, `split.tensors.count`) is read with its exact
+//! upstream types; [`read_tensor_extents`] still refuses a multi-file model,
+//! whose complete directory only `offload_gguf_split.rs` may assemble.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -15,6 +18,10 @@ use std::path::Path;
 #[path = "offload_gguf_cursor.rs"]
 mod cursor;
 use cursor::Cursor;
+#[path = "offload_gguf_split_meta.rs"]
+mod split_meta;
+pub(crate) use split_meta::SplitMeta;
+use split_meta::{single_file, SplitFields};
 
 const MAGIC: [u8; 4] = *b"GGUF";
 const MAX_TENSORS: u64 = 1 << 20;
@@ -24,9 +31,9 @@ const MAX_STRING: u64 = 1 << 26;
 const MAX_DIMS: u32 = 4;
 const DEFAULT_ALIGNMENT: u64 = 32;
 const ALIGNMENT_KEY: &str = "general.alignment";
-/// llama.cpp loads the other shards of a split model; one file's directory
-/// would under-count, so split models are refused.
+#[cfg(test)]
 const SPLIT_KEY: &str = "split.count";
+#[cfg(test)]
 const TYPE_U16: u32 = 2;
 const TYPE_U32: u32 = 4;
 const TYPE_STRING: u32 = 8;
@@ -39,32 +46,49 @@ pub(crate) struct TensorExtent {
     pub bytes: u64,
 }
 
-/// Upper-bound tensor extents of the GGUF file at `path`.
+/// Upper-bound tensor extents of a single-file GGUF at `path`.
 pub(crate) fn read_tensor_extents(path: &Path) -> Result<Vec<TensorExtent>, String> {
+    let (split, extents) = read_file(path)?;
+    single_file(split)?;
+    Ok(extents)
+}
+
+/// Split metadata and this file's own extents, without the single-file rule.
+pub(crate) fn read_file(path: &Path) -> Result<(SplitMeta, Vec<TensorExtent>), String> {
     let file = File::open(path).map_err(|e| format!("GGUF open failed: {e}"))?;
     let len = file
         .metadata()
         .map_err(|e| format!("GGUF stat failed: {e}"))?
         .len();
-    parse(BufReader::new(file), len)
+    parse_file(BufReader::new(file), len)
 }
 
-/// Parse a GGUF stream of `file_len` bytes (testable without a file).
+/// Parse a single-file GGUF stream of `file_len` bytes (testable without a file).
 pub(crate) fn parse<R: Read>(reader: R, file_len: u64) -> Result<Vec<TensorExtent>, String> {
+    let (split, extents) = parse_file(reader, file_len)?;
+    single_file(split)?;
+    Ok(extents)
+}
+
+/// Parse one GGUF stream: its split metadata and its own tensor extents.
+pub(crate) fn parse_file<R: Read>(
+    reader: R,
+    file_len: u64,
+) -> Result<(SplitMeta, Vec<TensorExtent>), String> {
     let mut cursor = Cursor {
         inner: reader,
         pos: 0,
         len: file_len,
     };
     let (n_tensors, n_kv) = header(&mut cursor)?;
-    let alignment = skip_metadata(&mut cursor, n_kv)?;
+    let (alignment, split) = skip_metadata(&mut cursor, n_kv)?;
     let infos = tensor_infos(&mut cursor, n_tensors, alignment)?;
     let data_start = cursor
         .pos
         .checked_next_multiple_of(alignment)
         .filter(|start| *start <= file_len)
         .ok_or("GGUF tensor data section starts past the end of the file")?;
-    extents(infos, file_len - data_start)
+    Ok((split, extents(infos, file_len - data_start)?))
 }
 
 fn header<R: Read>(cursor: &mut Cursor<R>) -> Result<(u64, u64), String> {
@@ -85,14 +109,15 @@ fn header<R: Read>(cursor: &mut Cursor<R>) -> Result<(u64, u64), String> {
     Ok((n_tensors, n_kv))
 }
 
-/// Skip every metadata value; return the (validated) tensor alignment.
-fn skip_metadata<R: Read>(cursor: &mut Cursor<R>, n_kv: u64) -> Result<u64, String> {
+/// Skip every metadata value; return the (validated) tensor alignment and
+/// the split metadata (each key at most once, with its exact type).
+fn skip_metadata<R: Read>(cursor: &mut Cursor<R>, n_kv: u64) -> Result<(u64, SplitMeta), String> {
     let mut alignment = None;
+    let mut split = SplitFields::default();
     for _ in 0..n_kv {
         let key = cursor.string(MAX_NAME)?;
         let value_type = cursor.u32()?;
-        if key == SPLIT_KEY {
-            refuse_split(cursor, value_type)?;
+        if split.take(cursor, &key, value_type)? {
             continue;
         }
         if key != ALIGNMENT_KEY {
@@ -106,19 +131,7 @@ fn skip_metadata<R: Read>(cursor: &mut Cursor<R>, n_kv: u64) -> Result<u64, Stri
         }
         alignment = valid;
     }
-    Ok(alignment.unwrap_or(DEFAULT_ALIGNMENT))
-}
-
-/// Accept only `split.count == 1` (a single-shard file).
-fn refuse_split<R: Read>(cursor: &mut Cursor<R>, value_type: u32) -> Result<(), String> {
-    let mut raw = [0u8; 2];
-    if value_type == TYPE_U16 {
-        cursor.exact(&mut raw)?;
-    }
-    if u16::from_le_bytes(raw) != 1 {
-        return Err("split GGUF models are not projected; refusing".into());
-    }
-    Ok(())
+    Ok((alignment.unwrap_or(DEFAULT_ALIGNMENT), split.finish()?))
 }
 
 /// Fixed byte width of a scalar GGUF value type.
@@ -207,4 +220,4 @@ fn extents(mut infos: Vec<(String, u64)>, data_len: u64) -> Result<Vec<TensorExt
 
 #[cfg(test)]
 #[path = "offload_gguf_dir_tests.rs"]
-mod tests;
+pub(crate) mod tests;

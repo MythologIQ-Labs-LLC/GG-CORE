@@ -49,6 +49,11 @@ pub struct FileIdentity {
 }
 
 impl FileIdentity {
+    /// Size of the file when its identity was captured.
+    pub fn len(&self) -> u64 {
+        self.len
+    }
+
     /// Identity of an open handle.
     fn of_open(file: &File) -> Result<Self, InferenceError> {
         let md = file

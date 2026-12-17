@@ -21,6 +21,7 @@ fn onnx_manifest(caps: Vec<ModelCapability>, labels: Option<Vec<String>>) -> Mod
         architecture: ModelArchitecture::Onnx,
         license: "MIT".into(),
         labels,
+        shards: Vec::new(),
     }
 }
 

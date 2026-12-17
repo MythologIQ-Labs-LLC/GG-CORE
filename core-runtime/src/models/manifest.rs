@@ -32,6 +32,23 @@ pub struct ModelManifest {
     /// `None`/absent for non-classifier models.
     #[serde(default)]
     pub labels: Option<Vec<String>>,
+    /// The other files of a split GGUF model, in order (`<name>-00002-of-N.gguf`
+    /// onward). The top-level `sha256`/`size_bytes` describe the first file.
+    /// Empty for a single-file model; see `split_custody.rs`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shards: Vec<ShardManifest>,
+}
+
+/// Digest and size of one additional file of a split GGUF model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShardManifest {
+    /// Bare file name in the first file's directory (no path separators).
+    pub file: String,
+    /// SHA-256 of the file.
+    pub sha256: String,
+    /// Size in bytes on disk.
+    pub size_bytes: u64,
 }
 
 /// What a model can do.
@@ -77,9 +94,14 @@ impl ModelManifest {
                 "model_id cannot be empty".into(),
             ));
         }
-        if self.sha256.len() != 64 || !self.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        if !is_sha256_hex(&self.sha256) {
             return Err(InferenceError::ModelError(
                 "sha256 must be 64 hex characters".into(),
+            ));
+        }
+        if !self.shards.iter().all(ShardManifest::is_well_formed) {
+            return Err(InferenceError::ModelError(
+                "each shard needs a bare .gguf file name, 64 hex sha256 and nonzero size".into(),
             ));
         }
         if self.capabilities.is_empty() {
@@ -90,8 +112,29 @@ impl ModelManifest {
         Ok(())
     }
 
+    /// Total bytes of every file the manifest pins, or `None` on overflow.
+    pub fn total_size_bytes(&self) -> Option<u64> {
+        self.shards
+            .iter()
+            .try_fold(self.size_bytes, |total, shard| total.checked_add(shard.size_bytes))
+    }
+
     /// Check if this model supports a specific capability.
     pub fn has_capability(&self, cap: ModelCapability) -> bool {
         self.capabilities.contains(&cap)
     }
+}
+
+impl ShardManifest {
+    fn is_well_formed(&self) -> bool {
+        let bare = !self.file.is_empty()
+            && !self.file.contains(['/', '\\', ':'])
+            && self.file != ".."
+            && self.file.ends_with(".gguf");
+        bare && self.size_bytes > 0 && is_sha256_hex(&self.sha256)
+    }
+}
+
+fn is_sha256_hex(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }

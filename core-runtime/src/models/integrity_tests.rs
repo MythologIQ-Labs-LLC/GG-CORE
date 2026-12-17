@@ -17,6 +17,7 @@ fn manifest_with(sha256: &str) -> ModelManifest {
         architecture: ModelArchitecture::Gguf,
         license: "Apache-2.0".into(),
         labels: None,
+        shards: Vec::new(),
     }
 }
 

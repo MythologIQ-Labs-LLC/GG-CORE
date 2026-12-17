@@ -4,7 +4,8 @@
 //! 1. A `no_alloc` llama.cpp load with the *same* device binding, layer
 //!    count and MoE override reads the model metadata (layer count and the
 //!    context working-memory dimensions) without allocating tensor data.
-//! 2. The file's tensor directory gives upper-bound byte extents.
+//! 2. The tensor directories of every file of the model (all files of a
+//!    split GGUF, `offload_gguf_split.rs`) give upper-bound byte extents.
 //! 3. `offload_projection` applies llama.cpp's layer placement rule.
 //! 4. Project the explicit layer split; each device must fit its projected
 //!    weights plus the full staging and context allowance under the reserve.
@@ -19,7 +20,7 @@ use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::model::LlamaModel;
 
 use super::super::offload_projection::{
-    context_with_staging, device_demand, gguf_dir, project, project_split_demand, Placement,
+    context_with_staging, device_demand, gguf_split, project, project_split_demand, Placement,
 };
 use super::super::GgufConfig;
 use super::devices::DeviceBinding;
@@ -39,7 +40,7 @@ pub(super) fn preflight_weights(
     binding: &DeviceBinding,
 ) -> Result<usize, InferenceError> {
     let (n_layer, context_bytes, split_eligible) = probe_metadata(backend, path, config, binding)?;
-    let tensors = gguf_dir::read_tensor_extents(path).map_err(refused)?;
+    let tensors = gguf_split::read_model_extents(path).map_err(refused)?;
     let placement = Placement {
         n_layer,
         n_gpu_layers: config.n_gpu_layers,

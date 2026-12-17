@@ -27,6 +27,7 @@ pub mod selection_live_evidence;
 pub(crate) mod selection_trace;
 pub mod selection_workload;
 pub mod smart_loader;
+pub mod split_custody;
 mod smart_loader_ops;
 pub mod smart_loader_types;
 #[cfg(feature = "advanced")]
@@ -66,7 +67,7 @@ pub use drain::{DrainError, FlightGuard, FlightTracker};
 pub use history::{VersionHistory, VersionHistoryEntry, VersionSource};
 pub use lifecycle::{LifecycleError, ModelLifecycle, MAX_RELEASE_WAIT};
 pub use loader::{LoadError, MappedModel, ModelLoader, ModelMetadata, ModelPath};
-pub use manifest::{ModelArchitecture, ModelCapability, ModelManifest};
+pub use manifest::{ModelArchitecture, ModelCapability, ModelManifest, ShardManifest};
 pub use model_ops::{
     load_model_from_path, load_model_from_path_for_workers, load_model_operated, prepare_model,
     prepare_model_admitted, prepare_model_admitted_for_workers, prepare_model_with_spec,

@@ -16,6 +16,7 @@ fn create_test_manifest(sha256: &str) -> ModelManifest {
         architecture: ModelArchitecture::Onnx,
         license: "MIT".to_string(),
         labels: None,
+        shards: Vec::new(),
     }
 }
 
