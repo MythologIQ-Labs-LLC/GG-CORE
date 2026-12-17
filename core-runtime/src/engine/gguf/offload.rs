@@ -97,7 +97,7 @@ pub(super) fn load_weights(
     )?;
     let model = LlamaModel::load_from_file(backend, path, &params)
         .map_err(|e| InferenceError::ModelError(format!("load: {e}")))?;
-    let (shape, mut bytes) = moe::context_for(&model, config);
+    let (shape, mut bytes) = moe::context_for(&model, path, config);
     if shape.gpu_offload {
         // Carry the same staging allowance into every prepared/refill slot.
         // The shared working-memory estimate also reserves these bytes

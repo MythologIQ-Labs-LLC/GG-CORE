@@ -97,7 +97,7 @@ fn probe_metadata(
     .with_no_alloc(true);
     let probe = LlamaModel::load_from_file(backend, path, &params)
         .map_err(|e| refused(format!("no_alloc metadata probe failed: {e}")))?;
-    let (_, context_bytes) = super::moe::context_for(&probe, config);
+    let (_, context_bytes) = super::moe::context_for(&probe, path, config);
     let n_layer = probe.n_layer();
     let arch = probe.meta_val_str("general.architecture").ok();
     let total = arch.as_ref().and_then(|arch| {

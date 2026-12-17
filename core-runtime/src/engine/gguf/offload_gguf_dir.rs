@@ -24,6 +24,9 @@ mod split_meta;
 use split_meta::single_file;
 use split_meta::SplitFields;
 pub(crate) use split_meta::{read_split_meta, SplitMeta};
+#[path = "offload_gguf_arrays.rs"]
+mod arrays;
+pub(crate) use arrays::read_arrays;
 
 const MAGIC: [u8; 4] = *b"GGUF";
 const MAX_TENSORS: u64 = 1 << 20;

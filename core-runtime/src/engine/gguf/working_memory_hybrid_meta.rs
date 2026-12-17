@@ -6,6 +6,14 @@
 /// Architectures whose memory layout the hybrid bound models.
 pub const HYBRID_ARCHES: [&str; 1] = ["qwen4exp"];
 
+/// Array keys (under `{arch}.`) the bound reads. llama.cpp exposes no array
+/// metadata through `meta_val_str`, so callers read these from the file.
+pub const HYBRID_ARRAY_KEYS: [&str; 3] = [
+    "attention.compress_ratios",
+    "attention.recurrent_layers",
+    "ple.layers",
+];
+
 /// Dimensions of a hybrid attention + recurrent + QSA-indexer model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HybridDims {

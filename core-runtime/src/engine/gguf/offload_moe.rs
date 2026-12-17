@@ -9,15 +9,23 @@
 //! `3 * n_expert_used * n_ff_exp` (gate, up and their product per selected
 //! expert) `+ n_expert_used * n_embd` (expert outputs) `+ n_expert` (router
 //! logits) `+ 3 * n_shared * n_ff_shexp` (shared experts). KV and score
-//! terms are unchanged. Recurrent/hybrid models, per-layer arrays and any
-//! malformed or missing expert metadata still refuse.
+//! terms are unchanged. Recurrent/hybrid models (outside the hybrid
+//! allowlist), per-layer arrays (read from the file, since llama.cpp's
+//! metadata strings omit arrays) and any malformed or missing expert
+//! metadata still refuse.
+
+use std::collections::HashMap;
+use std::path::Path;
 
 use llama_cpp_2::model::LlamaModel;
 
+use super::super::offload_projection::gguf_dir::read_arrays;
 use super::super::working_memory::{
     model_dims, shape_for_config, working_memory_estimate, ContextShape, ModelDims,
 };
-use super::super::working_memory_hybrid::{hybrid_dims, hybrid_estimate, HYBRID_ARCHES};
+use super::super::working_memory_hybrid::{
+    hybrid_dims, hybrid_estimate, HYBRID_ARCHES, HYBRID_ARRAY_KEYS,
+};
 use super::super::{GgufConfig, MoeExpertPlacement};
 
 const DENSE_KEYS: [&str; 5] = [
@@ -36,7 +44,11 @@ const MOE_KEYS: [&str; 5] = [
 ];
 
 /// The context shape for this load and its per-request estimate.
-pub(super) fn context_for(model: &LlamaModel, config: &GgufConfig) -> (ContextShape, usize) {
+pub(super) fn context_for(
+    model: &LlamaModel,
+    path: &Path,
+    config: &GgufConfig,
+) -> (ContextShape, usize) {
     // One shape for params and estimate: n_ctx, GPU offload, flash policy
     // (the estimate keeps the non-flash score bound whatever the policy),
     // KV cache type and the prefix-reuse policy.
@@ -44,27 +56,56 @@ pub(super) fn context_for(model: &LlamaModel, config: &GgufConfig) -> (ContextSh
     if bytes != usize::MAX || config.moe_experts != MoeExpertPlacement::Cpu {
         return (shape, bytes);
     }
-    let bytes = moe_estimate(model, &shape).or_else(|| hybrid_moe_estimate(model, &shape));
+    let bytes =
+        moe_estimate(model, path, &shape).or_else(|| hybrid_moe_estimate(model, path, &shape));
     (shape, bytes.unwrap_or(usize::MAX))
 }
 
 /// The hybrid attention + recurrent + QSA bound for an allowlisted
 /// architecture (`working_memory_hybrid.rs`), with the same MoE rows.
-fn hybrid_moe_estimate(model: &LlamaModel, shape: &ContextShape) -> Option<usize> {
+/// Array metadata comes from the file itself (`offload_gguf_arrays.rs`):
+/// llama.cpp's string map holds no arrays. Any read failure refuses.
+fn hybrid_moe_estimate(model: &LlamaModel, path: &Path, shape: &ContextShape) -> Option<usize> {
     let arch = model.meta_val_str("general.architecture").ok()?;
     if !HYBRID_ARCHES.contains(&arch.as_str()) || !model.is_hybrid() {
         return None;
     }
+    let arrays = scalar_only(path, &arch, &MOE_KEYS, &HYBRID_ARRAY_KEYS)?;
     let meta = Meta { model, arch };
     // Per-layer expert arrays would fall back to a smaller dense width.
     if MOE_KEYS.iter().any(|k| meta.malformed(k)) {
         return None;
     }
     let n_vocab = u64::try_from(model.n_vocab()).ok()?;
-    let dims = hybrid_dims(&|key: &str| meta.raw(key), n_vocab)?;
+    let raw = |key: &str| {
+        let full = format!("{}.{key}", meta.arch);
+        meta.raw(key).or_else(|| arrays.get(&full).cloned())
+    };
+    let dims = hybrid_dims(&raw, n_vocab)?;
     let moe = moe_shape(|key| meta.scalar(key))?;
     let bytes = hybrid_estimate(&dims, moe.rows(dims.n_embd)?, shape);
     (bytes != usize::MAX).then_some(bytes)
+}
+
+/// The `wanted` arrays of the file at `path`, or `None` when the file cannot
+/// be read or any `scalars` key is an array. llama.cpp's string map holds no
+/// arrays, so `Meta::malformed` alone cannot see a per-layer array.
+fn scalar_only(
+    path: &Path,
+    arch: &str,
+    scalars: &[&str],
+    wanted: &[&str],
+) -> Option<HashMap<String, String>> {
+    let keys: Vec<String> = scalars
+        .iter()
+        .chain(wanted)
+        .map(|k| format!("{arch}.{k}"))
+        .collect();
+    let arrays = read_arrays(path, &keys).ok()?;
+    let per_layer = scalars
+        .iter()
+        .any(|k| arrays.contains_key(&format!("{arch}.{k}")));
+    (!per_layer).then_some(arrays)
 }
 
 /// `{arch}.{key}` metadata reader.
@@ -132,8 +173,10 @@ pub(super) fn moe_shape(scalar: impl Fn(&str) -> Option<u64>) -> Option<MoeShape
     })
 }
 
-fn moe_estimate(model: &LlamaModel, shape: &ContextShape) -> Option<usize> {
+fn moe_estimate(model: &LlamaModel, path: &Path, shape: &ContextShape) -> Option<usize> {
     let arch = model.meta_val_str("general.architecture").ok()?;
+    let both: Vec<&str> = DENSE_KEYS.iter().chain(&MOE_KEYS).copied().collect();
+    scalar_only(path, &arch, &both, &[])?;
     let meta = Meta { model, arch };
     let malformed = DENSE_KEYS
         .iter()
@@ -153,67 +196,6 @@ fn moe_estimate(model: &LlamaModel, shape: &ContextShape) -> Option<usize> {
     let bytes = working_memory_estimate(&dims, shape);
     (bytes != usize::MAX).then_some(bytes)
 }
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn lookup<'a>(pairs: &'a [(&'a str, u64)]) -> impl Fn(&str) -> Option<u64> + 'a {
-        move |key: &str| pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
-    }
-
-    #[test]
-    fn mixtral_style_metadata_falls_back_to_the_dense_ffn_width() {
-        let shape = moe_shape(lookup(&[
-            ("expert_count", 8),
-            ("expert_used_count", 2),
-            ("feed_forward_length", 14336),
-        ]))
-        .expect("valid MoE metadata");
-        assert_eq!(shape.n_ff_exp, 14336);
-        assert_eq!((shape.n_shared, shape.n_ff_shexp), (0, 0));
-        assert_eq!(shape.rows(4096), Some(3 * 2 * 14336 + 2 * 4096 + 8));
-    }
-
-    #[test]
-    fn shared_experts_and_explicit_expert_width_are_counted() {
-        let shape = moe_shape(lookup(&[
-            ("expert_count", 64),
-            ("expert_used_count", 6),
-            ("expert_feed_forward_length", 1408),
-            ("expert_shared_feed_forward_length", 2816),
-            ("feed_forward_length", 10944),
-        ]))
-        .unwrap();
-        assert_eq!(shape.n_shared, 1);
-        assert_eq!(
-            shape.rows(2048),
-            Some(3 * 6 * 1408 + 6 * 2048 + 64 + 3 * 2816)
-        );
-    }
-
-    #[test]
-    fn missing_or_inconsistent_expert_metadata_refuses() {
-        for pairs in [
-            &[("expert_used_count", 2), ("feed_forward_length", 8)][..],
-            &[("expert_count", 0), ("expert_used_count", 0)][..],
-            &[("expert_count", 4), ("expert_used_count", 5)][..],
-            &[("expert_count", 4), ("expert_used_count", 0)][..],
-            &[("expert_count", 4), ("expert_used_count", 2)][..],
-        ] {
-            assert_eq!(moe_shape(lookup(pairs)), None, "{pairs:?}");
-        }
-    }
-
-    #[test]
-    fn row_arithmetic_overflow_refuses() {
-        let shape = MoeShape {
-            n_expert: 1,
-            n_used: u64::MAX,
-            n_ff_exp: 2,
-            n_ff_shexp: 0,
-            n_shared: 0,
-        };
-        assert_eq!(shape.rows(1), None);
-    }
-}
+#[path = "offload_moe_tests.rs"]
+mod tests;

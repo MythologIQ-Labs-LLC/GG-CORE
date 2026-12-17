@@ -21,7 +21,9 @@
 //! other shape, or metadata `hybrid_dims` rejects, is `usize::MAX`.
 
 use super::working_memory::{ContextShape, KvCacheKind};
-pub use super::working_memory_hybrid_meta::{hybrid_dims, HybridDims, MetaSource, HYBRID_ARCHES};
+pub use super::working_memory_hybrid_meta::{
+    hybrid_dims, HybridDims, MetaSource, HYBRID_ARCHES, HYBRID_ARRAY_KEYS,
+};
 
 const F32: u64 = 4;
 const F16: u64 = 2;
