@@ -65,3 +65,35 @@ class AcceptanceTests(unittest.TestCase):
                 check([model], 1, limit, used)
         check([model], 1)
         check([model], 1, 4096, 100)
+
+
+class ProcessTelemetryTests(unittest.TestCase):
+    def test_windows_sample_and_interval(self):
+        result = subprocess.CompletedProcess([], 0, "123,10000000,3145728,15,4\r\n", "")
+        with patch.object(steps.subprocess, "run", return_value=result), \
+                patch.object(steps.time, "monotonic_ns", return_value=2_000_000_000):
+            sample = steps.process_sample(42)
+        prior = (42, 123, 0, 0, 1, 4, 1_000_000_000)
+        values = steps.process_metrics(prior, sample)
+        self.assertEqual(values["daemon_working_set_mib"], 3)
+        self.assertEqual(values["daemon_threads"], 15)
+        self.assertEqual(values["daemon_cpu_percent"], 25)
+        self.assertEqual(values["daemon_cpu_seconds"], 1)
+        self.assertEqual(values["sample_interval_s"], 1)
+
+    def test_restart_invalid_interval_or_missing_sample_is_unknown(self):
+        sample = (42, 123, 10, 0, 1, 4, 2000)
+        for prior in [None, sample, (42, 124, 0, 0, 1, 4, 1000),
+                      (41, 123, 0, 0, 1, 4, 1000), (42, 123, 11, 0, 1, 4, 1000),
+                      (42, 123, 0, 0, 1, 2, 1000), (42, 123, 0, 0, 1, 4, 1999)]:
+            self.assertIsNone(steps.process_metrics(prior, sample)["daemon_cpu_percent"])
+        self.assertTrue(all(v is None for v in steps.process_metrics(sample, None).values()))
+
+    def test_failed_probe_does_not_mask_journey_result(self):
+        for response in [subprocess.CompletedProcess([], 1, "", "denied"),
+                         subprocess.CompletedProcess([], 0, "x", ""),
+                         subprocess.CompletedProcess([], 0, "1,2,3,4,0", "")]:
+            with patch.object(steps.subprocess, "run", return_value=response):
+                self.assertIsNone(steps.process_sample(42))
+        with patch.object(steps.subprocess, "run", side_effect=subprocess.TimeoutExpired([], 30)):
+            self.assertIsNone(steps.process_sample(42))
