@@ -21,24 +21,21 @@ pub(crate) struct Replay {
 impl Replay {
     /// The chain in the state the plain decoder has before sampling the
     /// token after `context`: `accept_many(prompt)`, then every generated
-    /// token accepted twice (`sample` accepts, then an explicit `accept`).
+    /// token accepted once (`sample` accepts it).
     pub(super) fn chain(&self, inner: &LlamaBackendInner, context: &[LlamaToken]) -> LlamaSampler {
         let mut s = build_sampler(&self.config, inner.model.n_vocab());
         let split = self.prompt_len.min(context.len());
         s.accept_many(context[..split].iter().copied());
         for &t in &context[split..] {
             s.accept(t);
-            s.accept(t);
         }
         s
     }
 }
 
-/// Sample at `idx` and accept the result again, as the plain decoder does.
+/// Sample at `idx`; `sample` accepts the result, as in the plain decoder.
 pub(super) fn next(s: &mut LlamaSampler, ctx: &LlamaContext<'_>, idx: i32) -> LlamaToken {
-    let tok = s.sample(ctx, idx);
-    s.accept(tok);
-    tok
+    s.sample(ctx, idx)
 }
 
 /// First divergence of `draft` from the sampler; `first` was sampled from

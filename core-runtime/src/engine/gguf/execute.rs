@@ -93,8 +93,7 @@ impl LlamaBackendInner {
                 output_open = false;
                 break;
             }
-            let tok = sampler.sample(ctx, -1);
-            sampler.accept(tok);
+            let tok = sampler.sample(ctx, -1); // also accepts it (#289)
             if !self.emit_token(sender, sanitizer.as_deref_mut(), tok, &mut acc)? {
                 output_open = false;
                 break;
@@ -217,8 +216,7 @@ impl LlamaBackendInner {
             if stopped(is_cancelled, Phase::Decode, offset, 0) {
                 return Ok((out, FinishReason::Cancelled));
             }
-            let tok = sampler.sample(ctx, -1);
-            sampler.accept(tok);
+            let tok = sampler.sample(ctx, -1); // also accepts it (#289)
             if self.model.vocab().is_eog(tok) {
                 return Ok((out, FinishReason::Stop));
             }

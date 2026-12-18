@@ -31,8 +31,7 @@ impl LlamaBackendInner {
         let limit = count.min(ctx.n_ctx() as usize - tokens.len());
         for offset in 0..limit {
             let pos = start_pos + offset as i32;
-            let tok = sampler.sample(&ctx, -1);
-            sampler.accept(tok);
+            let tok = sampler.sample(&ctx, -1); // accepts the token
             if self.model.vocab().is_eog(tok) {
                 break;
             }
@@ -107,8 +106,7 @@ impl LlamaBackendInner {
         let mut sampler = build_sampler(&InferenceConfig::default(), self.model.n_vocab());
         for (i, &draft_tok) in draft.iter().enumerate() {
             // A logit index is relative to this batch, not the absolute KV position.
-            let predicted = sampler.sample(&ctx, i as i32);
-            sampler.accept(predicted);
+            let predicted = sampler.sample(&ctx, i as i32); // accepts the token
             if predicted.0 as u32 != draft_tok {
                 return Ok(VerifyResult::diverge_at(i, predicted.0 as u32));
             }
