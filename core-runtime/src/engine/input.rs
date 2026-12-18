@@ -88,8 +88,7 @@ pub fn validate_batch_len(len: usize) -> Result<(), InferenceError> {
     }
     if len > MAX_BATCH_SIZE {
         return Err(InferenceError::InputValidation(format!(
-            "batch exceeds maximum size: {} > {}",
-            len, MAX_BATCH_SIZE
+            "batch exceeds maximum size: {len} > {MAX_BATCH_SIZE}"
         )));
     }
     Ok(())
