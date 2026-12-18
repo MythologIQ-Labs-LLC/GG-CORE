@@ -7,7 +7,11 @@ if ($Context -notin 8192, 16384, 32768) { throw 'Context must be 8192, 16384 or 
 Set-GgClientEnv
 (Get-GgDaemonEnv -Context $Context).GetEnumerator() | ForEach-Object { Set-Item "env:$($_.Key)" $_.Value }
 Push-Location $BinDir
+# Windows PowerShell 5.1 turns a native program's stderr into errors; the
+# daemon logs to stderr, so do not stop on it.
+$ErrorActionPreference = 'Continue'
 try {
-    $args = @('serve', '--model', "models/qwen4/$FirstFile", '--model-id', 'qwen4')
-    if ($LogFile) { & .\gg-core-cli.exe @args *>> $LogFile } else { & .\gg-core-cli.exe @args }
+    $serveArgs = @('serve', '--model', "models/qwen4/$FirstFile", '--model-id', 'qwen4')
+    if ($LogFile) { & .\gg-core-cli.exe @serveArgs 2>&1 | ForEach-Object { "$_" } | Add-Content $LogFile }
+    else { & .\gg-core-cli.exe @serveArgs }
 } finally { Pop-Location }

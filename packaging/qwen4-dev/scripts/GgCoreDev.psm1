@@ -23,7 +23,7 @@ function Initialize-GgToken {
         icacls $StateDir /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F" | Out-Null
     }
     if (-not (Test-Path $TokenFile)) {
-        $bytes = [byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+        $bytes = New-Object byte[] 32; $rng = [Security.Cryptography.RandomNumberGenerator]::Create(); $rng.GetBytes($bytes); $rng.Dispose()
         [BitConverter]::ToString($bytes).Replace('-', '').ToLower() | Set-Content $TokenFile -NoNewline -Encoding ascii
     }
 }
