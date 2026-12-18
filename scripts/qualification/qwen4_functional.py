@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from journey_cli import JourneyError
-from qwen4_steps import Run, gpu_used_mib
+from qwen4_steps import RECLAIM_SLACK_MIB, Run
 from standalone_journey import client_env
 
 STEP_ERRORS = (JourneyError, ValueError, KeyError, OSError, subprocess.SubprocessError)
@@ -81,20 +81,26 @@ def main(argv=None):
     with tempfile.TemporaryDirectory(prefix="ggqwen4-") as temp:
         env = dict(client_env(temp), GGQ_TEMP=temp)
         run = Run(a.binary.resolve(), a.model, "qwen4", env_d, env, a.daemon_log)
-        run.r["memory"]["before_serve"] = {"gpu_used_mib": gpu_used_mib()}
+        run.r["memory"]["before_serve"] = {"gpu_used_mib": run.gpu.window("before_serve")}
         steps = steps_for(run, a.n_ctx)
         try:
             run_steps(run, steps, receipt)
         finally:
-            run.stop()
+            try:
+                run.stop()
+            except STEP_ERRORS as exc:
+                run.r["shutdown_error"] = type(exc).__name__
             time.sleep(5)
-            run.r["memory"]["after_stop"] = {"gpu_used_mib": gpu_used_mib()}
+            run.r["memory"]["after_stop"] = {"gpu_used_mib": run.gpu.window("after_stop")}
+    reclaimed = run.gpu.verdict(run.r.get("shutdowns", []), RECLAIM_SLACK_MIB)
     receipt.update(run.r)
     receipt["load_phases"] = load_phases(a.daemon_log)
     passed = [v == "PASS" for v in receipt["steps"].values()]
-    receipt["verdict"] = "PASS" if len(passed) == len(steps) and all(passed) else "FAIL"
+    ok = len(passed) == len(steps) and all(passed) and reclaimed and "shutdown_error" not in receipt
+    receipt["verdict"] = "PASS" if ok else "FAIL"
     a.receipt.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"verdict": receipt["verdict"], "steps": receipt["steps"]}, indent=2))
+    print(json.dumps({"verdict": receipt["verdict"], "steps": receipt["steps"],
+                      "gpu_failures": run.gpu.report["failures"]}, indent=2))
     return 0 if receipt["verdict"] == "PASS" else 1
 
 

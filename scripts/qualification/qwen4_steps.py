@@ -12,8 +12,9 @@ import time
 from pathlib import Path
 
 import journey_cli as cli
+from qwen4_gpu import DeviceMemory
 from journey_cli import JourneyError
-from qwen4_process import gpu_used_mib, process_metrics, process_sample  # noqa: F401
+from qwen4_process import process_metrics, process_sample
 
 PROMPT = ("Explain in three short paragraphs why a local inference runtime should "
           "refuse to load a model whose files it cannot verify.")
@@ -65,11 +66,12 @@ class Run:
         self.daemon_env, self.env, self.log = daemon_env, env, log
         self.previous_sample = None
         self.daemon, self.r, self.requests = None, {"memory": {}, "loads": []}, 0
+        self.gpu = DeviceMemory(self.r)
 
     def sample(self, label):
         pid = self.daemon.pid if self.daemon and self.daemon.poll() is None else None
         current = process_sample(pid)
-        self.r["memory"][label] = {"gpu_used_mib": gpu_used_mib(),
+        self.r["memory"][label] = {"gpu_used_mib": self.gpu.sample(label),
                                    **process_metrics(self.previous_sample, current)}
         self.previous_sample = current
 
@@ -203,7 +205,7 @@ class Run:
         time.sleep(5)
         self.r["listed_after_unload"] = sorted(cli.list_models(self.binary, self.env))
         before = self.r["memory"]["before_serve"]["gpu_used_mib"]
-        after = gpu_used_mib()
+        after = self.gpu.window("unload")
         self.r["gpu_held_after_unload_mib"] = after - before if None not in (after, before) else None
         if out.returncode != 0 or self.r["listed_after_unload"]:
             raise JourneyError("unload-failed")
@@ -213,7 +215,7 @@ class Run:
     def restart(self):
         self.stop()
         time.sleep(5)
-        self.r["memory"]["between_daemons"] = {"gpu_used_mib": gpu_used_mib()}
+        self.r["memory"]["between_daemons"] = {"gpu_used_mib": self.gpu.window("between_daemons")}
         self.serve()
         reply = require_text(self.ask(["--prompt", "Say 'ready'."], 16), "no-inference-after-restart")
         self.r["after_restart"] = {k: reply.get(k) for k in ("completion_tokens", "finish_reason", "seconds")}
