@@ -45,7 +45,14 @@ Ctrl+C stops it:
 The first start creates a per-user auth token in `%USERPROFILE%\.gg-core-qwen4-dev`,
 which only your account can read. The daemon is ready when `.\scripts\gg.ps1 status` shows the
 model `ready`. Loading hashes both files first, then maps them; from an NVMe drive this took about 30 seconds on the reference workstation.
-`daemon.log` shows each phase as a `load-phase:` line.
+The launcher prints the active log path. If `daemon.log` exists, the new run
+gets a separate file such as `daemon.log.a1b2c3d4.log`. Look for `load-phase:`
+lines in the printed file. Omit `-LogFile` to watch startup in the terminal.
+
+If the client reports a missing token, check that the daemon started under the
+same Windows account. If it reports an invalid token, stop the daemon, move
+the damaged `auth-token` file aside within the private state folder and start
+the daemon again. Never paste the token into a terminal command or report.
 
 In a second PowerShell window, from the unpacked package directory, run
 

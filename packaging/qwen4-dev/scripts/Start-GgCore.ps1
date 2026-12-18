@@ -16,19 +16,24 @@ foreach ($key in @($settings.Keys) + @('CORE_AUTH_TOKEN','GG_CORE_SOCKET_PATH'))
 }
 $guard = [Threading.Mutex]::new($false, 'Local\GG-Core-Qwen4-Dev-Serve')
 $held = $false
+$writer = $null
 try {
     try { $held = $guard.WaitOne(0) }
     catch [Threading.AbandonedMutexException] { $held = $true }
     if (-not $held) { throw 'A package daemon is starting or running. Check gg.ps1 ready in a second window.' }
+    if (-not [IO.File]::Exists((Join-Path $BinDir 'gg-core-cli.exe'))) {
+        throw 'Package CLI missing. Verify the package.'
+    }
+    Initialize-GgToken
     Set-GgClientEnv
+    if ($LogFile) { $writer = Open-GgDaemonLog $LogFile }
     foreach ($key in $settings.Keys) { Set-Item "env:$key" $settings[$key] }
     Push-Location -LiteralPath $BinDir
     try {
-        if (-not [IO.File]::Exists((Join-Path $BinDir 'gg-core-cli.exe'))) { throw 'Package CLI missing. Verify the package.' }
         $serveArgs = @('serve', '--model', "models/qwen4/$FirstFile", '--model-id', 'qwen4')
         $ErrorActionPreference = 'Continue'
         $global:LASTEXITCODE = 1
-        if ($LogFile) { & .\gg-core-cli.exe @serveArgs 2>&1 | ForEach-Object { [IO.File]::AppendAllText($LogFile, "$_`r`n") } }
+        if ($LogFile) { & .\gg-core-cli.exe @serveArgs 2>&1 | ForEach-Object { $writer.WriteLine([string]$_) } }
         else { & .\gg-core-cli.exe @serveArgs }
         $code = $LASTEXITCODE
     } finally { Pop-Location }
@@ -36,6 +41,7 @@ try {
     if ($held) { $guard.ReleaseMutex() }
     $guard.Dispose()
     foreach ($key in $previous.Keys) { [Environment]::SetEnvironmentVariable($key, $previous[$key]) }
+    if ($null -ne $writer) { $writer.Dispose() }
 }
 if ($code -ne 0) { Write-Warning "Daemon exited ($code). Check the log, verify the package and retry Start-GgCore.ps1." }
 exit $code
