@@ -59,13 +59,20 @@ impl CounterFn for StoreHandle {
 
 impl StoreHandle {
     fn adjust_gauge(&self, delta: f64) {
-        let update = |bits: u64| Some((f64::from_bits(bits) + delta).to_bits());
-        let previous = self
-            .last
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, update)
-            .unwrap_or_else(|bits| bits);
-        self.store
-            .set_gauge(&self.name, f64::from_bits(previous) + delta);
+        let mut current = self.last.load(Ordering::Relaxed);
+        let next = loop {
+            let next = (f64::from_bits(current) + delta).to_bits();
+            match self.last.compare_exchange_weak(
+                current,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break next,
+                Err(seen) => current = seen,
+            }
+        };
+        self.store.set_gauge(&self.name, f64::from_bits(next));
     }
 }
 
