@@ -29,7 +29,7 @@ $prov = [ordered]@{
     signing        = [ordered]@{
         'gg-core-cli.exe' = (Get-AuthenticodeSignature $cli).SignerCertificate.Subject
         policy = 'local development signing exception approved by the owner 2026-12-17; not distributed'
-        cuda_dlls = 'NVIDIA signatures, unmodified'
+        cuda_dlls = 'unmodified NVIDIA CUDA 12.9 redistributables from the hash-verified installer; no embedded signature; pinned in SHA256SUMS'
     }
     model          = 'ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF@38e9fe264223145a2c0b52e77d569da0a1161e9f (not included)'
     functional_run = [ordered]@{

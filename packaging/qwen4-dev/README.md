@@ -23,7 +23,8 @@ and nothing in it changes the frozen v0.10.0-rc.1 or the v1.0.0 release gates.
 1. Unpack the zip to a folder on an NVMe drive, for example `C:\gg-core-qwen4-dev`.
 2. Verify the package: `.\scripts\Test-Package.ps1`. It checks every file
    against `SHA256SUMS`. It also checks the signatures: `gg-core-cli.exe`
-   must be signed by MythologIQ Labs, LLC and the CUDA DLLs by NVIDIA.
+   must be signed by MythologIQ Labs, LLC. NVIDIA ships the three CUDA runtime
+   DLLs without an embedded signature, so they are checked by hash only.
 3. Put the two model files in a folder and install them:
    `.\scripts\Install-Qwen4Model.ps1 -SourceDir C:\ggcore-models\qwen4`.
    The script checks each file's size and SHA-256 against the bundled
