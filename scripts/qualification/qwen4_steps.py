@@ -38,11 +38,43 @@ def gpu_used_mib():
     return int(out.stdout.split()[0]) if out.returncode == 0 and out.stdout.strip() else None
 
 
-def working_set_mib(pid):
-    out = subprocess.run(["powershell", "-NoProfile", "-Command",
-                          f"(Get-Process -Id {pid}).WorkingSet64"],
-                         capture_output=True, text=True, timeout=30, check=False)
-    return int(out.stdout.strip()) // (1 << 20) if out.returncode == 0 and out.stdout.strip() else None
+def process_sample(pid):
+    """Read one daemon's counters without logging process names or command lines."""
+    if type(pid) is not int or pid <= 0:
+        return None
+    command = (f"$ErrorActionPreference='Stop'; $p=Get-Process -Id {pid}; "
+               "$p.Refresh(); @($p.StartTime.ToUniversalTime().Ticks, "
+               "$p.TotalProcessorTime.Ticks, $p.WorkingSet64, $p.Threads.Count, "
+               "[Environment]::ProcessorCount) -join ','")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+                             capture_output=True, text=True, timeout=30, check=False)
+        if out.returncode:
+            return None
+        start, cpu, rss, threads, cores = map(int, out.stdout.strip().split(","))
+        if min(start, threads, cores) <= 0 or min(cpu, rss) < 0:
+            return None
+        return (pid, start, cpu, rss, threads, cores, time.monotonic_ns())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def process_metrics(previous, current):
+    """CPU is a wall-interval average normalized to visible logical processors."""
+    fields = dict.fromkeys(("daemon_working_set_mib", "daemon_threads",
+                            "daemon_cpu_seconds", "daemon_cpu_percent", "sample_interval_s"))
+    if current is None:
+        return fields
+    _, _, ticks, rss, threads, cores, now = current
+    fields.update(daemon_working_set_mib=rss // (1 << 20), daemon_threads=threads,
+                  daemon_cpu_seconds=ticks / 10_000_000)
+    if previous and current[:2] == previous[:2] and previous[5] == cores:
+        elapsed = now - previous[6]
+        delta = ticks - previous[2]
+        if elapsed > 0 and 0 <= delta * 100 <= elapsed * cores:
+            fields.update(sample_interval_s=elapsed / 1e9,
+                          daemon_cpu_percent=round(delta * 10000 / (elapsed * cores), 3))
+    return fields
 
 
 def infer_json(run, extra, max_tokens, template="qwen4-nothink", timeout=1800):
@@ -73,12 +105,15 @@ class Run:
     def __init__(self, binary, model_path, model_id, daemon_env, env, log):
         self.binary, self.path, self.id = binary, model_path, model_id
         self.daemon_env, self.env, self.log = daemon_env, env, log
+        self.previous_sample = None
         self.daemon, self.r, self.requests = None, {"memory": {}, "loads": []}, 0
 
     def sample(self, label):
         pid = self.daemon.pid if self.daemon and self.daemon.poll() is None else None
+        current = process_sample(pid)
         self.r["memory"][label] = {"gpu_used_mib": gpu_used_mib(),
-                                   "daemon_working_set_mib": working_set_mib(pid) if pid else None}
+                                   **process_metrics(self.previous_sample, current)}
+        self.previous_sample = current
 
     def ask(self, extra, max_tokens, **kw):
         self.requests += 1
