@@ -23,6 +23,13 @@ class PhaseTests(unittest.TestCase):
         r = delta(dict(uptime_secs=1, gguf_phase_totals=prior), self.after)
         self.assertEqual((r["decode_commits"], r["decode_host_ms"]), (4, 2))
 
+    def test_hybrid_model_without_kv_samples(self):
+        self.c.update(prefill_kv_samples_total=0, prefill_kv_span_total=0,
+                      prefill_context_positions_total=0)
+        r = delta({"uptime_secs": 0}, self.after)
+        self.assertIsNone(r["mean_kv_span_positions"])
+        self.assertEqual(r["prefill_tokens"], 80)
+
     def test_bad_samples(self):
         for bad in (dict(prefill_kv_samples_total=0), dict(prefill_kv_span_total=513),
                     dict(decode_commits_total=True), dict(decode_commits_total=1)):

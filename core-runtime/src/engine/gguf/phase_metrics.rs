@@ -18,6 +18,11 @@ fn span(first: i32, last: i32) -> Option<u64> {
     }
 }
 
+// A cache that holds every prompt position spans exactly the prompt.
+fn retains_prompt(width: u64, total: usize) -> bool {
+    width == total as u64
+}
+
 pub(super) fn prefilled(ctx: &LlamaContext<'_>, elapsed: Duration, total: usize, reused: usize) {
     let Some(fresh) = total.checked_sub(reused) else {
         return;
@@ -27,7 +32,9 @@ pub(super) fn prefilled(ctx: &LlamaContext<'_>, elapsed: Duration, total: usize,
     metrics::counter!("core_gguf_prefill_ns_total").increment(nanos(elapsed));
     let first = ctx.kv_cache_seq_pos_min(0);
     let last = ctx.kv_cache_seq_pos_max(0);
-    if let Some(width) = span(first, last) {
+    // Recurrent and hybrid memory (Qwen4's gated layers) keep only the latest
+    // position, so their span is not a KV measurement: count no sample.
+    if let Some(width) = span(first, last).filter(|w| retains_prompt(*w, total)) {
         metrics::counter!("core_gguf_prefill_kv_span_total").increment(width);
         metrics::counter!("core_gguf_prefill_context_positions_total")
             .increment(ctx.n_ctx() as u64);
@@ -72,6 +79,14 @@ mod tests {
         assert_eq!(span(12, 12), Some(1));
         assert_eq!(span(12, 15), Some(4));
         assert_eq!(span(0, i32::MAX), Some(1 << 31));
+    }
+
+    #[test]
+    fn only_a_cache_holding_the_whole_prompt_is_sampled() {
+        assert!(retains_prompt(6031, 6031));
+        // Recurrent or hybrid memory reports one retained position.
+        assert!(!retains_prompt(1, 6031));
+        assert!(!retains_prompt(0, 1));
     }
 
     #[test]

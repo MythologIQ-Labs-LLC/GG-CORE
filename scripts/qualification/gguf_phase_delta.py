@@ -37,10 +37,11 @@ def delta(before, after):
     samples = change("prefill_kv_samples")
     span = change("prefill_kv_span")
     capacity = change("prefill_context_positions")
-    if not samples or capacity < samples or span > capacity:
+    # Recurrent and hybrid models record no KV samples; report that as None.
+    if capacity < samples or span > capacity or (not samples and (span or capacity)):
         raise ValueError("no valid KV observation")
-    result = dict(samples=samples, mean_kv_span_positions=span / samples,
-                  mean_context_positions=capacity / samples,
+    result = dict(samples=samples, mean_kv_span_positions=span / samples if samples else None,
+                  mean_context_positions=capacity / samples if samples else None,
                   reused_tokens=change("prefix_reused_tokens"))
     for phase, unit in (("prefill", "tokens"), ("decode", "commits")):
         count = change(phase + "_" + unit)
