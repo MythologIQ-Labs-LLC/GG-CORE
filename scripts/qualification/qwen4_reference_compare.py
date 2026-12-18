@@ -62,7 +62,8 @@ def main(argv=None):
     proc = subprocess.run(reference_args(a, qwen4_nothink(greedy["prompt"]), greedy["max_tokens"]),
                           capture_output=True, timeout=3600, check=False)
     ours = greedy["outputs"][0].strip()
-    theirs = proc.stdout.decode("utf-8", "replace").strip()
+    # Windows text-mode stdout turns "\n" into "\r\n"; compare the text, not the line endings.
+    theirs = proc.stdout.decode("utf-8", "replace").replace("\r\n", "\n").strip()
     result = {"schema": "gg-core-qwen4-reference-compare-v1", "classification": "DEV-RUN",
               "reference_exit": proc.returncode, "reference_wall_seconds": round(time.monotonic() - start, 1),
               "reference_perf": perf(proc.stderr.decode("utf-8", "replace")),

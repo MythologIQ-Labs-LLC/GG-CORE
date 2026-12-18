@@ -1,0 +1,86 @@
+# GG-CORE Qwen4 development package
+
+**DEVELOPMENT BUILD. NOT QUALIFIED AND NOT A RELEASE.** This package runs
+Qwen4-35B-A3B GSQ-RCO locally through GG-CORE on one Windows workstation for
+development use (#289). It has not passed GG-CORE's native GPU qualification,
+and nothing in it changes the frozen v0.10.0-rc.1 or the v1.0.0 release gates.
+`PROVENANCE.json` names the exact source, dependencies and build.
+
+## Supported configuration
+
+| Item | Supported |
+|---|---|
+| OS | Windows 11 Pro x64 |
+| GPU | NVIDIA RTX 5070 Ti 16 GB (compute 12.0), driver 621.47 or newer |
+| CPU / RAM | Ryzen 7 7800X3D, 64 GB |
+| Model | `ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF@38e9fe2`: IQ3_XXS first file plus the Q8_0 n-gram second file |
+| Context | 8192 tokens (verified). 16K and 32K start but are not verified yet. |
+| Load | One resident model, one request at a time, experts in system RAM, everything else on the GPU |
+| Storage | Model files on an internal NVMe SSD. A USB drive makes loading take about half an hour. |
+
+## Install
+
+1. Unpack the zip to a folder on an NVMe drive, for example `C:\gg-core-qwen4-dev`.
+2. Verify the package: `.\scripts\Test-Package.ps1`. It checks every file
+   against `SHA256SUMS`. It also checks the signatures: `gg-core-cli.exe`
+   must be signed by MythologIQ Labs, LLC and the CUDA DLLs by NVIDIA.
+3. Put the two model files in a folder and install them:
+   `.\scripts\Install-Qwen4Model.ps1 -SourceDir C:\ggcore-models\qwen4`.
+   The script checks each file's size and SHA-256 against the bundled
+   manifest. It then hard-links the files into `bin\models\qwen4`, or copies
+   them if they are on another drive. GG-CORE checks them again on every load.
+
+Smart App Control and Defender stay as they are; the signed executable runs under both.
+
+## Run
+
+In one PowerShell window, start the daemon. It stays in the foreground, and
+Ctrl+C stops it:
+
+```powershell
+.\scripts\Start-GgCore.ps1 -LogFile .\daemon.log
+```
+
+The first start creates a per-user auth token in `%USERPROFILE%\.gg-core-qwen4-dev`,
+which only your account can read. The daemon is ready when `.\scripts\gg.ps1 status` shows the
+model `ready`. Loading hashes both files first, then maps them; on NVMe expect about one to two minutes.
+`daemon.log` shows each phase as a `load-phase:` line.
+
+In a second window:
+
+```powershell
+.\scripts\gg.ps1 infer --model qwen4 --chat-template qwen4-nothink --prompt "Give me three uses for a paperclip."
+.\scripts\gg.ps1 infer --model qwen4 --chat-template qwen4 --max-tokens 1024 --prompt "Why is the sky blue?"
+.\scripts\gg.ps1 infer --model qwen4 --chat-template qwen4-nothink --messages .\conversation.json --stream
+.\scripts\gg.ps1 status
+.\scripts\gg.ps1 models unload qwen4
+```
+
+- `qwen4-nothink` returns just the answer. With `qwen4`, the model reasons
+  first: the output is the reasoning, then `</think>`, then the answer.
+  Give it a larger `--max-tokens`.
+- `--messages FILE` takes a JSON array of `{"role": "system"|"user"|"assistant", "content": "..."}` turns. It may start with
+  one system turn, then alternates user and assistant, and ends with a user turn.
+  The client sends the whole conversation on every request.
+- `--stream` prints tokens as they come. Ctrl+C on the client cancels the request, and the daemon stays ready.
+- `--temperature 0` is greedy and repeatable.
+- `--json` prints the output plus prompt and completion token counts.
+
+## Known limitations
+
+- Decode speed is about 6.5–7 tokens per second, because the experts run on the CPU. Long prompts prefill at about 90 tokens per second.
+- The daemon's memory use grows to about 13 GB as the experts are paged in.
+- One request runs at a time, and a second one waits in the queue.
+- The runtime enforces model custody, IPC authentication and resource bounds.
+  It is not a network or filesystem sandbox on Windows; see `SECURITY.md` in
+  the source.
+- Unverified: 16K and 32K contexts, output parity beyond the greedy check
+  recorded with this build, and the native GPU qualification gates.
+
+## Verify and roll back
+
+- Run `.\scripts\Test-Package.ps1` at any time to check hashes and signatures.
+- Each package is self-contained. To roll back, stop the daemon, delete the
+  package folder (model hard links do not delete the source files) and
+  unpack the previous package. Every package's version is in its folder name and in `PROVENANCE.json`.
+- To remove all traces, also delete `%USERPROFILE%\.gg-core-qwen4-dev`.

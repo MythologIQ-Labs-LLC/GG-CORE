@@ -99,7 +99,8 @@ class Run:
         replies = [self.ask(["--prompt", GREEDY_PROMPT, "--temperature", "0"], 96)
                    for _ in range(2)]
         self.r["greedy"] = {"prompt": GREEDY_PROMPT, "template": "qwen4-nothink",
-                            "max_tokens": 96, "outputs": [r["output"] for r in replies]}
+                            "max_tokens": 96, "outputs": [r["output"] for r in replies],
+                            "prompt_tokens": replies[0].get("prompt_tokens")}
         if replies[0]["output"] != replies[1]["output"]:
             raise JourneyError("greedy-generation-not-repeatable")
 
