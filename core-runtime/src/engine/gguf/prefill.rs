@@ -28,7 +28,8 @@ pub(super) fn stop_requested(should_stop: StopCheck<'_>) -> bool {
 pub(super) struct PrefillShape {
     /// Resolved threads of the context.
     pub threads: u32,
-    /// Model tensor bytes (`LlamaModel::size`).
+    /// Schedule cost basis: model tensor bytes on a CPU-only context, zero
+    /// under GPU offload ([`prefill_schedule::cost_bytes`]).
     pub model_bytes: u64,
 }
 

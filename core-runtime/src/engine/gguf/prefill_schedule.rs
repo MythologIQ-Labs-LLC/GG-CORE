@@ -33,6 +33,26 @@
 //! for Q4_K_M models of 0.49 to 2.4 GB on one host. Other quantizations, GPU
 //! offload and contexts beyond 16k are unqualified.
 
+//!
+//! Under GPU layer offload the CPU calibration does not apply, so the cost
+//! basis is zero ([`cost_bytes`]): every chunk is `min(remaining, cap)`, one
+//! `n_ubatch`-sized batch, which is the split llama.cpp's own tools use. On a
+//! 37 GB CPU-calibrated basis a 37-token prompt became three 12-13 token
+//! chunks, which slowed prefill and flipped a greedy near-tie against the
+//! llama.cpp reference (#289). The stop tail under offload is one such chunk
+//! and is not calibrated.
+
+/// The bytes the schedule charges for: the model's tensor bytes on a
+/// CPU-only context, zero (no CPU-calibrated cost, cap-sized chunks) when
+/// layers are offloaded to a GPU.
+pub(super) fn cost_bytes(model_bytes: u64, gpu_offload: bool) -> u64 {
+    if gpu_offload {
+        0
+    } else {
+        model_bytes
+    }
+}
+
 /// Largest chunk the schedule will choose (also the decode cap it applies).
 pub(super) const MAX_PREFILL_CHUNK: usize = 512;
 /// Smallest chunk the schedule chooses unless the decode cap is smaller.

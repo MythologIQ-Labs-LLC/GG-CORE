@@ -121,7 +121,10 @@ impl LlamaBackendInner {
     pub(super) fn prefill_shape(&self) -> PrefillShape {
         PrefillShape {
             threads: u32::try_from(self.n_threads).unwrap_or(1),
-            model_bytes: self.model.size(),
+            model_bytes: super::prefill_schedule::cost_bytes(
+                self.model.size(),
+                self.shape.gpu_offload,
+            ),
         }
     }
 
