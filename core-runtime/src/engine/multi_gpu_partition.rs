@@ -243,14 +243,6 @@ pub struct TransferResult {
 
 /// Check CUDA P2P access between two devices (stub without `cuda` feature).
 pub fn cuda_can_access_peer(src: usize, dst: usize) -> bool {
-    #[cfg(feature = "cuda")]
-    {
-        let _ = (src, dst);
-        return true;
-    }
-    #[cfg(not(feature = "cuda"))]
-    {
-        let _ = (src, dst);
-        false
-    }
+    let _ = (src, dst);
+    cfg!(feature = "cuda")
 }
