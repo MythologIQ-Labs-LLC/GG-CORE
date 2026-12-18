@@ -95,7 +95,12 @@ impl LlamaBackendInner {
         let reused = seat_prefix(ctx, candidate)?;
         #[cfg(test)]
         super::test_probe::set_reused(reused);
-        Ok(decode_planned(ctx, tokens, &plan, reused, stop)?.then_some(plan))
+        let start = std::time::Instant::now();
+        if !decode_planned(ctx, tokens, &plan, reused, stop)? {
+            return Ok(None);
+        }
+        super::super::phase_metrics::prefilled(ctx, start.elapsed(), tokens.len(), reused);
+        Ok(Some(plan))
     }
 }
 

@@ -50,7 +50,12 @@ pub(super) fn decode_prompt(
     let cap = decode_batch_cap(ctx, 0, tokens.len(), false, Some(MAX_PREFILL_CHUNK))?;
     let size =
         |pos, left| prefill_schedule::chunk(pos, left, shape.threads, shape.model_bytes, cap);
-    decode_chunked(ctx, tokens, 0, false, &size, should_stop)
+    let start = std::time::Instant::now();
+    let complete = decode_chunked(ctx, tokens, 0, false, &size, should_stop)?;
+    if complete {
+        super::phase_metrics::prefilled(ctx, start.elapsed(), tokens.len(), 0);
+    }
+    Ok(complete)
 }
 
 /// Decode a token range in batches bounded by the live llama.cpp context.

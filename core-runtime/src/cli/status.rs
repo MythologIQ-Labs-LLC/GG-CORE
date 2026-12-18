@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::engine::SpeculativeSessionStats;
 
 use super::ipc_client::{CliError, CliIpcClient};
-use super::status_budget::{admission_slots, memory_budget};
+use super::status_budget::{admission_slots, memory_budget, phase_totals};
 use super::status_format::print_status_human;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -26,6 +26,9 @@ pub struct SystemStatus {
     #[cfg(feature = "advanced")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speculative_stats: Option<SpeculativeSessionStats>,
+    /// Cumulative native GGUF measurements. Absent on older daemons.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub gguf_phase_totals: std::collections::BTreeMap<String, u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,6 +253,7 @@ fn build_status(
     };
 
     SystemStatus {
+        gguf_phase_totals: phase_totals(metrics.as_ref()),
         health,
         uptime_secs,
         version: VersionInfo {

@@ -30,6 +30,8 @@ mod offload;
 mod offload_moe_policy;
 pub(crate) mod offload_projection;
 #[cfg(feature = "gguf")]
+mod phase_metrics;
+#[cfg(feature = "gguf")]
 mod prefill;
 #[cfg(feature = "gguf")]
 mod prefill_schedule;

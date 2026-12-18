@@ -48,6 +48,7 @@ fn test_model_state_display() {
 #[test]
 fn test_system_status_serialization() {
     let status = SystemStatus {
+        gguf_phase_totals: [("decode_commits_total".to_string(), 4)].into(),
         health: HealthState::Healthy,
         uptime_secs: 3600,
         version: VersionInfo {
@@ -96,6 +97,11 @@ fn test_system_status_serialization() {
     let json = serde_json::to_string(&status).unwrap();
     assert!(json.contains("\"health\":\"healthy\""));
     assert!(json.contains("\"uptime_secs\":3600"));
+    assert!(json.contains("\"gguf_phase_totals\":{\"decode_commits_total\":4}"));
+    let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+    legacy.as_object_mut().unwrap().remove("gguf_phase_totals");
+    let parsed: SystemStatus = serde_json::from_value(legacy).unwrap();
+    assert!(parsed.gguf_phase_totals.is_empty());
 }
 
 // B-21h: `status` surfaces live speculative stats derived from the Prometheus
