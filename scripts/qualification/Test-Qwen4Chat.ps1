@@ -22,7 +22,8 @@ try {
             $reader = [IO.StreamReader]::new($stream)
             try { $raw = $reader.ReadToEnd() } finally { $reader.Dispose() }
             if (-not $raw.StartsWith('[')) { throw 'Expected an array' }
-            $history = @($raw | ConvertFrom-Json)
+            # Windows PowerShell 5.1 emits a JSON array as one pipeline object; bind it directly.
+            $history = ConvertFrom-Json -InputObject $raw
             if ($history.Count -ne @(1,3,3,1)[$script:calls - 1]) { throw 'Wrong turn count' }
             if ($script:calls -eq 1 -and $history[0].content -ne ('caf' + [char]233)) { throw 'Unicode lost' }
             if ($script:calls -eq 2) { return '{"output":"partial","completion_tokens":1,"finish_reason":"deadline"}' }
