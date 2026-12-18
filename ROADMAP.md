@@ -63,7 +63,8 @@ carries its real maturity. Four maturity levels are used:
 - Release pipeline: tag-triggered verify → 3-platform artifact build
   (binary + cdylib + header, SHA-256 checksums) → GitHub Release with
   CHANGELOG notes. The pipeline was introduced during the 0.9.0 source line, but **no `v0.9.0` tag or GitHub Release was present on 2026-11-05**; see [Releases](https://github.com/MythologIQ-Labs-LLC/GG-CORE/releases).
-- Governance: QoreLogic Merkle-chained ledger, FEATURE_INDEX (63+ verified
+- Governance: QoreLogic Merkle-chained ledger (archived 2026-12-17 when the
+  repository moved to Qortara Logic), FEATURE_INDEX (63+ verified
   rows), reconciled BACKLOG.
 
 ### Advanced (feature `advanced`, off by default)

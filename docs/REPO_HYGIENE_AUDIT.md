@@ -209,9 +209,14 @@ The owner answered D1–D8 on 2026-12-17 and approved the deletions and moves in
 Open owner actions that the kit reports and this change does not settle:
 
 - **Architecture acceptance** of the registered owner pages under Qortara Logic: NOT_ESTABLISHED.
-- **Native checks** (`qortara check repository-documents`, `architecture-index`, `all`): NOT_RUN. No native Qortara CLI or local MCP inspection is installed on this host. The hosted `file=validate` path gives only partial evidence and was not run.
+- **Native checks** (`qortara check repository-documents`, `architecture-index`, `all`): NOT_RUN. The native `qortara` CLI and its runtime are not published to customers (the hosted service reports `publication: NOT_PUBLISHED`), and the installed Qortara Logic plugin (0.2.0) is hosted-only, so it has no local `qortara_repository_inspect` server. Under [AGENTS.md](../AGENTS.md) the CLI is optional: a missing CLI holds only recording or sealing lifecycle gates and release claims that need a seal; it does not block other work.
+- **Hosted checks, run 2026-12-17** (results are `PARTIAL_EVIDENCE_NOT_A_PASS`: caller-supplied text, not bound to a commit, no host readback):
+  - `qortara_repository_prepare file=validate` first found two structural defects: `SECURITY.md` had no **Response** section, and `ARCHITECTURE_INDEX.md` linked architecture pages directly instead of routing through the owner register. Both are fixed; the rerun reports `candidate_structural_pass: true`, 5 registered owner pages and an intact `.qortara/` footprint. Architecture page bodies were sent as excerpts; only their paths and titles were checked.
+  - `qortara_chain_verify` on the empty ledger: `block`, "no events: an empty chain is not evidence". This is expected for a new genesis; it proves no past approvals.
+  - `qortara check all` has no hosted path and stays NOT_RUN.
 - **MAINTAINERS.md roster**: NOT_ESTABLISHED; the hosted kit cannot create it.
-- **SECURITY.md** keeps its existing reporting channel (GitHub private vulnerability reporting). The kit asks the owner to confirm the response owner and supported-versions policy under Qortara.
+- **SECURITY.md** keeps its existing reporting channel (GitHub private vulnerability reporting). Its new **Response** section names the repository owner as triage owner, taken from `GOVERNANCE.md`; the owner should confirm that and the supported-versions policy.
+- **Agent merges vs. `GOVERNANCE.md`**: resolved. The Decisions section said the repository owner reviews and merges pull requests, a rule an agent wrote and the owner never requested. On 2026-12-17 the owner told an agent to merge PRs it had reviewed and found ready (#328, #329, #330 were merged that way). On 2026-12-18 the owner corrected Decisions in PR #331: an agent may merge a reviewed pull request that passes all required checks when the owner has directed it to. Tags, releases and publication still require the #130 owner gate.
 - **CONTRIBUTING.md / CODE_OF_CONDUCT.md**: not produced by the kit; add later if the owner wants them.
 
 **Kubernetes rename (D8).** All CRDs now use group `gg-core.io`, matching the Rust types in `core-runtime/src/k8s/types.rs`:

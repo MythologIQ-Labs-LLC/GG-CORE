@@ -24,7 +24,8 @@ standing workspace contract.
 **Justification**: The runtime is a security boundary by definition — it
 authenticates IPC callers, enforces sandbox isolation, and handles encryption
 and PII redaction. Any change touching `ipc/`, `sandbox/`, or `security/` is
-L3 and requires `/qor-audit` before implementation. Engine/scheduler logic
+L3 and requires an audited plan with a PASS verdict under Qortara Logic
+([AGENTS.md](../AGENTS.md)) before implementation. Engine/scheduler logic
 changes are L2 minimum.
 
 ---
@@ -196,7 +197,7 @@ satisfied by CI stable); RUSTSEC-2026-0176/0177/2025-0020 are cleared.
 - [x] Nesting <= 3 levels
 - [x] No nested ternaries
 
-Violations block implementation; `/qor-refactor` is the remediation path.
+Violations block implementation; a behavior-preserving refactor is the remediation path.
 
 ---
 
@@ -234,13 +235,13 @@ dispatch remain follow-ups (`docs/archive/governance-legacy/BACKLOG.md` B-28/B-2
 - [x] Error messages don't leak info (sanitizer rules in `security/`)
 
 **L3 standing rule**: any change under `ipc/`, `sandbox/`, or `security/`
-requires a formal `/qor-audit` PASS before implementation. Known open gap:
+requires a formal audit PASS under Qortara Logic before implementation. Known open gap:
 sandbox verification is `unverified` on Linux/macOS pending issue #54
 (clippy `-D warnings` failures in `sandbox/unix.rs`).
 
 ---
 
-*Reconstructed under Qor-logic A.E.G.I.S. governance remediation*
-*Phase: ENCODE (workspace contract, retrofit)*
-*Persona: Governor*
-*Status: ACTIVE — per-feature plans chain from this contract via /qor-plan*
+*Reconstructed under the earlier Qor-logic A.E.G.I.S. process, whose record is archived in
+[docs/archive/governance-legacy/](archive/governance-legacy/). Maintained under Qortara Logic
+since 2026-12-17.*
+*Status: ACTIVE — per-feature plans chain from this contract.*
