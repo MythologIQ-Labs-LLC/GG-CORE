@@ -83,6 +83,12 @@ def verify(path, expected):
             require(hashes.keys() == FILES, "incomplete checksum inventory")
             prov = json.loads(read("PROVENANCE.json"), object_pairs_hook=unique)
             receipt = json.loads(read(RECEIPT), object_pairs_hook=unique)
+            stage = {name: value for name, value in hashes.items() if name.endswith((".exe", ".dll"))}
+            require(receipt.get("stage_rechecked") is True and "stage_error" not in receipt
+                    and receipt.get("stage_sha256") == stage,
+                    "missing or mismatched stage evidence: rerun the signed 8K development journey")
+            require(receipt.get("gpu_reclamation", {}).get("verdict") == "PASS"
+                    and receipt["gpu_reclamation"].get("failures") == [], "GPU reclamation unconfirmed")
             build = prov["source"]["build_commit"]
             require(re.fullmatch("[0-9a-f]{40}", build) and root.endswith(build[:7]), "build identity")
             require(prov["schema"] == "gg-core-dev-package-provenance-v1", "provenance schema")
@@ -103,6 +109,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         verify(args.archive, args.sha256)
-    except (ValueError, OSError, KeyError, TypeError, RuntimeError, zipfile.BadZipFile) as exc:
+    except (AttributeError, ValueError, OSError, KeyError, TypeError, RuntimeError, zipfile.BadZipFile) as exc:
         parser.error("package rejected: " + str(exc))
     print("ZIP inventory, hashes and 8K development receipt consistent. Verify Authenticode separately.")
