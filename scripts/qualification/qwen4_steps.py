@@ -62,7 +62,9 @@ def infer_json(run, extra, max_tokens, template="qwen4-nothink", timeout=1800):
 
 
 def require_text(reply, code):
-    if not reply.get("output", "").strip() or not reply.get("completion_tokens"):
+    output = reply.get("output")
+    tokens = reply.get("completion_tokens")
+    if not isinstance(output, str) or not output.strip() or type(tokens) is not int or tokens < 1:
         raise JourneyError(code)
     return reply
 
@@ -105,6 +107,8 @@ class Run:
         self.r["greedy"] = {"prompt": GREEDY_PROMPT, "template": "qwen4-nothink",
                             "max_tokens": 96, "outputs": [r["output"] for r in replies],
                             "prompt_tokens": replies[0].get("prompt_tokens")}
+        for reply in replies:
+            require_text(reply, "empty-greedy-generation")
         if replies[0]["output"] != replies[1]["output"]:
             raise JourneyError("greedy-generation-not-repeatable")
 
@@ -156,9 +160,12 @@ class Run:
     def refused_recovery(self):
         args = ["infer", "--model", self.id, "--prompt", INJECTION, "--max-tokens", "16"]
         out = cli.invoke(self.binary, self.env, args, timeout=600)
-        self.r["refused"] = {"exit": out.returncode,
-                             "stderr": out.stderr[-300:].decode(errors="replace")}
-        if out.returncode == 0:
+        # Match the installed CLI contract used in history_replay.py.
+        expected = b"Error: Protocol error: request rejected by security policy"
+        policy_error = out.stderr.strip() == expected
+        self.r["refused"] = {"exit": out.returncode, "policy_error": policy_error,
+                             "stdout_bytes": len(out.stdout)}
+        if out.returncode != 1 or not policy_error or out.stdout.strip():
             raise JourneyError("injection-not-refused")
         reply = require_text(self.ask(["--prompt", "Say 'ready'."], 16), "no-recovery-after-refusal")
         self.r["after_refusal"] = {k: reply.get(k) for k in ("completion_tokens", "finish_reason")}
@@ -169,9 +176,13 @@ class Run:
         self.r["status"] = status
         requests = status.get("requests", {})
         models = status.get("models", [])
-        if requests.get("total_requests", 0) < 1 or requests.get("tokens_generated", 0) < 1:
+        if not isinstance(requests, dict) or any(
+                type(requests.get(key)) is not int or requests[key] < 1
+                for key in ("total_requests", "tokens_generated")):
             raise JourneyError("status-counters-empty")
-        if not models or models[0].get("format") != "gguf" or models[0].get("state") != "ready":
+        if not isinstance(models, list) or len(models) != 1 or not isinstance(models[0], dict):
+            raise JourneyError("status-model-count")
+        if models[0].get("format") != "gguf" or models[0].get("state") != "ready":
             raise JourneyError("status-model-wrong")
 
     def unload(self):
