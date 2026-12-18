@@ -9,14 +9,33 @@ if ($Context -notin 8192, 16384, 32768) { throw 'Context must be 8192, 16384 or 
 foreach ($spec in @(Get-GgModelFiles)) {
     Assert-GgShard -Path (Join-Path $ModelDir $spec.file) -Spec $spec
 }
-Set-GgClientEnv
-(Get-GgDaemonEnv -Context $Context).GetEnumerator() | ForEach-Object { Set-Item "env:$($_.Key)" $_.Value }
-Push-Location $BinDir
-# Windows PowerShell 5.1 turns a native program's stderr into errors; the
-# daemon logs to stderr, so do not stop on it.
-$ErrorActionPreference = 'Continue'
+$settings = Get-GgDaemonEnv -Context $Context
+$previous = @{}
+foreach ($key in @($settings.Keys) + @('CORE_AUTH_TOKEN','GG_CORE_SOCKET_PATH')) {
+    $previous[$key] = [Environment]::GetEnvironmentVariable($key)
+}
+$guard = [Threading.Mutex]::new($false, 'Local\GG-Core-Qwen4-Dev-Serve')
+$held = $false
 try {
-    $serveArgs = @('serve', '--model', "models/qwen4/$FirstFile", '--model-id', 'qwen4')
-    if ($LogFile) { & .\gg-core-cli.exe @serveArgs 2>&1 | ForEach-Object { [IO.File]::AppendAllText($LogFile, "$_`r`n") } }
-    else { & .\gg-core-cli.exe @serveArgs }
-} finally { Pop-Location }
+    try { $held = $guard.WaitOne(0) }
+    catch [Threading.AbandonedMutexException] { $held = $true }
+    if (-not $held) { throw 'A package daemon is starting or running. Check gg.ps1 ready in a second window.' }
+    Set-GgClientEnv
+    foreach ($key in $settings.Keys) { Set-Item "env:$key" $settings[$key] }
+    Push-Location -LiteralPath $BinDir
+    try {
+        if (-not [IO.File]::Exists((Join-Path $BinDir 'gg-core-cli.exe'))) { throw 'Package CLI missing. Verify the package.' }
+        $serveArgs = @('serve', '--model', "models/qwen4/$FirstFile", '--model-id', 'qwen4')
+        $ErrorActionPreference = 'Continue'
+        $global:LASTEXITCODE = 1
+        if ($LogFile) { & .\gg-core-cli.exe @serveArgs 2>&1 | ForEach-Object { [IO.File]::AppendAllText($LogFile, "$_`r`n") } }
+        else { & .\gg-core-cli.exe @serveArgs }
+        $code = $LASTEXITCODE
+    } finally { Pop-Location }
+} finally {
+    if ($held) { $guard.ReleaseMutex() }
+    $guard.Dispose()
+    foreach ($key in $previous.Keys) { [Environment]::SetEnvironmentVariable($key, $previous[$key]) }
+}
+if ($code -ne 0) { Write-Warning "Daemon exited ($code). Check the log, verify the package and retry Start-GgCore.ps1." }
+exit $code

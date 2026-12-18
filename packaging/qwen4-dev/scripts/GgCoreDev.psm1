@@ -21,6 +21,10 @@ function Initialize-GgToken {
     if (-not (Test-Path $StateDir)) {
         New-Item -ItemType Directory $StateDir | Out-Null
         icacls $StateDir /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F" | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            [IO.Directory]::Delete($StateDir)
+            throw 'Cannot protect the GG-CORE state directory.'
+        }
     }
     if (-not (Test-Path $TokenFile)) {
         $bytes = New-Object byte[] 32; $rng = [Security.Cryptography.RandomNumberGenerator]::Create(); $rng.GetBytes($bytes); $rng.Dispose()
@@ -63,4 +67,66 @@ function Assert-GgShard {
     }
 }
 
-Export-ModuleMember -Function Get-GgModelFiles, Assert-GgShard, Get-GgDaemonEnv, Initialize-GgToken, Set-GgClientEnv -Variable PackageRoot, BinDir, ModelDir, FirstFile, StateDir, TokenFile, PipeName
+function Test-GgReady {
+    param([string]$Cli)
+    $global:LASTEXITCODE = 1
+    $raw = & $Cli models list --json 2>$null
+    if ($LASTEXITCODE -ne 0) { return $false }
+    try {
+        $report = ($raw -join [Environment]::NewLine) | ConvertFrom-Json -ErrorAction Stop
+        $ready = @($report.models | Where-Object {
+            ($_.model_id -eq 'qwen4' -or (-not $_.model_id -and $_.name -eq 'qwen4')) -and $_.state -eq 'ready'
+        })
+        return ($ready.Count -eq 1)
+    } catch { return $false }
+}
+
+function Invoke-GgChat {
+    param([string]$Cli)
+    if (-not (Test-GgReady $Cli)) {
+        throw 'Qwen4 is not ready. Start the daemon in its own window, then run gg.ps1 ready.'
+    }
+    $history = @()
+    Write-Host 'Local Qwen4. /new clears history, /status checks the daemon, /exit leaves it running.'
+    while ($true) {
+        $line = Read-Host 'You'
+        if ($null -eq $line -or $line -eq '/exit') { return }
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        if ($line -eq '/new') { $history = @(); Write-Host 'History cleared.'; continue }
+        if ($line -eq '/status') { & $Cli status; continue }
+        $turns = $history + @(@{ role = 'user'; content = $line })
+        $json = ConvertTo-Json -InputObject $turns -Depth 5 -Compress
+        $bytes = [Text.Encoding]::UTF8.GetBytes($json)
+        if ($bytes.Length -gt 65536) {
+            Write-Warning 'Conversation exceeds 64 KiB. Use /new or shorten the message.'
+            continue
+        }
+        $path = Join-Path $StateDir ([guid]::NewGuid().ToString('N') + '.json')
+        $file = [IO.FileStream]::new($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write,
+            [IO.FileShare]::Read, 4096, [IO.FileOptions]::DeleteOnClose)
+        try {
+            $file.Write($bytes, 0, $bytes.Length)
+            $file.Flush()
+            $global:LASTEXITCODE = 1
+            $raw = & $Cli infer --model qwen4 --messages $path --chat-template qwen4-nothink --max-tokens 512 --timeout-ms 120000 --json
+            $code = $LASTEXITCODE
+        } finally { $file.Dispose() }
+        if ($code -ne 0) {
+            Write-Warning 'Request failed. History unchanged. Try /status or /new.'
+            continue
+        }
+        try { $reply = ($raw -join [Environment]::NewLine) | ConvertFrom-Json -ErrorAction Stop }
+        catch { Write-Warning 'Invalid response. History unchanged.'; continue }
+        if ($reply.output -isnot [string] -or [string]::IsNullOrWhiteSpace($reply.output) -or
+            $reply.finish_reason -notin 'stop','length' -or ($reply.completion_tokens -isnot [int] -and $reply.completion_tokens -isnot [long]) -or
+            $reply.completion_tokens -lt 1) {
+            Write-Warning 'No completed answer. History unchanged.'
+            continue
+        }
+        if ($reply.finish_reason -eq 'length') { Write-Warning 'Answer reached the 512-token limit.' }
+        $history = $turns + @(@{ role = 'assistant'; content = $reply.output })
+        Write-Host ('Qwen4> ' + ($reply.output -replace '[\x00-\x08\x0B-\x1F\x7F-\x9F]', ''))
+    }
+}
+
+Export-ModuleMember -Function Test-GgReady, Invoke-GgChat, Get-GgModelFiles, Assert-GgShard, Get-GgDaemonEnv, Initialize-GgToken, Set-GgClientEnv -Variable PackageRoot, BinDir, ModelDir, FirstFile, StateDir, TokenFile, PipeName

@@ -47,7 +47,28 @@ which only your account can read. The daemon is ready when `.\scripts\gg.ps1 sta
 model `ready`. Loading hashes both files first, then maps them; from an NVMe drive this took about 30 seconds on the reference workstation.
 `daemon.log` shows each phase as a `load-phase:` line.
 
-In a second window:
+In a second PowerShell window, from the unpacked package directory, run
+
+```powershell
+.\scripts\gg.ps1 ready
+.\scripts\gg.ps1 chat
+```
+
+Readiness checks for a loaded Qwen4 model and exits with code 1 if unavailable.
+While loading, wait for the daemon window to finish initialization and check again.
+Chat sends each line with conversation history using qwen4-nothink. Answers appear
+after generation, with a limit of 512 tokens and a 120-second request timeout.
+Use `/status` to inspect the daemon, `/new` to clear history or `/exit` to leave
+the model loaded. Only successful replies enter history. If the context fills,
+use `/new`. Each request uses a temporary UTF-8 message file in the user state
+directory, deleted on close. Console scrollback is not cleared.
+
+To restart, stop the foreground launcher with Ctrl+C and wait for exit before
+starting again. A session-local mutex guards against duplicate package launchers.
+If startup fails, inspect the log, check the shards and rerun Test-Package.ps1.
+Do not delete the auth token or kill unrelated processes.
+
+For individual commands in the second window:
 
 ```powershell
 .\scripts\gg.ps1 infer --model qwen4 --chat-template qwen4-nothink --prompt "Give me three uses for a paperclip."
