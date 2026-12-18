@@ -102,6 +102,14 @@ pub struct RequestStats {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResourceUtilization {
+    #[serde(default)]
+    pub process_rss_available: bool,
+    #[serde(default)]
+    pub process_cpu_available: bool,
+    #[serde(default)]
+    pub admission_slots_used: Option<u64>,
+    #[serde(default)]
+    pub admission_slots_limit: Option<u64>,
     pub memory_rss_bytes: u64,
     pub kv_cache_bytes: u64,
     pub arena_bytes: u64,
@@ -197,7 +205,18 @@ fn build_status(
         .map(|r| r.queue_depth as u64)
         .unwrap_or_else(|| get_gauge(&metrics, "core_queue_depth") as u64);
     let (memory_limit_bytes, memory_utilization_percent) = memory_budget(metrics.as_ref());
-    let memory_pool_bytes = get_gauge(&metrics, "core_memory_pool_used_bytes") as u64;
+    let process_gauge = |key: &str| metrics.as_ref()?.gauges.get(key).copied();
+    let slot_count = |key: &str| {
+        process_gauge(key)
+            .filter(|v| *v >= 0.0 && *v < u64::MAX as f64 && v.fract() == 0.0)
+            .map(|v| v as u64)
+    };
+    let slots = slot_count("core_admission_slots_used")
+        .zip(slot_count("core_admission_slots_limit"))
+        .filter(|(used, limit)| *limit > 0 && used <= limit);
+    let rss = process_gauge("core_process_rss_bytes")
+        .filter(|v| *v > 0.0 && *v < u64::MAX as f64 && v.fract() == 0.0);
+    let cpu = process_gauge("core_process_cpu_percent").filter(|v| (0.0..=100.0).contains(v));
 
     let latency_hist = metrics
         .as_ref()
@@ -272,15 +291,16 @@ fn build_status(
             tokens_per_second: tps,
         },
         resources: ResourceUtilization {
-            memory_rss_bytes: report
-                .as_ref()
-                .map(|r| r.memory_used_bytes as u64)
-                .unwrap_or(memory_pool_bytes),
+            admission_slots_used: slots.map(|s| s.0),
+            admission_slots_limit: slots.map(|s| s.1),
+            process_rss_available: rss.is_some(),
+            process_cpu_available: cpu.is_some(),
+            memory_rss_bytes: rss.unwrap_or_default() as u64,
             kv_cache_bytes: 0,
             arena_bytes,
             memory_limit_bytes,
             memory_utilization_percent,
-            cpu_utilization_percent: 0.0,
+            cpu_utilization_percent: cpu.unwrap_or_default(),
             active_threads: 0,
         },
         scheduler: SchedulerStatus {

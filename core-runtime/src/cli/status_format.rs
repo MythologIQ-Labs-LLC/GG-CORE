@@ -96,7 +96,24 @@ fn print_resources(status: &SystemStatus) {
             format_bytes(resources.memory_limit_bytes)
         );
     }
-    println!("  Process RSS, KV cache, CPU and thread measurements: N/A");
+    match (
+        resources.admission_slots_used,
+        resources.admission_slots_limit,
+    ) {
+        (Some(used), Some(limit)) => println!("  Admission slots: {used}/{limit} occupied"),
+        _ => println!("  Admission slots: N/A"),
+    }
+    if resources.process_rss_available {
+        println!("  Daemon RSS: {}", format_bytes(resources.memory_rss_bytes));
+    } else {
+        println!("  Daemon RSS: N/A");
+    }
+    if resources.process_cpu_available {
+        println!("  Daemon CPU: {:.1}%", resources.cpu_utilization_percent);
+    } else {
+        println!("  Daemon CPU: N/A");
+    }
+    println!("  KV cache and thread measurements: N/A");
     println!("  Arena: {}", format_bytes(resources.arena_bytes));
 }
 

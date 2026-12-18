@@ -220,3 +220,48 @@ fn budget_requires_a_complete_valid_daemon_sample() {
     assert_eq!(status.resources.memory_limit_bytes, 4096);
     assert_eq!(status.resources.memory_utilization_percent, 25.0);
 }
+
+#[test]
+fn process_metrics_distinguish_missing_from_idle() {
+    let mut metrics = crate::telemetry::MetricsStore::new().snapshot();
+    let rss = "core_process_rss_bytes";
+    let cpu = "core_process_cpu_percent";
+    metrics
+        .gauges
+        .insert("core_memory_pool_used_bytes".into(), 42.0);
+    for (bytes, pct) in [(0.0, -1.0), (0.5, 101.0), (f64::INFINITY, f64::NAN)] {
+        metrics.gauges.insert(rss.into(), bytes);
+        metrics.gauges.insert(cpu.into(), pct);
+        let status = build_status(true, None, Some(metrics.clone()), None);
+        assert!(!status.resources.process_rss_available);
+        assert!(!status.resources.process_cpu_available);
+        assert_eq!(status.resources.memory_rss_bytes, 0);
+    }
+    metrics.gauges.insert(rss.into(), 8192.0);
+    metrics.gauges.insert(cpu.into(), 0.0);
+    let status = build_status(true, None, Some(metrics), None);
+    assert!(status.resources.process_rss_available);
+    assert!(status.resources.process_cpu_available);
+    assert_eq!(status.resources.memory_rss_bytes, 8192);
+    assert_eq!(status.resources.cpu_utilization_percent, 0.0);
+}
+
+#[test]
+fn slots_require_a_consistent_pair() {
+    let mut metrics = crate::telemetry::MetricsStore::new().snapshot();
+    let used = "core_admission_slots_used";
+    let limit = "core_admission_slots_limit";
+    metrics.gauges.insert(limit.into(), 2.0);
+    for value in [None, Some(3.0), Some(0.5), Some(f64::NAN), Some(-1.0)] {
+        if let Some(n) = value {
+            metrics.gauges.insert(used.into(), n);
+        }
+        let status = build_status(true, None, Some(metrics.clone()), None);
+        assert_eq!(status.resources.admission_slots_used, None);
+        assert_eq!(status.resources.admission_slots_limit, None);
+    }
+    metrics.gauges.insert(used.into(), 0.0);
+    let status = build_status(true, None, Some(metrics), None);
+    assert_eq!(status.resources.admission_slots_used, Some(0));
+    assert_eq!(status.resources.admission_slots_limit, Some(2));
+}
