@@ -31,34 +31,15 @@ This directory contains automation scripts for building, testing, and validating
 
 ---
 
-### 2. build_gguf.ps1
+### 2. Building the GGUF backend
 
-**Purpose:** Build the GGUF backend with proper environment variable setup
-
-**Usage:**
+The old `build_gguf.ps1` wrapper was removed in the repository hygiene pass. Build directly from `core-runtime/`:
 
 ```powershell
-.\build_gguf.ps1
+cargo build --features gguf
 ```
 
-**What it does:**
-
-- Validates LLVM installation
-- Checks for required libclang.dll file
-- Sets LIBCLANG_PATH environment variable
-- Adds LLVM to PATH if needed
-- Builds project with `--features gguf`
-- Reports build success/failure with clear messaging
-
-**Requirements:**
-
-- LLVM 15.0.7 installed at `C:\Program Files\llvm15.0.7\bin`
-  - **Historical note (unverified for current dependencies):** This setup pinned LLVM 15.0.7. Do not treat it as a universal version ceiling.
-- libclang.dll present in LLVM bin directory
-- Cargo and Rust toolchain installed
-- Visual Studio 2022 (CMAKE_GENERATOR = "Visual Studio 17 2022")
-
-**Build time:** 10-15 minutes (initial), 1-2 minutes (incremental)
+The GGUF backend needs LLVM/libclang for bindgen (set `LIBCLANG_PATH` if it is not on `PATH`) and a C/C++ toolchain.
 
 ---
 
@@ -109,10 +90,10 @@ If model downloads fail:
 .\download_models.ps1
 
 # 2. Build GGUF backend
-.\build_gguf.ps1
+cd ..
+cargo build --features gguf
 
 # 3. Run tests
-cd ..\..
 cargo test --features gguf --test integration_gguf_test
 
 # 4. Run benchmarks
@@ -123,7 +104,7 @@ cargo bench --features gguf
 
 ```powershell
 # 1. Build ONNX backend
-cd ..\..
+cd ..
 cargo build --features onnx --release
 
 # 2. Run tests
