@@ -216,7 +216,7 @@ Open owner actions that the kit reports and this change does not settle:
   - `qortara check all` has no hosted path and stays NOT_RUN.
 - **MAINTAINERS.md roster**: NOT_ESTABLISHED; the hosted kit cannot create it.
 - **SECURITY.md** keeps its existing reporting channel (GitHub private vulnerability reporting). Its new **Response** section names the repository owner as triage owner, taken from `GOVERNANCE.md`; the owner should confirm that and the supported-versions policy.
-- **Agent merges vs. `GOVERNANCE.md`**: the Decisions section says the repository owner reviews and merges pull requests. On 2026-12-17 the owner told an agent to merge PRs it had reviewed and found ready (#328, #329, #330 were merged that way). The policy and the practice disagree until the owner amends Decisions or withdraws the instruction.
+- **Agent merges vs. `GOVERNANCE.md`**: resolved. The Decisions section said the repository owner reviews and merges pull requests, a rule an agent wrote and the owner never requested. On 2026-12-17 the owner told an agent to merge PRs it had reviewed and found ready (#328, #329, #330 were merged that way). On 2026-12-18 the owner corrected Decisions in PR #331: an agent may merge a reviewed pull request that passes all required checks when the owner has directed it to. Tags, releases and publication still require the #130 owner gate.
 - **CONTRIBUTING.md / CODE_OF_CONDUCT.md**: not produced by the kit; add later if the owner wants them.
 
 **Kubernetes rename (D8).** All CRDs now use group `gg-core.io`, matching the Rust types in `core-runtime/src/k8s/types.rs`:
