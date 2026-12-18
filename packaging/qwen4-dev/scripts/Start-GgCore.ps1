@@ -5,6 +5,10 @@ if ($LogFile) { $LogFile = $ExecutionContext.SessionState.Path.GetUnresolvedProv
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'GgCoreDev.psm1') -Force
 if ($Context -notin 8192, 16384, 32768) { throw 'Context must be 8192, 16384 or 32768 (only 8192 is verified).' }
+# Cheap checks before creating credentials. Runtime still verifies both hashes.
+foreach ($spec in @(Get-GgModelFiles)) {
+    Assert-GgShard -Path (Join-Path $ModelDir $spec.file) -Spec $spec
+}
 Set-GgClientEnv
 (Get-GgDaemonEnv -Context $Context).GetEnumerator() | ForEach-Object { Set-Item "env:$($_.Key)" $_.Value }
 Push-Location $BinDir

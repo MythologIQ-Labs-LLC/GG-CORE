@@ -3,19 +3,43 @@
 param([Parameter(Mandatory)][string]$SourceDir, [switch]$Copy)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'GgCoreDev.psm1') -Force
-$manifest = Get-Content (Join-Path $ModelDir "$FirstFile.manifest.json") -Raw | ConvertFrom-Json
-$files = @(@{ file = $FirstFile; sha256 = $manifest.sha256; size_bytes = $manifest.size_bytes }) +
-    @($manifest.shards | ForEach-Object { @{ file = $_.file; sha256 = $_.sha256; size_bytes = $_.size_bytes } })
+$source = (Resolve-Path -LiteralPath $SourceDir).ProviderPath
+$files = @(Get-GgModelFiles)
+$pending = @()
 foreach ($f in $files) {
-    $src = Join-Path $SourceDir $f.file
-    if ((Get-Item $src).Length -ne $f.size_bytes) { throw "size mismatch: $($f.file)" }
-    Write-Host "hashing $($f.file) ..."
-    if ((Get-FileHash $src -Algorithm SHA256).Hash -ne $f.sha256) { throw "sha256 mismatch: $($f.file)" }
     $dst = Join-Path $ModelDir $f.file
-    if (Test-Path $dst) { Remove-Item $dst }
-    $sameVolume = [IO.Path]::GetPathRoot((Resolve-Path $src)) -eq [IO.Path]::GetPathRoot($ModelDir)
-    if ($sameVolume -and -not $Copy) { New-Item -ItemType HardLink -Path $dst -Target $src | Out-Null }
-    else { Copy-Item $src $dst }
-    Write-Host "installed $($f.file)"
+    if ([IO.File]::Exists($dst)) {
+        Assert-GgShard -Path $dst -Spec $f -Hash
+        Write-Host "Already verified: $($f.file)"
+        continue
+    }
+    $src = Join-Path $source $f.file
+    Assert-GgShard -Path $src -Spec $f
+    $pending += @{ spec = $f; src = $src; dst = $dst }
+}
+if ($pending.Count) {
+    $stage = Join-Path $ModelDir ([guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
+    try {
+        foreach ($job in $pending) {
+            $tmp = Join-Path $stage $job.spec.file
+            $sameVolume = [IO.Path]::GetPathRoot($job.src) -eq [IO.Path]::GetPathRoot($ModelDir)
+            if ($sameVolume -and -not $Copy) {
+                New-Item -ItemType HardLink -Path $tmp -Target $job.src | Out-Null
+            } else {
+                [IO.File]::Copy($job.src, $tmp)
+            }
+            Assert-GgShard -Path $tmp -Spec $job.spec -Hash
+        }
+        # Publish only verified files. Move never replaces a concurrent install.
+        foreach ($job in $pending) {
+            [IO.File]::Move((Join-Path $stage $job.spec.file), $job.dst)
+        }
+    } finally {
+        foreach ($job in $pending) {
+            [IO.File]::Delete((Join-Path $stage $job.spec.file))
+        }
+        [IO.Directory]::Delete($stage)
+    }
 }
 Write-Host 'Model files verified and installed. GG-CORE re-verifies them on every load.'

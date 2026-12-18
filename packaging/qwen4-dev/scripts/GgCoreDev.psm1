@@ -34,4 +34,33 @@ function Set-GgClientEnv {
     $env:GG_CORE_SOCKET_PATH = $PipeName
 }
 
-Export-ModuleMember -Function Get-GgDaemonEnv, Initialize-GgToken, Set-GgClientEnv -Variable PackageRoot, BinDir, ModelDir, FirstFile, StateDir, TokenFile, PipeName
+function Get-GgModelFiles {
+    $path = Join-Path $ModelDir "$FirstFile.manifest.json"
+    $manifest = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    $second = $FirstFile.Replace('00001-of-', '00002-of-')
+    if ($manifest.model_id -cne 'qwen4' -or @($manifest.shards).Count -ne 1 -or
+        $manifest.shards[0].file -cne $second) { throw 'Unexpected Qwen4 shard inventory.' }
+    foreach ($item in @($manifest, $manifest.shards[0])) {
+        if (($item.size_bytes -isnot [long] -and $item.size_bytes -isnot [int]) -or
+            $item.size_bytes -le 0 -or $item.sha256 -isnot [string] -or
+            $item.sha256 -notmatch '\A[0-9a-f]{64}\z') { throw 'Invalid Qwen4 manifest.' }
+    }
+    @{ file = $FirstFile; size_bytes = $manifest.size_bytes; sha256 = $manifest.sha256 }
+    @{ file = $second; size_bytes = $manifest.shards[0].size_bytes; sha256 = $manifest.shards[0].sha256 }
+}
+
+function Assert-GgShard {
+    param([string]$Path, [hashtable]$Spec, [switch]$Hash)
+    if (-not [IO.File]::Exists($Path)) {
+        throw "Missing $($Spec.file). Run Install-Qwen4Model.ps1 with the complete model."
+    }
+    $actual = ([IO.FileInfo]::new($Path)).Length
+    if ($actual -ne $Spec.size_bytes) {
+        throw "$Path has $actual bytes, expected $($Spec.size_bytes). Preserve incomplete files outside the model directory before retrying."
+    }
+    if ($Hash -and (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Spec.sha256) {
+        throw "SHA256 mismatch: $Path. Preserve the suspect file separately and verify the source."
+    }
+}
+
+Export-ModuleMember -Function Get-GgModelFiles, Assert-GgShard, Get-GgDaemonEnv, Initialize-GgToken, Set-GgClientEnv -Variable PackageRoot, BinDir, ModelDir, FirstFile, StateDir, TokenFile, PipeName

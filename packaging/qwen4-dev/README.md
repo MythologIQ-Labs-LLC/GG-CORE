@@ -89,3 +89,16 @@ In a second window:
   package folder (model hard links do not delete the source files) and
   unpack the previous package. Every package's build commit is in its folder name and in `PROVENANCE.json`.
 - To remove all traces, also delete `%USERPROFILE%\.gg-core-qwen4-dev`.
+
+## Interrupted installs
+
+Stop the daemon before installing. Both shards together require 37,298,401,760 bytes
+for a fresh copy. Same-volume installs use hard links by default, so changes
+to the original also affect the installed model. Use `-Copy` for new independent
+files. Existing verified shards are retained even with `-Copy`.
+
+If startup reports a missing or truncated shard, move any incomplete destination
+file to a separate recovery directory and rerun the install command with the
+complete source. The installer never replaces existing files. A failure between
+the two final moves can leave one verified shard installed. Rerun to finish.
+The startup size check is followed by runtime hash verification.
