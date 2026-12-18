@@ -13,6 +13,7 @@ pub mod span_export;
 mod spans;
 pub mod stop_trace;
 mod store;
+mod store_budget;
 mod store_recorder;
 
 pub use buckets::{BucketedHistogram, BucketedHistogramSnapshot};
