@@ -112,9 +112,10 @@ streaming). Production callers (FFI `ffi/models.rs`, Python `python/session.rs`)
 
 ## 9. Governance
 
-GG-CORE develops under the QoreLogic A.E.G.I.S. lifecycle: every change runs research → plan →
-audit (PASS/VETO) → implement → substantiate, with a Merkle-chained decision log in
-`docs/archive/governance-legacy/META_LEDGER.md`. Code-quality (Section 4 Razor): functions ≤ 40 lines, files ≤ 250 lines,
+GG-CORE is governed by Qortara Logic (see `GOVERNANCE.md` and `AGENTS.md`); its evidence lives in
+`.qortara/`, whose ledger started a new genesis on 2026-12-17. L2/L3 changes need an audited plan
+before implementation. The earlier QoreLogic A.E.G.I.S. decision log, including the B-series seals
+cited above, is preserved unmodified in `docs/archive/governance-legacy/META_LEDGER.md`. Code-quality (Section 4 Razor): functions ≤ 40 lines, files ≤ 250 lines,
 nesting ≤ 3. The current feature surface is enumerated in `docs/FEATURE_INDEX.md` (each row cites a
 test that exercises it).
 

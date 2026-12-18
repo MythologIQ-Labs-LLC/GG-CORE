@@ -9,7 +9,7 @@ GG-CORE is a **standalone, upstream local inference runtime**. Its build, securi
 ## Authority and precedence
 
 1. **Implementation and executable tests:** `core-runtime/` and its tests determine actual behavior. A design document never overrides verified source behavior.
-2. **Security and interface contracts:** [SECURITY.md](SECURITY.md), [architecture plan](docs/ARCHITECTURE_PLAN.md), and the [runtime architecture](docs/architecture/CORE_RUNTIME_ARCHITECTURE.md) describe intended boundaries and supported integration paths. Treat contradictions with source as documentation defects.
+2. **Security and interface contracts:** [SECURITY.md](SECURITY.md), [architecture plan](docs/ARCHITECTURE_PLAN.md), and the runtime architecture page in the owner register describe intended boundaries and supported integration paths. Treat contradictions with source as documentation defects.
 3. **Release and capability evidence:** [feature index](docs/FEATURE_INDEX.md), [README verification](docs/README_VERIFICATION.md), and [release support](docs/RELEASE_SUPPORT_AND_MAINTENANCE.md) determine what has been demonstrated for specific versions. An implemented or feature-gated backend is not automatically an installed release capability.
 4. **Decisions and historical records:** ADRs and integration plans provide context, not blanket current acceptance. Check exact commits and linked issues when interpreting old plans or audit reports. Retired material is in [docs/archive/](docs/archive/README.md).
 
@@ -17,17 +17,17 @@ GG-CORE is a **standalone, upstream local inference runtime**. Its build, securi
 
 | Concern | Canonical starting point | Boundary |
 | --- | --- | --- |
-| Runtime design and module ownership | [Core Runtime Architecture](docs/architecture/CORE_RUNTIME_ARCHITECTURE.md) | Standalone upstream compute and security pipeline |
+| Runtime design and module ownership | Core Runtime Architecture, in the owner register | Standalone upstream compute and security pipeline |
 | Structural design and interface planning | [Architecture Plan](docs/ARCHITECTURE_PLAN.md) | Intended interfaces; verify against code |
 | Public integration and supported features | [README](README.md), [Feature Index](docs/FEATURE_INDEX.md) | Per-feature and per-surface evidence, not assumed maturity |
 | Model/backend selection authority | [Backend Capability Contract](docs/integration/V1_BACKEND_CAPABILITY_CONTRACT.md), [selection source](core-runtime/src/models/model_selection_policy.rs) | Per-model advisory decisions only; no unauthorized runtime switching or qualified-performance claims |
-| Proposed v1.1 adaptive heterogeneous inference | [Architecture proposal](docs/architecture/V1_1_ADAPTIVE_HETEROGENEOUS_INFERENCE.md) | CPU/GPU plan selection and shared-resource governance; design only, no change to v1.0.0 scope or gates |
+| Proposed v1.1 adaptive heterogeneous inference | v1.1 architecture proposal, in the owner register | CPU/GPU plan selection and shared-resource governance; design only, no change to v1.0.0 scope or gates |
 | Embedded API and IPC V1 compatibility | [v1 contract baseline](docs/integration/V1_EMBEDDED_CONTRACT_BASELINE.md), [IPC schema](docs/IPC_PROTOCOL_SCHEMA.md), [CLI status source](core-runtime/src/cli/status.rs) | Pre-freeze source/wire evidence, not a published ABI or benchmark receipt |
 | Unsafe Rust and stream-worker lifetime | [Historical unsafe audit](docs/security/UNSAFE_AUDIT.md), [P0 defect #219](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/219) | The historical zero-high-risk conclusion is superseded |
 | Security and platform containment | [Security Policy](SECURITY.md), [Threat Model](docs/security/THREAT_MODEL.md) | Windows Job Objects do not isolate network or filesystem; platform guarantees vary |
 | Governance | [GOVERNANCE.md](GOVERNANCE.md), [AGENTS.md](AGENTS.md) | Qortara Logic; separate from architecture ownership |
-| Speculative decoding | [ADR-007 TierSynergy](docs/architecture/ADR-007-TIERSYNERGY-ADAPTIVE-SPECULATIVE-DECODING.md) | Experimental/dormant paths must not be called production-qualified |
-| Deployment strategies | [ADR-006](docs/architecture/ADR-006-DEPLOYMENT-STRATEGIES.md) | Canary/blue-green Kubernetes resources; not qualified ([#164](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/164)) |
+| Speculative decoding | ADR-007 TierSynergy, in the owner register | Experimental/dormant paths must not be called production-qualified |
+| Deployment strategies | ADR-006, in the owner register | Canary/blue-green Kubernetes resources; not qualified ([#164](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/164)) |
 | RC support and rollback | [Release Support and Maintenance](docs/RELEASE_SUPPORT_AND_MAINTENANCE.md) | Pin exact source/binary identities and tested scope |
 | Consumer process contract | [Producer contract](docs/integration/COREFORGE_PRODUCER_CONTRACT.md) | How a host launches and supervises GG-CORE; not GG-CORE's primary architecture |
 | Documentation claim verification | [README Verification](docs/README_VERIFICATION.md) | Evidence applies to recorded source and date, not automatically to a newer `main` |
