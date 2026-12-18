@@ -10,15 +10,26 @@ def gpu_used_mib():
     return int(out.stdout.split()[0]) if out.returncode == 0 and out.stdout.strip() else None
 
 
-def gpu_process_mib(pid):
+def gpu_process_mib(pid, attempts=3):
     """Dedicated GPU memory of one process from Windows' 'GPU Process Memory' counters.
 
     nvidia-smi reports per-process memory as N/A under WDDM, and its device total
     includes every desktop application. None when the counter has no instance for
-    the pid or cannot be read; callers then fall back to the device total.
+    the pid or cannot be read after a few attempts (one 20-cycle endurance run lost
+    a single reading); callers then fall back to the device total.
     """
     if type(pid) is not int or pid <= 0:
         return None
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(1)
+        value = _gpu_process_once(pid)
+        if value is not None:
+            return value
+    return None
+
+
+def _gpu_process_once(pid):
     command = ("$ErrorActionPreference='Stop'; $t=0; $n=0; "
                "foreach ($s in (Get-Counter '\\GPU Process Memory(*)\\Dedicated Usage').CounterSamples) "
                f"{{ if ($s.InstanceName -like 'pid_{pid}_*') {{ $t += $s.CookedValue; $n++ }} }}; "

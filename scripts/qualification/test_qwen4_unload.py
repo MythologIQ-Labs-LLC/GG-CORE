@@ -51,14 +51,24 @@ class CounterParseTests(unittest.TestCase):
     def test_counter_output(self):
         cases = [("2,262144000\r\n", 250), ("0,0", None), ("x", None), ("1,-5", None)]
         for text, want in cases:
-            with self.subTest(text=text), patch.object(
+            with self.subTest(text=text), patch.object(steps.time, "sleep"), patch.object(
                     steps.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, text, "")):
                 self.assertEqual(steps.gpu_process_mib(42), want)
         failed = subprocess.CompletedProcess([], 1, "", "denied")
-        with patch.object(steps.subprocess, "run", return_value=failed):
+        with patch.object(steps.subprocess, "run", return_value=failed) as run, \
+                patch.object(steps.time, "sleep"):
             self.assertIsNone(steps.gpu_process_mib(42))
+        self.assertEqual(run.call_count, 3)
         for pid in (None, 0, -1, True):
             self.assertIsNone(steps.gpu_process_mib(pid))
+
+    def test_a_missed_reading_is_retried(self):
+        ok = subprocess.CompletedProcess([], 0, "1,1048576000", "")
+        missing = subprocess.CompletedProcess([], 0, "0,0", "")
+        with patch.object(steps.subprocess, "run", side_effect=[missing, ok]) as run, \
+                patch.object(steps.time, "sleep"):
+            self.assertEqual(steps.gpu_process_mib(42), 1000)
+        self.assertEqual(run.call_count, 2)
 
 
 if __name__ == "__main__":
