@@ -10,6 +10,30 @@ def gpu_used_mib():
     return int(out.stdout.split()[0]) if out.returncode == 0 and out.stdout.strip() else None
 
 
+def gpu_process_mib(pid):
+    """Dedicated GPU memory of one process from Windows' 'GPU Process Memory' counters.
+
+    nvidia-smi reports per-process memory as N/A under WDDM, and its device total
+    includes every desktop application. None when the counter has no instance for
+    the pid or cannot be read; callers then fall back to the device total.
+    """
+    if type(pid) is not int or pid <= 0:
+        return None
+    command = ("$ErrorActionPreference='Stop'; $t=0; $n=0; "
+               "foreach ($s in (Get-Counter '\\GPU Process Memory(*)\\Dedicated Usage').CounterSamples) "
+               f"{{ if ($s.InstanceName -like 'pid_{pid}_*') {{ $t += $s.CookedValue; $n++ }} }}; "
+               "'{0},{1}' -f $n, [int64]$t")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+                             capture_output=True, text=True, timeout=60, check=False)
+        if out.returncode:
+            return None
+        count, total = map(int, out.stdout.strip().split(","))
+        return total >> 20 if count > 0 and total >= 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
 def process_sample(pid):
     """Read one daemon's counters without logging process names or command lines."""
     if type(pid) is not int or pid <= 0:

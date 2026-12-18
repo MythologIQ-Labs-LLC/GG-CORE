@@ -13,7 +13,7 @@ from pathlib import Path
 
 import journey_cli as cli
 from journey_cli import JourneyError
-from qwen4_process import gpu_used_mib, process_metrics, process_sample  # noqa: F401
+from qwen4_process import gpu_process_mib, gpu_used_mib, process_metrics, process_sample  # noqa: F401
 
 PROMPT = ("Explain in three short paragraphs why a local inference runtime should "
           "refuse to load a model whose files it cannot verify.")
@@ -198,6 +198,8 @@ class Run:
             raise JourneyError("status-admission-not-idle")
 
     def unload(self):
+        pid = self.daemon.pid if self.daemon and self.daemon.poll() is None else None
+        loaded = gpu_process_mib(pid)
         out = cli.invoke(self.binary, self.env, ["models", "unload", self.id], timeout=600)
         self.r["unload_exit"] = out.returncode
         time.sleep(5)
@@ -205,9 +207,15 @@ class Run:
         before = self.r["memory"]["before_serve"]["gpu_used_mib"]
         after = gpu_used_mib()
         self.r["gpu_held_after_unload_mib"] = after - before if None not in (after, before) else None
+        # Attribute to the daemon when the counter demonstrably sees it while loaded;
+        # the device total also moves with every other desktop GPU client.
+        held = gpu_process_mib(pid) if loaded is not None and loaded > RECLAIM_SLACK_MIB else None
+        self.r["daemon_gpu_mib"] = {"loaded": loaded, "after_unload": held}
         if out.returncode != 0 or self.r["listed_after_unload"]:
             raise JourneyError("unload-failed")
-        if self.r["gpu_held_after_unload_mib"] is None or self.r["gpu_held_after_unload_mib"] > RECLAIM_SLACK_MIB:
+        if held is None:
+            held = self.r["gpu_held_after_unload_mib"]
+        if held is None or held > RECLAIM_SLACK_MIB:
             raise JourneyError("gpu-memory-not-reclaimed")
 
     def restart(self):
