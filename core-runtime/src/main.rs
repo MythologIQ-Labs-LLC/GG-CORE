@@ -136,6 +136,7 @@ async fn run_serve(args: &[String]) -> ExitCode {
         }
     }
     let runtime = Runtime::new(config);
+    gg_core::telemetry::install_store_recorder(&runtime.metrics_store);
     install_per_call_ceiling(&runtime, per_call_ceiling);
 
     // B-41 (#106): fail-loud startup preload through the canonical load path.

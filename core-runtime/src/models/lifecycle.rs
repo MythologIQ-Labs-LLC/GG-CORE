@@ -102,6 +102,7 @@ impl ModelLifecycle {
         // Own backend and reservation *before* the first suspension.
         // An aborted registration waiting on the index lock must not drop
         // the guard separately while a detached native task holds the model.
+        let format = super::model_format::format_of(model.as_ref());
         let mut entry = resident::Resident::new(model, reservation);
         let memory_usage = entry.memory_usage();
         let mut index = self.index.write().await;
@@ -131,7 +132,7 @@ impl ModelLifecycle {
         // Dropping this future while waiting cannot publish a partial model.
         let mut registry_writer = self.registry.registration_writer().await;
         let mut engine_writer = self.engine.registration_writer().await;
-        let handle = registry_writer.insert(metadata, memory_usage);
+        let handle = registry_writer.insert_with_format(metadata, memory_usage, format.into());
         engine_writer.insert(model_id.clone(), entry.clone_model());
         index.residents.insert(model_id.clone(), entry);
         index.insert(model_id, handle);

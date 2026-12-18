@@ -46,6 +46,7 @@ pub(crate) mod evidence_test_fixtures;
 pub mod integrity;
 pub mod lifecycle;
 mod loader;
+mod model_format;
 pub mod model_ops;
 mod model_prepare;
 #[cfg(test)]

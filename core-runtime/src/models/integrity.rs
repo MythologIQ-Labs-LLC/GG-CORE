@@ -135,8 +135,18 @@ fn windows_file_id(file: &File) -> Result<(u32, u64), InferenceError> {
 pub fn hash_file(path: &Path) -> Result<(String, FileIdentity), InferenceError> {
     let mut file = open_nofollow(path)?;
     let identity = FileIdentity::of_open(&file)?;
+    let size = identity.size_bytes();
+    let digest = crate::telemetry::load_phase::timed_bytes("custody_hash", size, || {
+        digest_stream(&mut file)
+    })?;
+    Ok((digest, identity))
+}
+
+/// Lowercase hex SHA-256 of everything `file` yields. One MiB reads keep
+/// syscall overhead negligible against storage and SHA-256 throughput.
+fn digest_stream(file: &mut std::fs::File) -> Result<String, InferenceError> {
     let mut hasher = Sha256::new();
-    let mut buf = [0u8; 65536];
+    let mut buf = vec![0u8; 1 << 20];
     loop {
         let n = file
             .read(&mut buf)
@@ -146,7 +156,7 @@ pub fn hash_file(path: &Path) -> Result<(String, FileIdentity), InferenceError> 
         }
         hasher.update(&buf[..n]);
     }
-    Ok((hex::encode(hasher.finalize()), identity))
+    Ok(hex::encode(hasher.finalize()))
 }
 
 /// Regular-file custody without a digest, for the manifest-free GGUF path:

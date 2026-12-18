@@ -60,3 +60,38 @@ fn row_arithmetic_overflow_refuses() {
     };
     assert_eq!(shape.rows(1), None);
 }
+
+/// A synthetic one-tensor GGUF with `head_count` as a scalar or an array.
+fn dense_file(per_layer_heads: bool) -> tempfile::NamedTempFile {
+    use crate::engine::gguf::offload_projection::gguf_dir::tests::Synth;
+    use std::io::Write;
+    const TYPE_ARRAY: u32 = 9;
+    let mut heads = 5u32.to_le_bytes().to_vec(); // i32 elements
+    heads.extend_from_slice(&2u64.to_le_bytes());
+    heads.extend_from_slice(&8i32.to_le_bytes());
+    heads.extend_from_slice(&32i32.to_le_bytes());
+    let synth = Synth::new().kv_u32("llama.feed_forward_length", 64);
+    let synth = if per_layer_heads {
+        synth.kv_raw("llama.attention.head_count", TYPE_ARRAY, &heads)
+    } else {
+        synth.kv_u32("llama.attention.head_count", 8)
+    };
+    let mut file = tempfile::NamedTempFile::new().expect("temp file");
+    let bytes = synth.tensor("token_embd.weight", 32).build();
+    file.write_all(&bytes).expect("write synthetic GGUF");
+    file
+}
+
+#[test]
+fn a_per_layer_dense_dimension_in_the_file_refuses_the_dense_estimate() {
+    let scalar = dense_file(false);
+    assert!(scalar_only(scalar.path(), "llama", &DENSE_KEYS, &[]).is_some());
+    let per_layer = dense_file(true);
+    assert!(scalar_only(per_layer.path(), "llama", &DENSE_KEYS, &[]).is_none());
+}
+
+#[test]
+fn an_unreadable_file_is_not_proof_of_scalar_dimensions() {
+    let missing = std::path::Path::new("definitely/not/a/model.gguf");
+    assert!(scalar_only(missing, "llama", &DENSE_KEYS, &[]).is_none());
+}

@@ -12,7 +12,8 @@
 //! terms are unchanged. Recurrent/hybrid models (outside the hybrid
 //! allowlist), per-layer arrays (read from the file, since llama.cpp's
 //! metadata strings omit arrays) and any malformed or missing expert
-//! metadata still refuse.
+//! metadata still refuse. A dense estimate is refused too when any dense
+//! dimension is a per-layer array in the file.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -53,6 +54,9 @@ pub(super) fn context_for(
     // (the estimate keeps the non-flash score bound whatever the policy),
     // KV cache type and the prefix-reuse policy.
     let (shape, bytes) = shape_for_config(model, config);
+    if bytes != usize::MAX && !dense_scalars_in_file(model, path) {
+        return (shape, usize::MAX);
+    }
     if bytes != usize::MAX || config.moe_experts != MoeExpertPlacement::Cpu {
         return (shape, bytes);
     }
@@ -106,6 +110,16 @@ fn scalar_only(
         .iter()
         .any(|k| arrays.contains_key(&format!("{arch}.{k}")));
     (!per_layer).then_some(arrays)
+}
+
+/// Whether every dense dimension `model_dims` reads is a scalar in the file.
+/// llama.cpp reports layer 0 for a per-layer head-count array and its string
+/// map omits arrays, so the dense estimate alone could undercount; an
+/// unreadable file is not proof of scalars and refuses too.
+fn dense_scalars_in_file(model: &LlamaModel, path: &Path) -> bool {
+    model
+        .meta_val_str("general.architecture")
+        .is_ok_and(|arch| scalar_only(path, &arch, &DENSE_KEYS, &[]).is_some())
 }
 
 /// `{arch}.{key}` metadata reader.

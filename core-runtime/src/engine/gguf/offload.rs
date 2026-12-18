@@ -17,6 +17,7 @@ use crate::engine::gpu_admission;
 #[cfg(test)]
 use crate::engine::gpu_admission::GPU_ALLOCATION_GATE;
 use crate::engine::InferenceError;
+use crate::telemetry::load_phase::timed;
 
 use super::working_memory::ContextShape;
 use super::GgufConfig;
@@ -85,7 +86,9 @@ pub(super) fn load_weights(
         .then(DeviceBinding::capture)
         .transpose()?;
     let staging_bytes = if let Some(binding) = &binding {
-        preflight::preflight_weights(backend, path, config, binding)?
+        timed("gpu_preflight", || {
+            preflight::preflight_weights(backend, path, config, binding)
+        })?
     } else {
         0
     };
@@ -95,9 +98,11 @@ pub(super) fn load_weights(
         config.moe_experts,
         binding.as_ref(),
     )?;
-    let model = LlamaModel::load_from_file(backend, path, &params)
-        .map_err(|e| InferenceError::ModelError(format!("load: {e}")))?;
-    let (shape, mut bytes) = moe::context_for(&model, path, config);
+    let model = timed("backend_load", || {
+        LlamaModel::load_from_file(backend, path, &params)
+    })
+    .map_err(|e| InferenceError::ModelError(format!("load: {e}")))?;
+    let (shape, mut bytes) = timed("context_bound", || moe::context_for(&model, path, config));
     if shape.gpu_offload {
         // Carry the same staging allowance into every prepared/refill slot.
         // The shared working-memory estimate also reserves these bytes
