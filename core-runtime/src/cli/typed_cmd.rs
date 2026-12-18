@@ -7,8 +7,8 @@
 use std::io::{self, Read};
 use std::time::Duration;
 
+use super::typed_reply_shape::ReplyShape;
 use super::{get_socket_path, CliError, CliIpcClient};
-use crate::engine::output::{valid_classification, valid_embedding};
 use crate::ipc::protocol::{decode_message, encode_message, IpcMessage, RequestId};
 use crate::ipc::protocol_typed::{
     TypedInferenceRequest, TypedInput, TypedResult, TypedTask, TYPED_INFERENCE_FEATURE,
@@ -38,70 +38,6 @@ impl CliIpcClient {
         let result = decode_typed_reply(&reply, request_id)?;
         shape.validate(&result)?;
         Ok(result)
-    }
-}
-
-/// Capture the expected result shape before moving the request onto the wire.
-#[derive(Debug, Clone, Copy)]
-enum ReplyShape {
-    Embedding,
-    Batch(usize),
-    Classification,
-}
-
-impl ReplyShape {
-    fn from_request(request: &TypedInferenceRequest) -> Result<Self, CliError> {
-        match (&request.task, &request.input) {
-            (TypedTask::Embedding, TypedInput::Single(_)) => Ok(Self::Embedding),
-            (TypedTask::Embedding, TypedInput::Batch(items))
-                if (1..=crate::engine::MAX_BATCH_SIZE).contains(&items.len()) =>
-            {
-                Ok(Self::Batch(items.len()))
-            }
-            (TypedTask::TextClassification, TypedInput::Single(_)) => Ok(Self::Classification),
-            _ => Err(CliError::Protocol(
-                "unsupported typed task/input shape".into(),
-            )),
-        }
-    }
-
-    fn validate(self, result: &TypedResult) -> Result<(), CliError> {
-        let valid = match (self, result) {
-            (Self::Embedding, TypedResult::Embedding(item)) => {
-                valid_embedding(&item.vector, item.dimensions)
-            }
-            (Self::Batch(count), TypedResult::EmbeddingBatch { items }) => {
-                items.len() == count
-                    && items.first().is_some_and(|first| {
-                        items.iter().all(|item| {
-                            item.dimensions == first.dimensions
-                                && valid_embedding(&item.vector, item.dimensions)
-                        })
-                    })
-            }
-            (
-                Self::Classification,
-                TypedResult::Classification {
-                    label,
-                    confidence,
-                    all_labels,
-                },
-            ) => valid_classification(
-                label,
-                *confidence,
-                all_labels
-                    .iter()
-                    .map(|item| (item.label.as_str(), item.confidence)),
-            ),
-            _ => false,
-        };
-        if valid {
-            Ok(())
-        } else {
-            Err(CliError::Protocol(
-                "typed result violates requested task or shape".into(),
-            ))
-        }
     }
 }
 
