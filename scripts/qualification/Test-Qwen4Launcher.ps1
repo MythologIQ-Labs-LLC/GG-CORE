@@ -26,8 +26,13 @@ try {
     $env:CORE_AUTH_TOKEN = 'caller-value'
     $start = Join-Path $root 'scripts\Start-GgCore.ps1'
 
-    & $start -LogFile (Join-Path $root 'daemon.log') 3>$null
+    $firstLog = Join-Path $root 'log dir\daemon.log'
+    New-Item -ItemType Directory (Split-Path $firstLog) | Out-Null
+    & $start -LogFile $firstLog 3>$null
     if ($LASTEXITCODE -eq 0) { throw 'Failed daemon start reported success' }
+    # The daemon's output is redirected to a log path that contains a space. (The renamed
+    # where.exe stand-in prints nothing without its MUI file, so only creation is checked.)
+    if (-not [IO.File]::Exists($firstLog)) { throw 'Daemon log not created' }
     if ($env:CORE_AUTH_TOKEN -ne 'caller-value' -or $env:GG_CORE_N_CTX) { throw 'Environment not restored' }
     # Another process can take the mutex only if this thread released it.
     Set-Content $probe -Encoding ascii -Value @'

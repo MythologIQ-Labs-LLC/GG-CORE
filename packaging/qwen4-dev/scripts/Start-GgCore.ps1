@@ -11,7 +11,7 @@ foreach ($spec in @(Get-GgModelFiles)) {
 }
 $settings = Get-GgDaemonEnv -Context $Context
 $previous = @{}
-foreach ($key in @($settings.Keys) + @('CORE_AUTH_TOKEN','GG_CORE_SOCKET_PATH')) {
+foreach ($key in @($settings.Keys) + @('CORE_AUTH_TOKEN','GG_CORE_SOCKET_PATH','GG_CORE_DEV_LOG')) {
     $previous[$key] = [Environment]::GetEnvironmentVariable($key)
 }
 $guard = [Threading.Mutex]::new($false, 'Local\GG-Core-Qwen4-Dev-Serve')
@@ -28,7 +28,12 @@ try {
         $serveArgs = @('serve', '--model', "models/qwen4/$FirstFile", '--model-id', 'qwen4')
         $ErrorActionPreference = 'Continue'
         $global:LASTEXITCODE = 1
-        if ($LogFile) { & .\gg-core-cli.exe @serveArgs 2>&1 | ForEach-Object { [IO.File]::AppendAllText($LogFile, "$_`r`n") } }
+        if ($LogFile) {
+            # Let cmd.exe redirect to the file. A PowerShell pipeline would stop reading
+            # on Ctrl+C while the daemon is still draining, and its shutdown record was lost.
+            $env:GG_CORE_DEV_LOG = $LogFile
+            & $env:ComSpec /d /c ".\gg-core-cli.exe $($serveArgs -join ' ') >> `"%GG_CORE_DEV_LOG%`" 2>&1"
+        }
         else { & .\gg-core-cli.exe @serveArgs }
         $code = $LASTEXITCODE
     } finally { Pop-Location }
