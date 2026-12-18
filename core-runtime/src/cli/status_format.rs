@@ -86,21 +86,18 @@ pub(super) fn display_quantile(value: Option<f64>) -> String {
 
 fn print_resources(status: &SystemStatus) {
     println!("\nResources");
-    println!(
-        "  Memory: {} / {} ({:.1}%)",
-        format_bytes(status.resources.memory_rss_bytes),
-        format_bytes(status.resources.memory_limit_bytes),
-        status.resources.memory_utilization_percent
-    );
-    println!(
-        "    KV Cache: {}   Arena: {}",
-        format_bytes(status.resources.kv_cache_bytes),
-        format_bytes(status.resources.arena_bytes)
-    );
-    println!(
-        "  CPU: {:.1}%    Threads: {}",
-        status.resources.cpu_utilization_percent, status.resources.active_threads
-    );
+    let resources = &status.resources;
+    if resources.memory_limit_bytes == 0 {
+        println!("  Admission budget: N/A");
+    } else {
+        println!(
+            "  Admission budget: {:.1}% reserved (limit {})",
+            resources.memory_utilization_percent,
+            format_bytes(resources.memory_limit_bytes)
+        );
+    }
+    println!("  Process RSS, KV cache, CPU and thread measurements: N/A");
+    println!("  Arena: {}", format_bytes(resources.arena_bytes));
 }
 
 fn print_gpus(status: &SystemStatus) {
@@ -127,16 +124,9 @@ fn print_gpu(gpu: &GpuStatus) {
 
 fn print_scheduler(status: &SystemStatus) {
     println!("\nScheduler");
-    println!(
-        "  Queue Depth: {}   Active Batches: {}   Pending: {}",
-        status.scheduler.queue_depth,
-        status.scheduler.active_batches,
-        status.scheduler.pending_requests
-    );
-    println!(
-        "  Completed: {}   Avg Batch Size: {:.1}",
-        status.scheduler.completed_requests, status.scheduler.avg_batch_size
-    );
+    println!("  Queue Depth: {}", status.scheduler.queue_depth);
+    println!("  Completed: {}", status.scheduler.completed_requests);
+    println!("  Active batches and average batch size: N/A");
 }
 
 fn print_events(status: &SystemStatus) {

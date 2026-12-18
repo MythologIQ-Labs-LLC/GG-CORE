@@ -247,3 +247,37 @@ impl Default for MetricsStore {
         Self::new()
     }
 }
+
+impl MetricsSnapshot {
+    /// Sample shared resident + working reservations at request time.
+    /// These are accounting values, not OS RSS or GPU allocation statistics.
+    pub(crate) fn record_budget(&mut self, limits: &crate::memory::ResourceLimits) {
+        self.gauges.insert(
+            "core_memory_limit_bytes".into(),
+            limits.max_total_memory() as f64,
+        );
+        self.gauges.insert(
+            "core_memory_reserved_bytes".into(),
+            limits.current_memory() as f64,
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn budget_snapshot_tracks_acquire_and_drop() {
+    let limits = crate::memory::ResourceLimits::new(crate::memory::ResourceLimitsConfig {
+        max_memory_per_call: 512,
+        max_total_memory: 1024,
+        max_concurrent: 1,
+    });
+    let store = MetricsStore::new();
+    let mut snapshot = store.snapshot();
+    let guard = limits.try_acquire(256).unwrap();
+    snapshot.record_budget(&limits);
+    assert_eq!(snapshot.gauges["core_memory_limit_bytes"], 1024.0);
+    assert_eq!(snapshot.gauges["core_memory_reserved_bytes"], 256.0);
+    drop(guard);
+    snapshot.record_budget(&limits);
+    assert_eq!(snapshot.gauges["core_memory_reserved_bytes"], 0.0);
+}

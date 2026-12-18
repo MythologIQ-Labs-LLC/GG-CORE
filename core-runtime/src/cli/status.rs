@@ -192,7 +192,11 @@ fn build_status(
     let failed_requests = get_counter(&metrics, "core_requests_failed");
     let tokens_generated = get_counter(&metrics, "core_tokens_output_total");
     let arena_bytes = get_gauge(&metrics, "core_arena_used_bytes") as u64;
-    let queue_depth = get_gauge(&metrics, "core_queue_depth") as u64;
+    let queue_depth = report
+        .as_ref()
+        .map(|r| r.queue_depth as u64)
+        .unwrap_or_else(|| get_gauge(&metrics, "core_queue_depth") as u64);
+    let (memory_limit_bytes, memory_utilization_percent) = memory_budget(metrics.as_ref());
     let memory_pool_bytes = get_gauge(&metrics, "core_memory_pool_used_bytes") as u64;
 
     let latency_hist = metrics
@@ -274,16 +278,13 @@ fn build_status(
                 .unwrap_or(memory_pool_bytes),
             kv_cache_bytes: 0,
             arena_bytes,
-            memory_limit_bytes: 0,
-            memory_utilization_percent: 0.0,
+            memory_limit_bytes,
+            memory_utilization_percent,
             cpu_utilization_percent: 0.0,
             active_threads: 0,
         },
         scheduler: SchedulerStatus {
-            queue_depth: report
-                .as_ref()
-                .map(|r| r.queue_depth as u64)
-                .unwrap_or(queue_depth),
+            queue_depth,
             active_batches: 0,
             pending_requests: queue_depth,
             completed_requests: total_requests,
@@ -358,6 +359,28 @@ fn get_counter(m: &Option<crate::telemetry::MetricsSnapshot>, key: &str) -> u64 
     m.as_ref()
         .and_then(|m| m.counters.get(key).copied())
         .unwrap_or(0)
+}
+
+// Preserve the legacy numeric schema. A zero limit means no complete budget
+// sample. Never divide registry bytes (historically called RSS) by this limit.
+fn memory_budget(metrics: Option<&crate::telemetry::MetricsSnapshot>) -> (u64, f64) {
+    let Some(gauges) = metrics.map(|m| &m.gauges) else {
+        return (0, 0.0);
+    };
+    let (Some(&limit), Some(&used)) = (
+        gauges.get("core_memory_limit_bytes"),
+        gauges.get("core_memory_reserved_bytes"),
+    ) else {
+        return (0, 0.0);
+    };
+    if !(1.0..=9_007_199_254_740_991.0).contains(&limit)
+        || !(0.0..=limit).contains(&used)
+        || limit.fract() != 0.0
+        || used.fract() != 0.0
+    {
+        return (0, 0.0);
+    }
+    (limit as u64, used / limit * 100.0)
 }
 
 fn get_gauge(m: &Option<crate::telemetry::MetricsSnapshot>, key: &str) -> f64 {

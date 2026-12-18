@@ -174,6 +174,8 @@ class Run:
         out = cli.invoke(self.binary, self.env, ["status", "--json"], timeout=30)
         status = json.loads(out.stdout) if out.returncode == 0 else {"exit": out.returncode}
         self.r["status"] = status
+        if not isinstance(status, dict):
+            raise JourneyError("status-invalid")
         requests = status.get("requests", {})
         models = status.get("models", [])
         if not isinstance(requests, dict) or any(
@@ -184,6 +186,16 @@ class Run:
             raise JourneyError("status-model-count")
         if models[0].get("format") != "gguf" or models[0].get("state") != "ready":
             raise JourneyError("status-model-wrong")
+        resources = status.get("resources")
+        if not isinstance(resources, dict):
+            raise JourneyError("status-budget-missing")
+        limit = resources.get("memory_limit_bytes")
+        used = resources.get("memory_utilization_percent")
+        # A verified resident model must hold a positive admission reservation.
+        if (type(limit) is not int or limit <= 0
+                or str(limit) != self.daemon_env.get("GG_CORE_MAX_TOTAL_MEMORY")
+                or type(used) not in (int, float) or not 0 < used <= 100):
+            raise JourneyError("status-budget-invalid")
 
     def unload(self):
         out = cli.invoke(self.binary, self.env, ["models", "unload", self.id], timeout=600)
