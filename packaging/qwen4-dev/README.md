@@ -66,6 +66,16 @@ In a second PowerShell window, from the unpacked package directory, run
 
 Readiness checks for a loaded Qwen4 model and exits with code 1 if unavailable.
 While loading, wait for the daemon window to finish initialization and check again.
+For live replies, run `.\scripts\gg.ps1 chat --stream` instead of `chat`.
+In a standard Windows console, press Escape during generation to close just the
+current CLI client. Partial text stays visible but is not added to history when
+the client is interrupted or exits with an error; the wrapper then waits for the
+daemon's admission slot and budget to return to idle (this does not measure GPU
+frees). Keys typed while a reply streams are consumed, so wait for the next
+prompt. Streaming needs the CLI build that reports terminal receipts; older
+builds can still use ordinary chat. Only a `stop` or `length` finish with
+positive token usage saves a turn.
+
 Chat sends each line with conversation history using qwen4-nothink. Answers appear
 after generation, with a limit of 512 tokens and a 120-second request timeout.
 Use `/status` to inspect the daemon, `/new` to clear history or `/exit` to leave

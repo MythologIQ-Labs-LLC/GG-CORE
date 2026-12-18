@@ -31,6 +31,7 @@ pub mod probe_args;
 pub mod status;
 mod status_budget;
 pub mod status_format;
+mod stream_receipt;
 pub mod structured_cmd;
 pub mod typed_cmd;
 pub mod verify_cmd;

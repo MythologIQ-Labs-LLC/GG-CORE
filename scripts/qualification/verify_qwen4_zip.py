@@ -14,7 +14,7 @@ RECEIPT = "evidence-functional-8k.json"
 MODEL = "bin/models/qwen4/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf.manifest.json"
 FILES = {MODEL, RECEIPT, "PROVENANCE.json", "README.md", "bin/gg-core-cli.exe",
          "bin/cudart64_12.dll", "bin/cublas64_12.dll", "bin/cublasLt64_12.dll",
-         "scripts/GgCoreDev.psm1", "scripts/Install-Qwen4Model.ps1",
+         "scripts/GgCoreChat.ps1", "scripts/GgCoreDev.psm1", "scripts/Install-Qwen4Model.ps1",
          "scripts/Start-GgCore.ps1", "scripts/Test-Package.ps1", "scripts/gg.ps1"}
 STEPS = "serve generate reasoning repeat multi_turn long_prompt stream cancel refused_recovery status unload restart".split()
 

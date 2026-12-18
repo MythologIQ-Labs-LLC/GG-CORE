@@ -11,6 +11,11 @@ try {
     if (-not [IO.File]::Exists($TokenFile)) { throw 'Start-GgCore.ps1 must initialize the daemon first.' }
     Set-GgClientEnv
     $ErrorActionPreference = 'Continue'
+    if ($args.Count -eq 2 -and $args[0] -eq 'chat' -and $args[1] -eq '--stream') {
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        Invoke-GgChat $cli -Stream
+        exit 0
+    }
     if ($args.Count -eq 1 -and $args[0] -in 'chat','ready') {
         [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
         if ($args[0] -eq 'chat') { Invoke-GgChat $cli; exit 0 }
