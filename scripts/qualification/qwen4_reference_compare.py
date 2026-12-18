@@ -26,8 +26,11 @@ def qwen4_nothink(prompt):
 
 
 def reference_args(a, prompt, max_tokens):
+    # GG-CORE always applies a 1.1 repetition penalty over the last 64 tokens
+    # (InferenceParams::to_config); the reference must match it.
     return [str(a.llama_completion), "-m", str(a.model), "-p", prompt, "-n", str(max_tokens),
             "-c", str(a.n_ctx), "-ngl", "99", "--cpu-moe", "--temp", "0", "-s", "42",
+            "--repeat-penalty", "1.1", "--repeat-last-n", "64",
             "-no-cnv", "--no-display-prompt", "--fit", "off"]
 
 
