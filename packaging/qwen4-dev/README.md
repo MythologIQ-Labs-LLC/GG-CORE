@@ -62,8 +62,13 @@ current CLI client. Partial text remains visible but is excluded from history
 when the client is interrupted or exits with an error. Check `/status` before
 retrying because the daemon may still be finishing cancellation. Keyboard
 input during streaming is consumed, so wait for the next prompt before typing.
-Streaming uses the CLI's final newline and successful exit. It cannot distinguish
-length limits from normal stops. Use ordinary chat for explicit finish reasons.
+Streaming requires the matching CLI build with terminal receipts. Only a stop
+or length finish with positive token usage saves a turn. Older binaries can
+still use ordinary chat. After interruption the wrapper looks for two idle
+samples with the original admission budget. This does not measure GPU frees.
+On a dedicated idle daemon, run scripts/qualification/probe_qwen4_cancel.py
+from the checkout with the CLI path and authenticated IPC environment to
+check active admission, client abort, accounting recovery and a follow-up.
 
 Chat sends each line with conversation history using qwen4-nothink. In ordinary chat answers appear
 after generation, with a limit of 512 tokens and a 120-second request timeout.

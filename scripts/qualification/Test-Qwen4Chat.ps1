@@ -32,6 +32,14 @@ try {
         Invoke-GgChat 'Mock-GgCli'
         if ($script:calls -ne 4 -or @(Get-ChildItem -Force -LiteralPath $dir).Count) { throw 'Incomplete chat or leaked file' }
         # Drive the same history and file assertions through the streaming branch.
+        $script:polls = 0
+        function Get-GgIdleBudget {
+            $script:polls++
+            if ($script:polls -eq 2) { return $null }
+            return '100/20'
+        }
+        if (-not (Wait-GgRecovery 'mock' '100/20') -or $script:polls -ne 4) { throw 'Premature recovery' }
+        if (Wait-GgRecovery 'mock' '') { throw 'Missing baseline accepted' }
         function Invoke-GgStream {
             param($Cli, $Path)
             try { $reply = Mock-GgCli infer --messages $Path | ConvertFrom-Json }
@@ -57,11 +65,16 @@ $out.WriteByte(169)
 $out.WriteByte(27)
 if ($Mode -ne 'truncated') { $out.WriteByte(10) }
 $out.Flush()
+$reason = if ($Mode -in 'cancelled','deadline','length') { $Mode } else { 'stop' }
+$record = 'gg-core-stream:' + $env:GG_CORE_STREAM_RECEIPT + ':' +
+    (@{finish_reason=$reason;completion_tokens=1} | ConvertTo-Json -Compress)
+if ($Mode -ne 'missing') { [Console]::Error.WriteLine(); [Console]::Error.WriteLine($record) }
+if ($Mode -eq 'duplicate') { [Console]::Error.WriteLine($record) }
 if ($Mode -eq 'error') { exit 1 }
 '@ | Set-Content -LiteralPath $producer -Encoding Ascii
         $info = [Diagnostics.ProcessStartInfo]::new()
         $info.FileName = (Get-Process -Id $PID).Path
-        foreach ($mode in @('ok','error','truncated','stall')) {
+        foreach ($mode in @('ok','length','cancelled','deadline','missing','duplicate','error','truncated','stall')) {
             $info.Arguments = '-NoProfile -NonInteractive -File "' + $producer + '" ' + $mode
             if ($mode -eq 'stall') {
                 try { Read-GgStream $info 500; throw 'Timeout missed' }
@@ -69,7 +82,7 @@ if ($Mode -eq 'error') { exit 1 }
                 continue
             }
             $answer = Read-GgStream $info 10000
-            if ($mode -eq 'ok') {
+            if ($mode -in 'ok','length') {
                 if ($answer -cne [string][char]233) { throw 'UTF-8 or control filtering failed' }
             } elseif ($null -ne $answer) { throw 'Incomplete stream accepted' }
         }

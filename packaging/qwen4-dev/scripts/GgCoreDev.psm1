@@ -88,6 +88,8 @@ function Read-GgStream {
     $Info.RedirectStandardOutput = $true
     $Info.RedirectStandardError = $true
     $Info.StandardOutputEncoding = [Text.UTF8Encoding]::new($false, $true)
+    $tag = [guid]::NewGuid().ToString('N')
+    $Info.EnvironmentVariables['GG_CORE_STREAM_RECEIPT'] = $tag
     $child = [Diagnostics.Process]::new()
     $child.StartInfo = $Info
     $started = $false
@@ -98,7 +100,7 @@ function Read-GgStream {
     try {
         $started = $child.Start()
         if (-not $started) { throw 'Client did not start.' }
-        $drain = $child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+        $drain = $child.StandardError.ReadToEndAsync()
         $reader = $child.StandardOutput
         $read = $reader.ReadAsync($buffer, 0, $buffer.Length)
         Write-Host -NoNewline 'Qwen4> '
@@ -127,6 +129,18 @@ function Read-GgStream {
         if (-not $text.EndsWith([string][char]10)) { return $null }
         $text = $text.Substring(0, $text.Length - 1)
         if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+        if (-not $drain.Wait(1000)) { return $null }
+        $prefix = "gg-core-stream:$tag" + ':'
+        $records = @($drain.Result.Split([char]10) | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
+        if ($records.Count -ne 1) {
+            Write-Warning 'Missing or ambiguous stream metadata. Use gg.ps1 chat with older builds.'
+            return $null
+        }
+        $meta = $records[0].Substring($prefix.Length) | ConvertFrom-Json -ErrorAction Stop
+        if ($meta.finish_reason -isnot [string] -or $meta.finish_reason -cnotin 'stop','length' -or
+            ($meta.completion_tokens -isnot [int] -and $meta.completion_tokens -isnot [long]) -or
+            $meta.completion_tokens -lt 1 -or $meta.completion_tokens -gt 512) { return $null }
+        Write-Host (" [{0}, {1} generated tokens]" -f $meta.finish_reason, $meta.completion_tokens)
         return $text
     } finally {
         try {
@@ -150,6 +164,42 @@ function Invoke-GgStream {
     $info.Arguments = 'infer --model qwen4 --messages "' + $Path +
         '" --chat-template qwen4-nothink --max-tokens 512 --timeout-ms 120000 --stream'
     Read-GgStream $info
+}
+
+function Get-GgIdleBudget {
+    param([string]$Cli)
+    $info = [Diagnostics.ProcessStartInfo]::new($Cli, 'status --json')
+    $info.UseShellExecute = $false
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $p = [Diagnostics.Process]::Start($info)
+    try {
+        $output = $p.StandardOutput.ReadToEndAsync()
+        $errors = $p.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+        if (-not $p.WaitForExit(2000)) { $p.Kill(); return $null }
+        if ($p.ExitCode -ne 0 -or -not $output.Wait(500)) { return $null }
+        $status = $output.Result | ConvertFrom-Json -ErrorAction Stop
+        $r = $status.resources
+        if ($null -eq $r.admission_slots_used -or $r.admission_slots_used -ne 0 -or
+            $r.admission_slots_limit -ne 1 -or $r.memory_limit_bytes -le 0 -or
+            $r.memory_utilization_percent -le 0 -or $r.memory_utilization_percent -gt 100 -or
+            $status.scheduler.queue_depth -ne 0 -or @($status.models).Count -ne 1 -or
+            $status.models[0].state -ne 'ready') { return $null }
+        return "$($r.memory_limit_bytes)/$($r.memory_utilization_percent)"
+    } finally { $p.Dispose() }
+}
+
+function Wait-GgRecovery {
+    param([string]$Cli, [string]$Baseline)
+    if (-not $Baseline) { return $false }
+    $until = [Diagnostics.Stopwatch]::StartNew()
+    $matchesSeen = 0
+    while ($until.ElapsedMilliseconds -lt 10000) {
+        Start-Sleep -Milliseconds 250
+        if ((Get-GgIdleBudget $Cli) -ceq $Baseline) { $matchesSeen++ } else { $matchesSeen = 0 }
+        if ($matchesSeen -ge 2) { return $true }
+    }
+    return $false
 }
 
 function Invoke-GgChat {
@@ -180,10 +230,14 @@ function Invoke-GgChat {
             $file.Write($bytes, 0, $bytes.Length)
             $file.Flush()
             if ($Stream) {
+                try { $baseline = Get-GgIdleBudget $Cli } catch { $baseline = $null }
                 try { $answer = Invoke-GgStream $Cli $path }
                 catch { $answer = $null }
                 if ([string]::IsNullOrWhiteSpace($answer)) {
-                    Write-Warning 'Stream interrupted or unavailable. History unchanged. Check /status before retrying.'
+                    Write-Warning 'Stream incomplete. History unchanged.'
+                    try { $idle = Wait-GgRecovery $Cli $baseline } catch { $idle = $false }
+                    if ($idle) { Write-Host 'Queue empty, slot free and admission budget restored.' }
+                    else { Write-Warning 'Recovery unconfirmed. Check /status before retrying.' }
                 } else {
                     $history = $turns + @(@{ role = 'assistant'; content = $answer })
                 }

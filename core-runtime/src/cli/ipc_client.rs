@@ -25,6 +25,22 @@ use crate::ipc::protocol::{
 };
 use crate::telemetry::MetricsSnapshot;
 
+fn emit_stream_receipt(chunk: &crate::ipc::protocol::StreamChunk) {
+    let Ok(tag) = std::env::var("GG_CORE_STREAM_RECEIPT") else {
+        return;
+    };
+    if tag.len() != 32 || !tag.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return;
+    }
+    // Keep terminal metadata separate from untrusted generated stdout.
+    let receipt = serde_json::json!({
+        "finish_reason": chunk.finish_reason,
+        "prompt_tokens": chunk.prompt_tokens,
+        "completion_tokens": chunk.completion_tokens,
+    });
+    eprintln!("gg-core-stream:{tag}:{receipt}");
+}
+
 /// CLI client errors.
 #[derive(Error, Debug)]
 pub enum CliError {
@@ -229,6 +245,9 @@ impl CliIpcClient {
                     }
                     // The daemon reports stream failures (unknown model,
                     // validation, engine errors) as a chunk carrying `error`.
+                    if chunk.is_final || chunk.error.is_some() {
+                        emit_stream_receipt(&chunk);
+                    }
                     if let Some(err) = chunk.error {
                         return Err(CliError::Protocol(err));
                     }
