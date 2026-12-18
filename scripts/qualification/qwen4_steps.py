@@ -113,12 +113,19 @@ class Run:
             raise JourneyError("multi-turn-lost-history")
 
     def long_prompt(self, n_ctx):
-        words = "".join(FILLER.format(n=n) for n in range(1, 400)).split()
+        words = "".join(FILLER.format(n=n) for n in range(1, 1 + n_ctx // 16)).split()
         # About 1.4 tokens per word for this text; aim for ~75% of the context.
         text = " ".join(words[: int(n_ctx * 0.75 / 1.4)])
-        reply = self.ask(["--prompt", text + "\n\nIn one sentence, what does the archive contain?"], 64)
+        # Sent as a --messages file: a 12K+ token prompt exceeds the Windows
+        # command-line limit (32,767 characters) as a --prompt argument.
+        path = Path(self.env["GGQ_TEMP"]) / "long_prompt.json"
+        question = text + "\n\nIn one sentence, what does the archive contain?"
+        path.write_text(json.dumps([{"role": "user", "content": question}]), encoding="utf-8")
+        reply = self.ask(["--messages", str(path)], 64)
         self.r["long_prompt"] = {k: reply.get(k) for k in
                                  ("prompt_tokens", "completion_tokens", "finish_reason", "seconds", "output")}
+        if (reply.get("prompt_tokens") or 0) < n_ctx * 0.6:
+            raise JourneyError("long-prompt-too-short")
 
     def stream(self):
         args = ["infer", "--model", self.id, "--prompt", "Count from one to ten.",
