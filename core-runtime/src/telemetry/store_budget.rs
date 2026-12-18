@@ -1,7 +1,7 @@
 //! Admission-budget gauges sampled into a metrics snapshot at request time
 //! (split from `store.rs`, Section 4 Razor).
 
-use super::{MetricsSnapshot, MetricsStore};
+use super::MetricsSnapshot;
 
 impl MetricsSnapshot {
     /// Sample shared resident + working reservations at request time.
@@ -34,7 +34,7 @@ fn budget_snapshot_tracks_acquire_and_drop() {
         max_total_memory: 1024,
         max_concurrent: 1,
     });
-    let store = MetricsStore::new();
+    let store = super::MetricsStore::new();
     let mut snapshot = store.snapshot();
     let resident = limits.reserve_resident(128).unwrap();
     let guard = limits.try_acquire(256).unwrap();
