@@ -41,6 +41,34 @@ def unique(pairs):
     return result
 
 
+def check_recovery(receipt):
+    stops = receipt.get("shutdowns")
+    require(isinstance(stops, list) and len(stops) == 2 and all(
+        isinstance(s, dict) and s.get("forced_kill") is False
+        and type(s.get("exit")) is int and s["exit"] == 0 for s in stops),
+        "two clean shutdowns required")
+    require(type(receipt.get("unload_exit")) is int and receipt["unload_exit"] == 0
+            and receipt.get("listed_after_unload") == [], "unload not confirmed")
+    gpu = receipt.get("daemon_gpu_mib")
+    require(isinstance(gpu, dict) and {"loaded", "after_unload"} <= gpu.keys(),
+            "missing GPU observations")
+    loaded, held = gpu["loaded"], gpu["after_unload"]
+    require(all(x is None or (type(x) is int and x >= 0) for x in (loaded, held)),
+            "invalid daemon memory")
+    if held is not None:
+        require(loaded is not None and loaded > 512, "blind daemon counter")
+        source = "daemon"
+    else:
+        source = "device"
+        memory = receipt.get("memory", {})
+        before = memory.get("before_serve", {}).get("gpu_used_mib")
+        require(type(before) is int and before >= 0, "missing device baseline")
+        held = receipt.get("gpu_held_after_unload_mib")
+        require(type(held) is int and held >= -before, "missing device delta")
+    require(held <= 512 and receipt["gpu_reclamation"].get("unload_source") == source,
+            "inconsistent GPU reclamation")
+
+
 def verify(path, expected):
     with open(path, "rb") as source:
         require(digest(source, 2 << 30) == expected.lower(), "archive hash mismatch")
@@ -89,6 +117,7 @@ def verify(path, expected):
                     "missing or mismatched stage evidence: rerun the signed 8K development journey")
             require(receipt.get("gpu_reclamation", {}).get("verdict") == "PASS"
                     and receipt["gpu_reclamation"].get("failures") == [], "GPU reclamation unconfirmed")
+            check_recovery(receipt)
             build = prov["source"]["build_commit"]
             require(re.fullmatch("[0-9a-f]{40}", build) and root.endswith(build[:7]), "build identity")
             require(prov["schema"] == "gg-core-dev-package-provenance-v1", "provenance schema")

@@ -6,6 +6,9 @@ import zipfile
 from pathlib import Path
 
 import verify_qwen4_zip as gate
+import qwen4_stage
+
+PACKAGE = Path(__file__).resolve().parents[2] / "packaging/qwen4-dev"
 
 
 def sha(data):
@@ -15,14 +18,47 @@ def sha(data):
 class ZipTests(unittest.TestCase):
     def check(self, mode):
         files = dict.fromkeys(gate.FILES, b"fixture")
+        if mode == "packaged-scripts":
+            for script in (PACKAGE / "scripts").glob("*"):
+                files["scripts/" + script.name] = script.read_bytes()
+            files[gate.MODEL] = (PACKAGE / "qwen4.manifest.json").read_bytes()
+            files["README.md"] = (PACKAGE / "README.md").read_bytes()
         steps = dict.fromkeys(gate.STEPS, "PASS")
         if mode == "skipped":
             del steps["cancel"]
         receipt = dict(schema="gg-core-qwen4-functional-dev-v2", classification="DEV-RUN",
                        n_ctx=16384 if mode == "context" else 8192, steps=steps, verdict="PASS")
-        receipt["gpu_reclamation"] = dict(verdict="PASS", failures=[])
+        receipt["gpu_reclamation"] = dict(verdict="PASS", failures=[], unload_source="daemon")
+        receipt.update(shutdowns=[dict(exit=0, forced_kill=False) for _ in range(2)],
+                       unload_exit=0, listed_after_unload=[],
+                       daemon_gpu_mib=dict(loaded=3146, after_unload=250),
+                       gpu_held_after_unload_mib=1859, memory={"before_serve": {"gpu_used_mib": 600}})
+        if mode == "forced":
+            receipt["shutdowns"][0]["forced_kill"] = True
+        if mode == "missing-stop":
+            receipt["shutdowns"].pop()
+        if mode == "exit":
+            receipt["shutdowns"][1]["exit"] = False
+        if mode == "registered":
+            receipt["listed_after_unload"] = ["qwen4"]
+        if mode == "held":
+            receipt["daemon_gpu_mib"]["after_unload"] = 513
+        if mode == "blind":
+            receipt["daemon_gpu_mib"]["loaded"] = 0
+        if mode.startswith("fallback"):
+            receipt["daemon_gpu_mib"]["after_unload"] = None
+            receipt["gpu_reclamation"]["unload_source"] = "device"
+            receipt["gpu_held_after_unload_mib"] = 512 if mode == "fallback" else 513
         receipt["stage_rechecked"] = True
         receipt["stage_sha256"] = {k: sha(v) for k, v in files.items() if k.endswith((".exe", ".dll"))}
+        if mode == "packaged-scripts":
+            with tempfile.TemporaryDirectory() as tmp:
+                binary = Path(tmp) / "gg-core-cli.exe"
+                for name in qwen4_stage.NAMES:
+                    (binary.parent / name).write_bytes(files["bin/" + name])
+                self.assertTrue(qwen4_stage.capture(receipt, binary, "before"))
+                self.assertTrue(qwen4_stage.capture(receipt, binary, "after"))
+            receipt["gpu_reclamation"] = qwen4_stage.reclamation(receipt)
         if mode == "legacy":
             del receipt["stage_sha256"]
         if mode == "changed":
@@ -63,6 +99,20 @@ class ZipTests(unittest.TestCase):
 
     def test_complete(self):
         self.check("valid")
+        self.check("fallback")
+
+    def test_packaged_scripts_and_stage_receipt(self):
+        self.check("packaged-scripts")
+
+    def test_windows_inventory_matches_zip(self):
+        script = PACKAGE / "scripts/Test-Package.ps1"
+        body = script.read_text().split("$required = @(", 1)[1].split(")", 1)[0]
+        self.assertCountEqual([line.strip().strip("'") for line in body.splitlines() if line.strip()], gate.FILES)
+
+    def test_contradictory_evidence(self):
+        for mode in "forced missing-stop exit registered held blind fallback-held".split():
+            with self.subTest(mode=mode), self.assertRaises(ValueError):
+                self.check(mode)
 
     def test_reject(self):
         for mode in "legacy changed unchecked gpu cli dll pin duplicate incomplete tamper missing extra alias receipt skipped context".split():
