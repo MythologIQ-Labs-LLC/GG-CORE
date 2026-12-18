@@ -33,7 +33,12 @@ pub(super) fn emit(chunk: &StreamChunk) {
 #[test]
 fn only_a_32_hex_digit_tag_enables_the_receipt() {
     assert!(valid_tag("0123456789abcdefABCDEF0123456789"));
-    for tag in ["", "0123", "0123456789abcdef0123456789abcdeg", "0123456789abcdef0123456789abcdef0"] {
+    for tag in [
+        "",
+        "0123",
+        "0123456789abcdef0123456789abcdeg",
+        "0123456789abcdef0123456789abcdef0",
+    ] {
         assert!(!valid_tag(tag), "{tag}");
     }
 }

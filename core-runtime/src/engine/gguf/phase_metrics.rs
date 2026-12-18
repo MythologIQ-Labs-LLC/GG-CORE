@@ -29,7 +29,8 @@ pub(super) fn prefilled(ctx: &LlamaContext<'_>, elapsed: Duration, total: usize,
     let last = ctx.kv_cache_seq_pos_max(0);
     if let Some(width) = span(first, last) {
         metrics::counter!("core_gguf_prefill_kv_span_total").increment(width);
-        metrics::counter!("core_gguf_prefill_context_positions_total").increment(ctx.n_ctx() as u64);
+        metrics::counter!("core_gguf_prefill_context_positions_total")
+            .increment(ctx.n_ctx() as u64);
         metrics::counter!("core_gguf_prefill_kv_samples_total").increment(1);
     }
 }
