@@ -67,20 +67,38 @@ In a second window:
 - `--temperature 0` is greedy and repeatable.
 - `--json` prints the output plus prompt and completion token counts.
 
+## A complete session
+
+| Step | Window | Command |
+|---|---|---|
+| 1. Start the daemon | A | `.\scripts\Start-GgCore.ps1 -LogFile .\daemon.log` |
+| 2. Load the model | A | Loaded at start; wait until `.\scripts\gg.ps1 status` shows `qwen4` `ready` (about 30 s from NVMe) |
+| 3. Prompt | B | `.\scripts\gg.ps1 infer --model qwen4 --chat-template qwen4-nothink --max-tokens 512 --prompt "Explain how a heat pump works."` |
+| 4. Stream | B | Add `--stream` to the same command; tokens print as they arrive |
+| 5. Status | B | `.\scripts\gg.ps1 status` (`--json` for scripts) |
+| 6. Cancel | B | Press Ctrl+C in window B while a `--stream` request is running |
+| 7. Next prompt | B | Run step 3 again; the daemon serves it normally |
+| 8. Shut down | A | Ctrl+C in window A; the daemon drains and prints `Shutdown complete` |
+
 ## Known limitations
 
-- Measured on the reference workstation at 8K (DEV-RUN, `evidence-functional-8k.json`): 15–22 generated tokens per
-  second and about 150 prompt tokens per second for a 6,000-token prompt. The experts run on the CPU.
-- The daemon's working set grows to about 13.5 GB as the experts are paged in; about 2.9 GB of GPU memory is used.
-- Greedy output matches the pinned llama.cpp reference for the first sentence, then diverges at a near-tie
-  (`--temperature 0` is repeatable within GG-CORE, but not bit-identical to the reference).
-- `status` reports request and token counters and the model format; KV-cache, memory-limit and CPU figures still read 0.
-- One request runs at a time, and a second one waits in the queue.
+- Measured on the reference workstation at 8K with the GPU otherwise idle (DEV-RUN, three repetitions, median):
+  about 35 generated tokens per second, about 1.9 s to the first token for a short prompt, and about 650 prompt
+  tokens per second for a 4,000-token prompt. The experts run on the CPU. Another program using the GPU at the
+  same time (for example a renderer) can cut these several-fold.
+- The daemon's working set grows to about 15 GB as the experts are paged in; about 3.4 GB of GPU memory is used.
+- Greedy output (`--temperature 0`) matched the pinned llama.cpp reference exactly on the recorded checks,
+  with the reference given GG-CORE's fixed repetition penalty (1.1 over the last 64 tokens). Exact parity
+  in general is not promised.
+- `status` reports request and token counters, the model, the admission memory budget and the admission
+  slots in use. Process memory, KV-cache, CPU and thread figures show as N/A (0 in `--json`).
+- One request runs at a time, and a second one waits in the queue. A stop (Ctrl+C or a deadline) during a
+  long prompt takes effect at the next 512-token prefill chunk.
 - The runtime enforces model custody, IPC authentication and resource bounds.
   It is not a network or filesystem sandbox on Windows; see `SECURITY.md` in
   the source.
-- Unverified: 16K and 32K contexts, output parity beyond the greedy check
-  recorded with this build, and the native GPU qualification gates.
+- Unverified: output parity beyond the recorded greedy checks, and the native GPU qualification gates.
+  16K and 32K: see `PROVENANCE.json` and #289 for the current development evidence.
 
 ## Verify and roll back
 
