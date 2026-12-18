@@ -5,6 +5,8 @@ records what it observed in ``run.r``. DEV-RUN only: none of this replaces
 the native gate or formal qualification.
 """
 import json
+import os
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -79,7 +81,9 @@ class Run:
         args = [str(self.binary), "serve", "--model", self.path, "--model-id", self.id]
         start = time.monotonic()
         with open(self.log, "ab") as log:
-            self.daemon = subprocess.Popen(args, cwd=str(self.binary.parent),
+            # Own process group, so stop() can send CTRL_BREAK to the daemon only.
+            group = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+            self.daemon = subprocess.Popen(args, cwd=str(self.binary.parent), creationflags=group,
                                            env=dict(self.env, **self.daemon_env), stdout=log, stderr=log)
         cli.wait_ready(self.binary, self.env, self.daemon, [self.id], 1800)
         self.r["loads"].append(round(time.monotonic() - start, 1))
@@ -215,9 +219,17 @@ class Run:
         self.r["after_restart"] = {k: reply.get(k) for k in ("completion_tokens", "finish_reason", "seconds")}
 
     def stop(self):
-        if self.daemon and self.daemon.poll() is None:
-            self.daemon.terminate()
-            try:
-                self.daemon.wait(timeout=60)
-            except subprocess.TimeoutExpired:
-                self.daemon.kill()
+        """Graceful stop (CTRL_BREAK, SIGTERM elsewhere); a hard kill after 60 s is recorded."""
+        if not self.daemon or self.daemon.poll() is not None:
+            return
+        start, forced = time.monotonic(), False
+        self.daemon.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
+        try:
+            self.daemon.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            forced = True
+            self.daemon.kill()
+            self.daemon.wait(timeout=60)
+        self.r.setdefault("shutdowns", []).append(
+            {"exit": self.daemon.returncode, "forced_kill": forced,
+             "seconds": round(time.monotonic() - start, 1)})
