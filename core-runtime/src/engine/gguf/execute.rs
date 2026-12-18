@@ -88,6 +88,7 @@ impl LlamaBackendInner {
         let start_pos = tokens.len() as i32;
         let mut acc: Vec<LlamaToken> = Vec::new();
         let (mut emitted, mut output_open, mut eog) = (0usize, true, false);
+        let mut timing = super::phase_metrics::Decode::default();
         for offset in 0..limit {
             if stopped(is_cancelled, Phase::Decode, offset, 0) {
                 output_open = false;
@@ -102,7 +103,9 @@ impl LlamaBackendInner {
             if eog || offset + 1 == limit {
                 break;
             }
+            let start = std::time::Instant::now();
             commit(ctx, &mut batch, tok, start_pos + offset as i32, &mut track)?;
+            timing.record(start.elapsed());
         }
         self.finish_stream(sender, sanitizer, &acc, is_cancelled, emitted, output_open)?;
         Ok(StreamUsage::measured(tokens.len(), emitted, eog))
@@ -212,6 +215,7 @@ impl LlamaBackendInner {
         let start_pos = tokens.len() as i32;
         // The final sampled token requires no extra decode once context is full.
         let limit = (max_tok as usize).min(ctx.n_ctx() as usize - tokens.len());
+        let mut timing = super::phase_metrics::Decode::default();
         for offset in 0..limit {
             if stopped(is_cancelled, Phase::Decode, offset, 0) {
                 return Ok((out, FinishReason::Cancelled));
@@ -224,7 +228,9 @@ impl LlamaBackendInner {
             if offset + 1 == limit {
                 return Ok((out, FinishReason::MaxTokens));
             }
+            let start = std::time::Instant::now();
             commit(ctx, &mut batch, tok, start_pos + offset as i32, &mut track)?;
+            timing.record(start.elapsed());
         }
         Ok((out, FinishReason::MaxTokens))
     }

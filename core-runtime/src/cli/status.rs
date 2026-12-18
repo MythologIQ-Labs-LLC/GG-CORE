@@ -10,6 +10,9 @@ use super::status_format::print_status_human;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SystemStatus {
+    /// Cumulative native GGUF measurements. Absent on older daemons.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub gguf_phase_totals: std::collections::BTreeMap<String, u64>,
     pub health: HealthState,
     pub uptime_secs: u64,
     pub version: VersionInfo,
@@ -238,6 +241,24 @@ fn build_status(
     };
 
     SystemStatus {
+        gguf_phase_totals: metrics
+            .iter()
+            .flat_map(|snapshot| &snapshot.counters)
+            .filter_map(|(name, value)| {
+                let key = name.strip_prefix("core_gguf_")?;
+                match key {
+                    "prefill_tokens_total"
+                    | "prefix_reused_tokens_total"
+                    | "prefill_ns_total"
+                    | "prefill_kv_span_total"
+                    | "prefill_context_positions_total"
+                    | "prefill_kv_samples_total"
+                    | "decode_commits_total"
+                    | "decode_ns_total" => Some((key.to_owned(), *value)),
+                    _ => None,
+                }
+            })
+            .collect(),
         health,
         uptime_secs,
         version: VersionInfo {
