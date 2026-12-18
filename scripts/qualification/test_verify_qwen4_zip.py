@@ -20,6 +20,19 @@ class ZipTests(unittest.TestCase):
             del steps["cancel"]
         receipt = dict(schema="gg-core-qwen4-functional-dev-v2", classification="DEV-RUN",
                        n_ctx=16384 if mode == "context" else 8192, steps=steps, verdict="PASS")
+        receipt["gpu_reclamation"] = dict(verdict="PASS", failures=[])
+        receipt["stage_rechecked"] = True
+        receipt["stage_sha256"] = {k: sha(v) for k, v in files.items() if k.endswith((".exe", ".dll"))}
+        if mode == "legacy":
+            del receipt["stage_sha256"]
+        if mode == "changed":
+            receipt["stage_error"] = "stage-changed-during-run"
+        if mode == "unchecked":
+            receipt["stage_rechecked"] = False
+        if mode == "gpu":
+            receipt["gpu_reclamation"]["failures"] = ["unclean-or-missing-shutdown"]
+        if mode in ("cli", "dll"):
+            files["bin/" + ("gg-core-cli.exe" if mode == "cli" else "cublas64_12.dll")] = b"different"
         files[gate.RECEIPT] = json.dumps(receipt).encode()
         run = dict(steps=steps, verdict="PASS", receipt_sha256=sha(files[gate.RECEIPT]))
         if mode == "receipt":
@@ -52,6 +65,6 @@ class ZipTests(unittest.TestCase):
         self.check("valid")
 
     def test_reject(self):
-        for mode in "pin duplicate incomplete tamper missing extra alias receipt skipped context".split():
+        for mode in "legacy changed unchecked gpu cli dll pin duplicate incomplete tamper missing extra alias receipt skipped context".split():
             with self.subTest(mode=mode), self.assertRaises(ValueError):
                 self.check(mode)

@@ -41,9 +41,12 @@ class ReclamationTests(unittest.TestCase):
                 if change:
                     samples.update(change)
 
+            binary = Path(tmp) / "gg-core-cli.exe"
+            for name in ("gg-core-cli.exe", "cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll"):
+                (Path(tmp) / name).write_bytes(b"fixture")
             with patch.object(journey, "run_steps", steps), patch.object(gpu.time, "sleep"), \
                     patch.object(gpu, "reading", side_effect=[("a", n, 16384) for n in [1000]*3 + [final]*3]), redirect_stdout(StringIO()):
-                code = journey.main(["--binary", "fake", "--model", "fixture", "--receipt",
+                code = journey.main(["--binary", str(binary), "--model", "fixture", "--receipt",
                                      str(receipt), "--daemon-log", str(log)])
             data = json.loads(receipt.read_text())
             self.assertEqual(data["verdict"], "FAIL" if code else "PASS")

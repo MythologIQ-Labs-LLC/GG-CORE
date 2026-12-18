@@ -20,6 +20,7 @@ from pathlib import Path
 from journey_cli import JourneyError
 from qwen4_steps import RECLAIM_SLACK_MIB, Run
 from standalone_journey import client_env
+from qwen4_stage import capture
 
 STEP_ERRORS = (JourneyError, ValueError, KeyError, OSError, subprocess.SubprocessError)
 PHASE = re.compile(r"^load-phase: (\S+) (\d+) ms(?: (\d+) bytes (\d+) MiB/s)?")
@@ -78,9 +79,15 @@ def main(argv=None):
     env_d = daemon_env(a)
     receipt = {"schema": "gg-core-qwen4-functional-dev-v2", "classification": "DEV-RUN",
                "n_ctx": a.n_ctx, "daemon_env": env_d, "steps": {}}
+    binary = a.binary.resolve()
+    if not capture(receipt, binary, "before"):
+        receipt["verdict"] = "FAIL"
+        a.receipt.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+        print(receipt["stage_error"])
+        return 1
     with tempfile.TemporaryDirectory(prefix="ggqwen4-") as temp:
         env = dict(client_env(temp), GGQ_TEMP=temp)
-        run = Run(a.binary.resolve(), a.model, "qwen4", env_d, env, a.daemon_log)
+        run = Run(binary, a.model, "qwen4", env_d, env, a.daemon_log)
         run.r["memory"]["before_serve"] = {"gpu_used_mib": run.gpu.window("before_serve")}
         steps = steps_for(run, a.n_ctx)
         try:
@@ -95,12 +102,13 @@ def main(argv=None):
     reclaimed = run.gpu.verdict(run.r.get("shutdowns", []), RECLAIM_SLACK_MIB)
     receipt.update(run.r)
     receipt["load_phases"] = load_phases(a.daemon_log)
+    stable = capture(receipt, binary, "after")
     passed = [v == "PASS" for v in receipt["steps"].values()]
-    ok = len(passed) == len(steps) and all(passed) and reclaimed and "shutdown_error" not in receipt
+    ok = stable and len(passed) == len(steps) and all(passed) and reclaimed and "shutdown_error" not in receipt
     receipt["verdict"] = "PASS" if ok else "FAIL"
     a.receipt.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"verdict": receipt["verdict"], "steps": receipt["steps"],
-                      "gpu_failures": run.gpu.report["failures"]}, indent=2))
+                      "stage_error": receipt.get("stage_error"), "gpu_failures": run.gpu.report["failures"]}, indent=2))
     return 0 if receipt["verdict"] == "PASS" else 1
 
 
