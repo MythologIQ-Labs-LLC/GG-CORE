@@ -1,6 +1,6 @@
 """Offline #289 ZIP preflight. Supply a trusted SHA256 independently of the ZIP.
 
-Run: python verify_qwen4_zip.py PACKAGE.zip EXPECTED_SHA256
+Run: python verify_qwen4_zip.py PACKAGE.zip EXPECTED_SHA256 [--unpacked FRESH_ROOT]
 Does not extract or execute files. Keep the Windows Authenticode and native gates.
 """
 import argparse
@@ -9,6 +9,7 @@ import json
 import re
 import stat
 import zipfile
+from pathlib import Path
 
 RECEIPT = "evidence-functional-8k.json"
 MODEL = "bin/models/qwen4/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf.manifest.json"
@@ -69,7 +70,28 @@ def check_recovery(receipt):
             "inconsistent GPU reclamation")
 
 
-def verify(path, expected):
+def check_unpacked(root, hashes):
+    """Check a fresh extraction before adding logs, user files or model shards."""
+    directories = ("", "bin", "bin/models", "bin/models/qwen4", "scripts")
+    for name in directories:
+        directory = root / name
+        info = directory.lstat()
+        require(stat.S_ISDIR(info.st_mode) and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                f"unsafe extraction directory: {name}")
+        prefix = name + "/" if name else ""
+        expected = {p[len(prefix):].split("/", 1)[0] for p in hashes if p.startswith(prefix)}
+        actual = {entry.name for entry in directory.iterdir()}
+        require(expected == actual, f"unexpected or missing files under {name or 'package root'}")
+    for name, expected in hashes.items():
+        path = root / name
+        info = path.lstat()
+        require(stat.S_ISREG(info.st_mode) and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                f"unsafe extracted file: {name}")
+        with path.open("rb") as stream:
+            require(digest(stream, 1 << 30) == expected, f"extracted file differs: {name}")
+
+
+def verify(path, expected, unpacked=None):
     with open(path, "rb") as source:
         require(digest(source, 2 << 30) == expected.lower(), "archive hash mismatch")
         with zipfile.ZipFile(source) as archive:
@@ -129,15 +151,22 @@ def verify(path, expected):
             require(run["verdict"] == receipt["verdict"] == "PASS"
                     and run["steps"] == receipt["steps"] == dict.fromkeys(STEPS, "PASS"),
                     "incomplete functional acceptance")
+            if unpacked is not None:
+                with archive.open(entries[prefix + "SHA256SUMS"]) as stream:
+                    hashes["SHA256SUMS"] = digest(stream, 4 << 20)
+                check_unpacked(Path(unpacked), hashes)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive")
     parser.add_argument("sha256")
+    parser.add_argument("--unpacked", type=Path, help="fresh package root before model installation")
     args = parser.parse_args()
     try:
-        verify(args.archive, args.sha256)
+        verify(args.archive, args.sha256, args.unpacked)
     except (AttributeError, ValueError, OSError, KeyError, TypeError, RuntimeError, zipfile.BadZipFile) as exc:
         parser.error("package rejected: " + str(exc))
+    if args.unpacked is not None:
+        print("Fresh extraction matches the pinned archive.")
     print("ZIP inventory, hashes and 8K development receipt consistent. Verify Authenticode separately.")

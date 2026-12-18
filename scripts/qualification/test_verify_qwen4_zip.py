@@ -95,7 +95,40 @@ class ZipTests(unittest.TestCase):
             with zipfile.ZipFile(path, "w") as archive:
                 for name, data in files.items():
                     archive.writestr("gg-core-qwen4-dev-aaaaaaa/" + name, data)
+            if mode.startswith("extract"):
+                root = Path(tmp) / "fresh package [Qwen4]"
+                for name, data in files.items():
+                    item = root / name
+                    item.parent.mkdir(parents=True, exist_ok=True)
+                    item.write_bytes(data)
+                if mode == "extract-extra":
+                    (root / "bin/unknown.dll").write_bytes(b"unexpected")
+                if mode == "extract-modified":
+                    (root / "scripts/gg.ps1").write_bytes(b"modified")
+                if mode == "extract-checksum":
+                    (root / "SHA256SUMS").write_bytes(b"replacement")
+                if mode == "extract-missing":
+                    (root / gate.MODEL).unlink()
+                if mode == "extract-link":
+                    original = root / "README.md"
+                    target = Path(tmp) / "other"
+                    original.rename(target)
+                    try:
+                        original.symlink_to(target)
+                    except OSError:
+                        self.skipTest("symlinks unavailable")
+                return gate.verify(path, sha(path.read_bytes()), unpacked=root)
             gate.verify(path, "0" * 64 if mode == "pin" else sha(path.read_bytes()))
+
+    def test_fresh_directory(self):
+        self.check("extract")
+        for case in ("extra", "modified", "checksum", "missing"):
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                self.check("extract-" + case)
+
+    def test_redirected_file(self):
+        with self.assertRaises(ValueError):
+            self.check("extract-link")
 
     def test_complete(self):
         self.check("valid")

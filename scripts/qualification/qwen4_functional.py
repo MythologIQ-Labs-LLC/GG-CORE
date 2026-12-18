@@ -76,13 +76,30 @@ def main(argv=None):
     p.add_argument("--receipt", required=True, type=Path)
     p.add_argument("--daemon-log", required=True, type=Path)
     a = p.parse_args(argv)
+    if a.receipt.resolve() == a.daemon_log.resolve():
+        p.error("use distinct receipt and daemon log paths")
+    if a.daemon_log.exists() or a.daemon_log.is_symlink():
+        p.error("use a fresh daemon log path to avoid mixing runs")
+    try:
+        output = a.receipt.open("x", encoding="utf-8")
+    except OSError as exc:
+        p.error(f"cannot create fresh receipt: {exc}")
+    with output:
+        try:
+            a.daemon_log.touch(exist_ok=False)
+        except OSError as exc:
+            p.error(f"cannot create fresh daemon log: {exc}")
+        return execute(a, output)
+
+
+def execute(a, output):
     env_d = daemon_env(a)
     receipt = {"schema": "gg-core-qwen4-functional-dev-v2", "classification": "DEV-RUN",
                "n_ctx": a.n_ctx, "daemon_env": env_d, "steps": {}}
     binary = a.binary.resolve()
     if not capture(receipt, binary, "before"):
         receipt["verdict"] = "FAIL"
-        a.receipt.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+        output.write(json.dumps(receipt, indent=2) + "\n")
         print(receipt["stage_error"])
         return 1
     with tempfile.TemporaryDirectory(prefix="ggqwen4-") as temp:
@@ -103,7 +120,7 @@ def main(argv=None):
     passed = [v == "PASS" for v in receipt["steps"].values()]
     valid = stable and receipt["gpu_reclamation"]["verdict"] == "PASS"
     receipt["verdict"] = "PASS" if valid and len(passed) == len(steps) and all(passed) else "FAIL"
-    a.receipt.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    output.write(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps({"verdict": receipt["verdict"], "steps": receipt["steps"]}, indent=2))
     return 0 if receipt["verdict"] == "PASS" else 1
 
