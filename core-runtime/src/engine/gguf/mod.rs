@@ -12,6 +12,7 @@ mod backend_speculative;
 pub(crate) mod context_pool;
 #[cfg(any(test, feature = "gguf"))]
 pub(crate) mod context_refill;
+mod detokenize;
 #[cfg(feature = "gguf")]
 mod execute;
 #[cfg(feature = "gguf")]

@@ -100,15 +100,9 @@ impl LlamaBackendInner {
         Ok(self.model.vocab().tokenize(text.as_bytes(), true, true))
     }
 
-    /// Convert token IDs back to a string (lossy UTF-8, so multi-byte
-    /// characters split across token boundaries decode correctly).
+    /// Convert token IDs back to a string (`detokenize.rs`).
     pub fn detokenize(&self, tokens: &[LlamaToken]) -> Result<String, InferenceError> {
-        let vocab = self.model.vocab();
-        let mut bytes = Vec::new();
-        for &t in tokens {
-            bytes.extend_from_slice(&vocab.token_to_piece(t, false, None));
-        }
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+        Ok(super::detokenize::text(&self.model.vocab(), tokens))
     }
 
     /// Plain prompt prefill on the deterministic schedule, stop or no stop

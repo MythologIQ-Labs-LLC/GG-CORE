@@ -183,15 +183,21 @@ fn print_infer_help() {
         "GG-CORE infer - Run inference
 
 USAGE:
-    GG-CORE infer --model <MODEL> --prompt <PROMPT> [OPTIONS]
+    GG-CORE infer --model <MODEL> (--prompt <PROMPT> | --messages <FILE>) [OPTIONS]
 
 OPTIONS:
     --model <MODEL>      Model ID to use for inference
     --prompt <PROMPT>    Input prompt for generation
     --max-tokens <N>     Maximum tokens to generate (default: 256)
+    --temperature <T>    Sampling temperature 0-2 (0 = greedy; default 0.7)
     --chat-template ID   Opt-in model prompt format: qwen2.5, chatml, phi3,
-                         llama3, gemma (must match the loaded model)
+                         llama3, gemma, qwen4, qwen4-nothink
+                         (must match the loaded model)
     --system TEXT        System instructions (requires --chat-template)
+    --messages FILE      Conversation instead of --prompt/--system: a JSON
+                         array of {\"role\": system|user|assistant,
+                         \"content\": TEXT}, ending with a user turn
+                         (requires --chat-template)
     --stream             Enable token-by-token streaming output
     --json               Print one JSON object with output and usage
                          (prompt_tokens, completion_tokens, finish_reason)

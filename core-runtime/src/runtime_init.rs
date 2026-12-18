@@ -7,7 +7,6 @@ use gg_core::ipc::server;
 use gg_core::shutdown::ShutdownResult;
 use gg_core::{Runtime, RuntimeConfig};
 
-use crate::chat_template::{format_prompt, ChatTemplate};
 use gg_core::cli::CliIpcClient;
 
 /// Load runtime config + per-call ceiling; an invalid memory limit is an
@@ -102,139 +101,35 @@ pub async fn preload_models(
     Ok(())
 }
 
-/// Default `infer` request deadline (ms) when `--timeout-ms` is not given.
-const DEFAULT_INFER_TIMEOUT_MS: u64 = 300_000;
 /// Extra client wait beyond the request deadline for the daemon's answer.
 const INFER_CLIENT_GRACE_MS: u64 = 10_000;
 
 /// Run the inference CLI command.
 pub async fn run_inference(args: &[String]) -> i32 {
-    let mut model_id = String::new();
-    let mut prompt = String::new();
-    let mut max_tokens = 256usize;
-    let (mut stream, mut json) = (false, false);
-    let mut chat_template: Option<ChatTemplate> = None;
-    let mut system_message: Option<String> = None;
-    // The daemon enforces this deadline; the client waits a little longer so
-    // the daemon's explicit `deadline_exceeded` arrives instead of a client
-    // read timeout. The old fixed 5 s read timeout failed long prompts.
-    let mut timeout_ms = DEFAULT_INFER_TIMEOUT_MS;
-
-    let mut i = 2;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--model" => {
-                if i + 1 < args.len() {
-                    model_id = args[i + 1].clone();
-                    i += 2;
-                } else {
-                    eprintln!("Missing value for --model");
-                    return 1;
-                }
-            }
-            "--prompt" => {
-                if i + 1 < args.len() {
-                    prompt = args[i + 1].clone();
-                    i += 2;
-                } else {
-                    eprintln!("Missing value for --prompt");
-                    return 1;
-                }
-            }
-            "--max-tokens" => {
-                if i + 1 < args.len() {
-                    max_tokens = args[i + 1].parse().unwrap_or(256);
-                    i += 2;
-                } else {
-                    eprintln!("Missing value for --max-tokens");
-                    return 1;
-                }
-            }
-            "--stream" | "--json" => {
-                stream |= args[i] == "--stream";
-                json |= args[i] == "--json";
-                i += 1;
-            }
-            "--chat-template" => {
-                if chat_template.is_some() {
-                    eprintln!("--chat-template may only be provided once");
-                    return 1;
-                }
-                let Some(name) = args.get(i + 1) else {
-                    eprintln!("--chat-template requires a model template identifier");
-                    return 1;
-                };
-                match ChatTemplate::parse(name) {
-                    Ok(template) => chat_template = Some(template),
-                    Err(message) => {
-                        eprintln!("--chat-template: {}", message);
-                        return 1;
-                    }
-                }
-                i += 2;
-            }
-            "--system" => {
-                if system_message.is_some() {
-                    eprintln!("--system may only be provided once");
-                    return 1;
-                }
-                let Some(value) = args.get(i + 1) else {
-                    eprintln!("--system requires a message");
-                    return 1;
-                };
-                system_message = Some(value.clone());
-                i += 2;
-            }
-            "--timeout-ms" => match args.get(i + 1).and_then(|v| v.parse::<u64>().ok()) {
-                Some(ms) if ms > 0 => {
-                    timeout_ms = ms;
-                    i += 2;
-                }
-                _ => {
-                    eprintln!("--timeout-ms requires a positive integer");
-                    return 1;
-                }
-            },
-            _ => {
-                eprintln!("Unknown argument: {}", args[i]);
-                return 1;
-            }
-        }
-    }
-
-    if model_id.is_empty() || prompt.is_empty() {
-        eprintln!(
-            "Usage: GG-CORE infer --model <MODEL> --prompt <PROMPT> [--max-tokens N] [--stream | --json] [--timeout-ms MS] [--chat-template ID] [--system TEXT]"
-        );
-        return 1;
-    }
-
-    // Explicit chat-template opt-in. Raw completions stay unchanged for
-    // compatibility with the frozen runtime and unrelated model families.
-    // The daemon still performs all auth, ingress/egress and resource checks.
-    let prompt = match format_prompt(
-        chat_template.unwrap_or(ChatTemplate::Raw),
-        &prompt,
-        system_message.as_deref(),
-    ) {
-        Ok(formatted) => formatted,
+    let parsed = crate::infer_args::parse(args).and_then(|a| Ok((a.prompt()?, a)));
+    let (prompt, args) = match parsed {
+        Ok(parsed) => parsed,
         Err(message) => {
-            eprintln!("infer: {}", message);
+            eprintln!("{message}");
             return 1;
         }
     };
-
+    // The daemon enforces the deadline; the client waits a little longer so
+    // the daemon's explicit `deadline_exceeded` arrives instead of a client
+    // read timeout. The old fixed 5 s read timeout failed long prompts.
     let socket_path = get_socket_path();
     let client = CliIpcClient::new(socket_path).with_timeout(std::time::Duration::from_millis(
-        timeout_ms.saturating_add(INFER_CLIENT_GRACE_MS),
+        args.timeout_ms.saturating_add(INFER_CLIENT_GRACE_MS),
     ));
+    let defaults = InferenceParams::default();
     let params = InferenceParams {
-        max_tokens,
-        timeout_ms: Some(timeout_ms),
-        ..Default::default()
+        max_tokens: args.max_tokens,
+        temperature: args.temperature.unwrap_or(defaults.temperature),
+        timeout_ms: Some(args.timeout_ms),
+        ..defaults
     };
-
-    gg_core::cli::infer_output::run_infer(&client, &model_id, &prompt, &params, stream, json).await
+    let (model, stream, json) = (&args.model_id, args.stream, args.json);
+    gg_core::cli::infer_output::run_infer(&client, model, &prompt, &params, stream, json).await
 }
 
 // The listener must be observed alongside Ctrl+C. Otherwise an occupied

@@ -1,15 +1,19 @@
 //! Explicit, offline prompt formatting for the standalone inference CLI.
 //!
-//! V1.0.0: opt-in single-turn chat formats for the instruct model families
-//! GG-CORE targets. This is NOT model-template auto-detection: the operator
-//! names the template that matches the model actually loaded. The default
-//! mode remains raw text for legacy and non-chat GGUF models.
+//! V1.0.0: opt-in chat formats for the instruct model families GG-CORE
+//! targets. This is NOT model-template auto-detection: the operator names
+//! the template that matches the model actually loaded. The default mode
+//! remains raw text for legacy and non-chat GGUF models. Conversations
+//! (several turns) are rendered by `chat_conversation.rs` with the same
+//! markup.
 //!
 //! The daemon tokenizes with `add_special` and `parse_special` enabled, so
 //! the model's own BOS is added from GGUF metadata (never written here) and
 //! the role delimiters below become real control tokens. For the same
 //! reason every chat template rejects control-token syntax in untrusted
 //! user or system content.
+
+use crate::chat_conversation::{render, Turn, EMPTY_TURN};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatTemplate {
@@ -24,17 +28,51 @@ pub enum ChatTemplate {
     Llama3,
     /// Gemma 2/3 Instruct (no system role: system text leads the user turn).
     Gemma,
+    /// Qwen4 with reasoning (effort "high"): the reply is the model's
+    /// reasoning, a visible `</think>`, then the answer.
+    Qwen4,
+    /// Qwen4 with reasoning off (effort "off"): the reply is the answer.
+    Qwen4NoThink,
 }
 
 /// Control-token syntax refused inside chat content for every template.
 const RESERVED: [&str; 5] = ["<|", "<start_of_turn>", "<end_of_turn>", "<bos>", "<eos>"];
+/// Qwen4's reasoning delimiters are control tokens too.
+const THINK: [&str; 2] = ["<think>", "</think>"];
 
-/// Literal markup around one turn: `(system prefix, system suffix)`,
-/// `(user prefix, user suffix)` and the assistant generation prompt.
-struct Markup {
-    system: Option<(&'static str, &'static str)>,
-    user: (&'static str, &'static str),
-    assistant: &'static str,
+/// Literal markup of one template. `lead` opens every prompt; `history`
+/// opens an earlier assistant turn and `assistant` the turn to generate.
+/// Every turn closes with the user suffix.
+pub(crate) struct Markup {
+    pub(crate) lead: &'static str,
+    pub(crate) system: Option<(&'static str, &'static str)>,
+    pub(crate) user: (&'static str, &'static str),
+    pub(crate) history: &'static str,
+    pub(crate) assistant: &'static str,
+    pub(crate) reserved: &'static [&'static str],
+}
+
+const CHATML_USER: (&str, &str) = ("<|im_start|>user\n", "<|im_end|>\n");
+const CHATML_SYSTEM: (&str, &str) = ("<|im_start|>system\n", "<|im_end|>\n");
+const CHATML: Markup = Markup {
+    lead: "",
+    system: Some(CHATML_SYSTEM),
+    user: CHATML_USER,
+    history: "<|im_start|>assistant\n",
+    assistant: "<|im_start|>assistant\n",
+    reserved: &[],
+};
+/// Qwen4's own template always opens with the reasoning-effort system
+/// block and renders earlier assistant turns with an empty think span.
+const fn qwen4(lead: &'static str, assistant: &'static str) -> Markup {
+    Markup {
+        lead,
+        system: Some(CHATML_SYSTEM),
+        user: CHATML_USER,
+        history: "<|im_start|>assistant\n<think></think>",
+        assistant,
+        reserved: &THINK,
+    }
 }
 
 impl ChatTemplate {
@@ -45,44 +83,65 @@ impl ChatTemplate {
             "phi3" => Ok(Self::Phi3),
             "llama3" => Ok(Self::Llama3),
             "gemma" => Ok(Self::Gemma),
+            "qwen4" => Ok(Self::Qwen4),
+            "qwen4-nothink" => Ok(Self::Qwen4NoThink),
             _ => Err("unsupported chat template; supported values: \
-                      qwen2.5, chatml, phi3, llama3, gemma"),
+                      qwen2.5, chatml, phi3, llama3, gemma, qwen4, qwen4-nothink"),
         }
     }
 
-    fn markup(self) -> Option<Markup> {
-        const CHATML: Markup = Markup {
-            system: Some(("<|im_start|>system\n", "<|im_end|>\n")),
-            user: ("<|im_start|>user\n", "<|im_end|>\n"),
-            assistant: "<|im_start|>assistant\n",
-        };
+    pub(crate) fn markup(self) -> Option<Markup> {
         match self {
             Self::Raw => None,
             Self::Qwen25 | Self::ChatMl => Some(CHATML),
             Self::Phi3 => Some(Markup {
+                lead: "",
                 system: Some(("<|system|>\n", "<|end|>\n")),
                 user: ("<|user|>\n", "<|end|>\n"),
+                history: "<|assistant|>\n",
                 assistant: "<|assistant|>\n",
+                reserved: &[],
             }),
-            Self::Llama3 => Some(Markup {
-                system: Some((
-                    "<|start_header_id|>system<|end_header_id|>\n\n",
-                    "<|eot_id|>",
-                )),
-                user: ("<|start_header_id|>user<|end_header_id|>\n\n", "<|eot_id|>"),
-                assistant: "<|start_header_id|>assistant<|end_header_id|>\n\n",
-            }),
+            Self::Llama3 => Some(llama3()),
             Self::Gemma => Some(Markup {
+                lead: "",
                 system: None,
                 user: ("<start_of_turn>user\n", "<end_of_turn>\n"),
+                history: "<start_of_turn>model\n",
                 assistant: "<start_of_turn>model\n",
+                reserved: &[],
             }),
+            Self::Qwen4 => Some(qwen4(
+                "<|im_start|>system\nReasoning effort is set to high.<|im_end|>\n",
+                "<|im_start|>assistant\n<think>",
+            )),
+            Self::Qwen4NoThink => Some(qwen4(
+                "<|im_start|>system\nReasoning effort is set to off.<|im_end|>\n",
+                "<|im_start|>assistant\n<think></think>",
+            )),
         }
     }
 }
 
-fn has_reserved(content: &str) -> bool {
-    RESERVED.iter().any(|token| content.contains(token))
+fn llama3() -> Markup {
+    const ASSISTANT: &str = "<|start_header_id|>assistant<|end_header_id|>\n\n";
+    Markup {
+        lead: "",
+        system: Some((
+            "<|start_header_id|>system<|end_header_id|>\n\n",
+            "<|eot_id|>",
+        )),
+        user: ("<|start_header_id|>user<|end_header_id|>\n\n", "<|eot_id|>"),
+        history: ASSISTANT,
+        assistant: ASSISTANT,
+        reserved: &[],
+    }
+}
+
+/// Whether `content` holds control-token syntax for this markup.
+pub(crate) fn has_reserved(markup: &Markup, content: &str) -> bool {
+    let reserved = RESERVED.iter().chain(markup.reserved);
+    reserved.into_iter().any(|token| content.contains(token))
 }
 
 /// Prepare one user turn and optional system instructions for a supported
@@ -102,28 +161,12 @@ pub fn format_prompt(
         }
         return Ok(user_prompt.to_string());
     };
-    if has_reserved(user_prompt) || system.is_some_and(has_reserved) {
-        return Err("chat input contains reserved model control-token syntax");
+    let mut turns: Vec<Turn> = system.map(Turn::system).into_iter().collect();
+    turns.push(Turn::user(user_prompt));
+    match render(&markup, &turns) {
+        Err(EMPTY_TURN) => Err("--system must not be empty"),
+        rendered => rendered,
     }
-    if system.is_some_and(|content| content.trim().is_empty()) {
-        return Err("--system must not be empty");
-    }
-    let mut out = String::with_capacity(user_prompt.len() + system.map_or(0, str::len) + 160);
-    let mut user = user_prompt.to_string();
-    match (system, markup.system) {
-        (Some(content), Some((open, close))) => {
-            out.push_str(open);
-            out.push_str(content);
-            out.push_str(close);
-        }
-        (Some(content), None) => user = format!("{content}\n\n{user_prompt}"),
-        (None, _) => {}
-    }
-    out.push_str(markup.user.0);
-    out.push_str(&user);
-    out.push_str(markup.user.1);
-    out.push_str(markup.assistant);
-    Ok(out)
 }
 
 #[cfg(test)]

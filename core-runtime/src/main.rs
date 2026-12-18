@@ -4,8 +4,10 @@
 //! configuration loading, IPC listener setup, and signal handling.
 
 mod auth_boot;
+mod chat_conversation;
 mod chat_template;
 mod cli_parser;
+mod infer_args;
 mod runtime_init;
 mod sandbox_boot;
 #[cfg(target_os = "linux")]
