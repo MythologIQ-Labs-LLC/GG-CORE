@@ -8,7 +8,7 @@ disagree, the code wins — fix this doc.
 GG-CORE (**Greatest Good — Contained Offline Restricted Execution**) is a standalone upstream
 local inference runtime, independently deployable and consumable by unrelated applications.
 It performs **model execution only**. Its OS containment varies by platform and deployment. It has no authority over data, tools, or
-system actions. CoreForge is one downstream consumer: within that application, GG-CORE is the **default local inference runtime** and needs no Synapse plugin. The consuming application can optionally choose a Synapse-configured **external** provider instead; neither GG-CORE nor its process security is supplied through Synapse.
+system actions. A consuming application may use GG-CORE as its default local inference runtime and may separately choose external providers; neither GG-CORE nor its process security is supplied through such a provider.
 
 ## 1. C.O.R.E. design principles
 
@@ -39,7 +39,7 @@ prioritizes system stability over any individual request.
 
 `core-runtime/Cargo.toml` declares `crate-type = ["rlib", "cdylib"]`. GG-CORE is consumable four ways
 from a single build:
-- **Rust rlib** — embed `gg_core` directly (one downstream CoreForge integration path).
+- **Rust rlib** — embed `gg_core` directly (the in-process integration path).
 - **C ABI (cdylib)** — the C header `core-runtime/include/gg_core.h` (cbindgen) over
   `core-runtime/src/ffi/`.
 - **Python (PyO3)** — `core-runtime/src/python/` (feature `python`).
@@ -58,7 +58,7 @@ from a single build:
 | `sandbox/` | Process sandboxing (seccomp/cgroup, unix-gated) | `sandbox/mod.rs`, `sandbox/unix*.rs` (`#[cfg(unix)]`) |
 | `telemetry/` | Prometheus metrics, OpenTelemetry spans | `telemetry/` |
 | `ab_testing/` | Traffic splitting + per-variant metrics | `ab_testing/` |
-| `shim/` | Veritas shim: rate-limit + service-tier | `shim/rate_limiter.rs`, `shim/service_tier.rs` |
+| `shim/` | Rate-limit shim: rate-limit + service-tier | `shim/rate_limiter.rs`, `shim/service_tier.rs` |
 | `ffi/` | C FFI bindings (cdylib) | `ffi/mod.rs`, `ffi/models.rs` |
 | `python/` | PyO3 bindings (feature `python`) | `python/mod.rs`, `python/session.rs` |
 | `cli/` | Health-probe CLI | `cli/` |
@@ -83,7 +83,7 @@ Runtime::infer(prompt)
 `InferenceEngine::{run, run_cancellable, run_cancellable_with_memory_limit, run_stream_sync}` are
 `pub(crate)` (B-33): a consumer **cannot** bypass the `SecurityPipeline`. This is why GG-CORE is
 "secure by default" — installing the dependency and calling `runtime.infer()` is safe with no extra
-wiring. See `docs/META_LEDGER.md` (B-33 seal) and COREFORGE #538 for the embedded-side migration.
+wiring. See `docs/archive/governance-legacy/META_LEDGER.md` (B-33 seal) for the embedded-side migration.
 
 ## 6. Model dispatch (GGUF / ONNX)
 
@@ -114,7 +114,7 @@ streaming). Production callers (FFI `ffi/models.rs`, Python `python/session.rs`)
 
 GG-CORE develops under the QoreLogic A.E.G.I.S. lifecycle: every change runs research → plan →
 audit (PASS/VETO) → implement → substantiate, with a Merkle-chained decision log in
-`docs/META_LEDGER.md`. Code-quality (Section 4 Razor): functions ≤ 40 lines, files ≤ 250 lines,
+`docs/archive/governance-legacy/META_LEDGER.md`. Code-quality (Section 4 Razor): functions ≤ 40 lines, files ≤ 250 lines,
 nesting ≤ 3. The current feature surface is enumerated in `docs/FEATURE_INDEX.md` (each row cites a
 test that exercises it).
 

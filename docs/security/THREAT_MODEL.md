@@ -1,4 +1,4 @@
-# Threat Model - COREFORGE CORE Runtime
+# Threat Model - GG-CORE Runtime
 
 **Version:** 0.8.1
 **Document Date:** 2026-02-20
@@ -11,7 +11,7 @@
 
 ### 1.1 Purpose
 
-COREFORGE CORE Runtime is a sandboxed, offline inference engine that performs model execution only. It operates as a pure compute service with no authority over data, tools, or system actions.
+GG-CORE Runtime is a sandboxed, offline inference engine that performs model execution only. It operates as a pure compute service with no authority over data, tools, or system actions.
 
 ### 1.2 Design Principles (C.O.R.E.)
 

@@ -79,6 +79,6 @@ Acceptance requires:
 2. Qualify explicit CPU/GPU/static hybrid plan representation, dual-domain accounting and measurements; audit L2/L3 changes before code.
 3. Integrate evidence-driven plan selection and independent workload concurrency through existing lifecycle and scheduler.
 4. Prototype expert placement, phase-aware tuning and adaptive caches only where baseline data warrants complexity. Promote each independently or retain as research with explicit disposition.
-5. Qualify the v1.1 candidate against owner-approved scope, including downstream compatibility. No automatic CoreForge pin update.
+5. Qualify the v1.1 candidate against owner-approved scope, including downstream compatibility. No automatic downstream pin update.
 
-Open decisions: platform coverage, exact model corpus, latency/quality/energy targets, profile persistence policy, expert-placement strategy, and v1.1 scope commitment. GG-CORE owns local execution; CoreForge owns user intent and external orchestration. This proposal changes neither.
+Open decisions: platform coverage, exact model corpus, latency/quality/energy targets, profile persistence policy, expert-placement strategy, and v1.1 scope commitment. GG-CORE owns local execution; the consuming application owns user intent and external orchestration. This proposal changes neither.

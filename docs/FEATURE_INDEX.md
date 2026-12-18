@@ -18,7 +18,7 @@ the surface the substantiation seal diffs against to catch outside-scope
 - **verified** — a direct, named test binding exists for the subsystem and is
   wired into the workspace test suite.
 - **unverified** — coverage is absent, indirect only, or the subsystem has a
-  known open defect (cross-referenced in `docs/BACKLOG.md`).
+  known open defect (cross-referenced in `docs/archive/governance-legacy/BACKLOG.md`).
 - **n/a** — not a testable runtime feature (documentation or scaffolding).
 
 Per SG-035, `verified` remains subject to operator deep-verification (does the
@@ -72,7 +72,7 @@ judgment.
 | F-42 | Health probe | core-runtime/src/health.rs | docs/USAGE_GUIDE.md | core-runtime/tests/health_test.rs | verified |
 | F-43 | Config & resource limits | core-runtime/src/config.rs | docs/CONCEPT.md | core-runtime/tests/limits_test.rs | verified |
 | F-44 | K8s hardware profiles | core-runtime/src/k8s/ | docs/CONCEPT.md | core-runtime/src/k8s/profiles_tests.rs | verified |
-| F-45 | Veritas shim (rate-limit/service-tier) | core-runtime/src/shim/ | docs/META_LEDGER.md | core-runtime/src/shim/rate_limiter.rs; core-runtime/src/shim/service_tier.rs; core-runtime/src/shim/mod.rs | verified |
+| F-45 | Rate-limit shim (rate-limit/service-tier) | core-runtime/src/shim/ | docs/archive/governance-legacy/META_LEDGER.md | core-runtime/src/shim/rate_limiter.rs; core-runtime/src/shim/service_tier.rs; core-runtime/src/shim/mod.rs | verified |
 | F-46 | Chaos resilience harness | core-runtime/src/deployment/ | docs/architecture/ADR-006-DEPLOYMENT-STRATEGIES.md | core-runtime/tests/chaos_resilience_test.rs | verified |
 | F-47 | Benchmark suite | core-runtime/benches/ | docs/BENCHMARKS.md | core-runtime/tests/bench_fixtures_test.rs | verified |
 | F-48 | Adaptive speculative config (AdaptiveSpeculativeConfig) | core-runtime/src/models/speculative_config.rs | docs/architecture/ADR-007-TIERSYNERGY-ADAPTIVE-SPECULATIVE-DECODING.md | core-runtime/src/models/speculative_config.rs (inline tests) | verified |
@@ -84,20 +84,20 @@ judgment.
 | F-54 | Speculative benchmark matrix | core-runtime/benches/speculative_matrix.rs | docs/BENCHMARKS.md | core-runtime/benches/speculative_matrix.rs | verified |
 | F-55 | Security: pipeline wiring (ingress scan + egress sanitize) | core-runtime/src/security/pipeline.rs | docs/security | core-runtime/tests/security_pipeline_wiring_test.rs | verified |
 | F-56 | Secure inference façade (Runtime::infer/infer_stream) | core-runtime/src/runtime_facade.rs | docs/security | core-runtime/tests/secure_facade_test.rs | verified |
-| F-57 | Manifest-driven model-load dispatch (GGUF/ONNX by sibling manifest.json; prod FFI+Python; regular-file integrity checks) | core-runtime/src/models/backend_dispatch.rs | docs/research-brief-b29b2-manifest-dispatch-2026-07-28.md | core-runtime/src/models/backend_dispatch_tests.rs; core-runtime/src/models/integrity_tests.rs; core-runtime/src/models/integrity_open_tests.rs | verified |
-| F-58 | Degraded-mode policy (intentional, explained degradation under resource pressure; context reduction before hard-fail) | core-runtime/src/engine/degraded_mode.rs | docs/research-brief-b07-degraded-mode-2026-07-28.md | core-runtime/src/engine/degraded_mode_tests.rs | verified |
-| F-59 | Streaming egress PII sanitizer (token-by-token redaction; O(n) cached-stable-prefix; gguf-gated) | core-runtime/src/security/stream_sanitizer.rs | docs/research-brief-b36-incremental-stream-sanitize-2026-07-30.md | core-runtime/src/security/stream_sanitizer_diff_tests.rs | verified |
-| F-60 | Prompt KV cache (exact + longest-prefix match; O(n) find_prefix) | core-runtime/src/memory/prompt_cache.rs | docs/research-brief-b38-profile-memory-2026-07-30.md | core-runtime/tests/prompt_cache_test.rs | verified |
+| F-57 | Manifest-driven model-load dispatch (GGUF/ONNX by sibling manifest.json; prod FFI+Python; regular-file integrity checks) | core-runtime/src/models/backend_dispatch.rs | docs/archive/governance-legacy/research/research-brief-b29b2-manifest-dispatch-2026-07-28.md | core-runtime/src/models/backend_dispatch_tests.rs; core-runtime/src/models/integrity_tests.rs; core-runtime/src/models/integrity_open_tests.rs | verified |
+| F-58 | Degraded-mode policy (intentional, explained degradation under resource pressure; context reduction before hard-fail) | core-runtime/src/engine/degraded_mode.rs | docs/archive/governance-legacy/research/research-brief-b07-degraded-mode-2026-07-28.md | core-runtime/src/engine/degraded_mode_tests.rs | verified |
+| F-59 | Streaming egress PII sanitizer (token-by-token redaction; O(n) cached-stable-prefix; gguf-gated) | core-runtime/src/security/stream_sanitizer.rs | docs/archive/governance-legacy/research/research-brief-b36-incremental-stream-sanitize-2026-07-30.md | core-runtime/src/security/stream_sanitizer_diff_tests.rs | verified |
+| F-60 | Prompt KV cache (exact + longest-prefix match; O(n) find_prefix) | core-runtime/src/memory/prompt_cache.rs | docs/archive/governance-legacy/research/research-brief-b38-profile-memory-2026-07-30.md | core-runtime/tests/prompt_cache_test.rs | verified |
 | F-61 | Adaptive speculative decoding — LIVE on the inference path (config-gated in Runtime::infer; rejected suffix never committed; single-model fallback; advanced-gated) | core-runtime/src/engine/adaptive_speculative/executor.rs | docs/architecture/ADR-007-TIERSYNERGY-ADAPTIVE-SPECULATIVE-DECODING.md | core-runtime/src/engine/adaptive_speculative/executor_tests.rs | verified |
-| F-62 | Speculative KV-cache reuse — persistent GGUF session (self_cell; delta-decode + draft rollback; token-equivalent to fresh context; advanced-gated) | core-runtime/src/engine/gguf/speculative_session.rs | docs/research-brief-b21f-kv-cache-reuse-2026-07-31.md | core-runtime/src/engine/gguf/speculative_session_tests.rs | verified |
-| F-63 | Prompt-lookup draft — model-free n-gram speculative draft (BlockDraftModel; advanced-gated) | core-runtime/src/engine/adaptive_speculative/prompt_lookup.rs | docs/research-brief-b21f-kv-cache-reuse-2026-07-31.md | core-runtime/src/engine/adaptive_speculative/prompt_lookup_tests.rs | verified |
-| F-64 | Speculative telemetry in `status` — executor emits Prometheus counters; `build_status` derives live counts + acceptance rate over the metrics channel (advanced-gated) | core-runtime/src/cli/status.rs | docs/plan-b21-loose-ends-b40-ci-2026-08-01.md | core-runtime/src/cli/status_tests.rs | verified |
+| F-62 | Speculative KV-cache reuse — persistent GGUF session (self_cell; delta-decode + draft rollback; token-equivalent to fresh context; advanced-gated) | core-runtime/src/engine/gguf/speculative_session.rs | docs/archive/governance-legacy/research/research-brief-b21f-kv-cache-reuse-2026-07-31.md | core-runtime/src/engine/gguf/speculative_session_tests.rs | verified |
+| F-63 | Prompt-lookup draft — model-free n-gram speculative draft (BlockDraftModel; advanced-gated) | core-runtime/src/engine/adaptive_speculative/prompt_lookup.rs | docs/archive/governance-legacy/research/research-brief-b21f-kv-cache-reuse-2026-07-31.md | core-runtime/src/engine/adaptive_speculative/prompt_lookup_tests.rs | verified |
+| F-64 | Speculative telemetry in `status` — executor emits Prometheus counters; `build_status` derives live counts + acceptance rate over the metrics channel (advanced-gated) | core-runtime/src/cli/status.rs | docs/archive/governance-legacy/plans/plan-b21-loose-ends-b40-ci-2026-08-01.md | core-runtime/src/cli/status_tests.rs | verified |
 | F-65 | Operator-pinned GGUF artifact preflight (library-only; not installed model or execution qualification) | core-runtime/src/models/artifact_preflight.rs | docs/integration/V1_PINNED_GGUF_ARTIFACT_PREFLIGHT.md | core-runtime/src/models/artifact_preflight_tests.rs | unverified |
 | F-66 | Hardware-aware resident working-memory headroom (advisory only, no reservation or qualification) | core-runtime/src/models/model_selection_assess.rs | docs/integration/V1_RESIDENT_WORKING_HEADROOM.md | core-runtime/src/models/model_selection_test_hardware.rs; core-runtime/src/models/model_selection_test_local_limits.rs | unverified |
 
 ## Open coverage gaps
 
-Tracked as backlog items in `docs/BACKLOG.md`:
+Tracked as backlog items in `docs/archive/governance-legacy/BACKLOG.md`:
 
 - **F-38 Sandbox** — `unverified`: lint-only fix for issue #54 landed on
   `chore/hardening-ci-sandbox-lints` (cycle 1, session 2026-07-08T1556-3b7852);
@@ -112,8 +112,8 @@ Tracked as backlog items in `docs/BACKLOG.md`:
   (deadlock fix + security enforcement) shipped in B-25b (session
   2026-07-26T1850-b25b, ledger Entry #107); the ffi acceptance test is
   un-ignored and an injection→`SecurityRejected` test passes. Real per-token
-  FFI streaming remains pending (needs detokenization; `docs/BACKLOG.md` B-24).
-- **F-45 Veritas shim** — `unverified`: sealed at ledger Entry #79 but without a
+  FFI streaming remains pending (needs detokenization; `docs/archive/governance-legacy/BACKLOG.md` B-24).
+- **F-45 Rate-limit shim** — `unverified`: sealed at ledger Entry #79 but without a
   standalone test binding in the integration suite.
 - **F-13 ONNX classification** — remains `verified` but the test binding was
   re-pointed (session 2026-07-26T1930-onnxcls, ledger Entry #109, L2 audit
@@ -124,5 +124,5 @@ Tracked as backlog items in `docs/BACKLOG.md`:
   logits, no fixture) plus one fixture-gated e2e that skips when the model is
   absent. `tests/tier2_onnx_classification_test.rs` is simulation-only and does
   NOT provide the classification assurance, so the Test-path column now cites
-  `classifier.rs`. Follow-ups: real subword tokenizer (`docs/BACKLOG.md`) and
+  `classifier.rs`. Follow-ups: real subword tokenizer (`docs/archive/governance-legacy/BACKLOG.md`) and
   manifest-driven embedder-vs-classifier auto-dispatch.

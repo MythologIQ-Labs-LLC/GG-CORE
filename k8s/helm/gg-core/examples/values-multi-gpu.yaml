@@ -192,8 +192,6 @@ blueGreen:
 env:
   - name: RUST_LOG
     value: "info"
-  - name: VERITAS_ENV
-    value: "production"
   - name: CUDA_VISIBLE_DEVICES
     value: "0,1"
 
@@ -254,7 +252,7 @@ autoscaling:
     - type: Pods
       pods:
         metric:
-          name: veritas_inference_queue_depth
+          name: core_queue_depth
         target:
           type: AverageValue
           averageValue: 10

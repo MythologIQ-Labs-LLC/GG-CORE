@@ -4,9 +4,9 @@ Workspace-level architecture contract for **GG-CORE** (Greatest Good —
 Contained Offline Restricted Execution). Reconstructed 2026-07-08 during
 governance remediation: the original bootstrap-era plan was never committed,
 so this document records the contract the shipped `core-runtime/` already
-fulfills (79 sealed ledger entries through the Veritas-Shim seal). Per-feature
-plans live in `docs/plan-*.md` via `/qor-plan`; this file is the standing
-workspace contract they chain from.
+fulfills (79 sealed ledger entries through the rate-limit shim seal). Per-feature
+plans from that process are archived in `docs/archive/governance-legacy/plans/`; this file is the
+standing workspace contract.
 
 ## Risk Grade
 
@@ -55,7 +55,7 @@ core-runtime/
 |   |-- deployment/         # Canary, blue-green, thresholds, rollback
 |   |-- ab_testing/         # Traffic splitting + per-variant metrics
 |   |-- k8s/                # Hardware profiles & validation
-|   |-- shim/               # Veritas shim: rate limiter, service tiers
+|   |-- shim/               # Rate-limit shim: rate limiter, service tiers
 |   |-- ffi/                # C FFI bindings (cbindgen)
 |   |-- python/             # PyO3 Python bindings
 |   `-- cli/                # Health/status/config/models subcommands
@@ -139,10 +139,10 @@ ipc/ (stream response frames back to caller)
 resource guard on both the streaming and non-streaming paths; egress output
 sanitization (PII redact) runs on the non-streaming response path. Streaming
 egress carries u32 token IDs, not text, and is not sanitized in-runtime
-(follow-up: `docs/BACKLOG.md` B-24).
+(follow-up: `docs/archive/governance-legacy/BACKLOG.md` B-24).
 
 **Delivery surfaces & secure entry point**: GG-CORE ships two delivery
-surfaces — embedded (in-process `gg_core::Runtime`, e.g. COREFORGE) and
+surfaces — embedded (in-process `gg_core::Runtime`) and
 consumable component (FFI / Python bindings). `Runtime::infer` /
 `Runtime::infer_stream` is the single secure entry point serving both: it
 enforces the SecurityPipeline (ingress prompt-injection scan + egress PII
@@ -151,12 +151,12 @@ charter. The scheduler worker enforces the same pipeline for the IPC-server
 path. A security block is a typed `InferenceError::SecurityRejected`
 (embedded) — a distinct outcome the caller/UI renders, not a hang. Both
 delivery surfaces are now unified on this single enforced entry point: the
-embedded surface (COREFORGE via in-process `Runtime::infer`) and the
+embedded surface (in-process `Runtime::infer`) and the
 consumable surface (FFI/Python bindings) route through `Runtime::infer` /
 `Runtime::infer_stream` — the FFI/Python bindings no longer enqueue-and-
 deadlock and are now security-enforced (B-25b, ledger Entry #107). The
-COREFORGE consumer switch (calling `runtime.infer`) is tracked as handoff
-`docs/BACKLOG.md` B-26.
+downstream consumer switch (calling `runtime.infer`) is tracked as handoff
+`docs/archive/governance-legacy/BACKLOG.md` B-26.
 
 ---
 
@@ -222,7 +222,7 @@ remain CI-unbuilt (no GPU runners / proprietary toolchains).
 inference producing a `ClassificationResult` (no longer a fail-loud stub),
 mirroring the ONNX embedder. Real coverage is the `logits_to_classification`
 unit tests. A real subword tokenizer and manifest-driven classifier-vs-embedder
-dispatch remain follow-ups (`docs/BACKLOG.md` B-28/B-29).
+dispatch remain follow-ups (`docs/archive/governance-legacy/BACKLOG.md` B-28/B-29).
 
 ---
 

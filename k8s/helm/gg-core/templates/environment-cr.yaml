@@ -1,8 +1,8 @@
 {{- if .Values.bluegreen.enabled }}
-# GGCOREEnvironment Custom Resource
+# GgCoreEnvironment Custom Resource
 # This CR is managed by the GG-CORE Blue-Green Controller
-apiVersion: gg-core.hearthlink.ai/v1alpha1
-kind: GGCOREEnvironment
+apiVersion: gg-core.io/v1alpha1
+kind: GgCoreEnvironment
 metadata:
   name: {{ include "gg-core.fullname" . }}
   labels:

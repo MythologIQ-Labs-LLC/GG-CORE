@@ -4,26 +4,20 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Identity
 
-**GG-CORE** (Greatest Good - Contained Offline Restricted Execution) is a **local inference runtime**, not an optional plugin, a UI or an external-provider router. It performs inference computation only and has no *intended* business, tool or data authority. The daemon's OS confinement varies by platform; do not claim universal isolation. See `SECURITY.md` and the producer contract.
+**GG-CORE** (Greatest Good - Contained Offline Restricted Execution) is a **local inference runtime**, not an optional plugin, a UI or an external-provider router. It performs inference computation only and has no *intended* business, tool or data authority. The daemon's OS confinement varies by platform; do not claim universal isolation. See `SECURITY.md`.
 
-In the CoreForge product, **GG-CORE is the default local inference runtime**, independently of Synapse. Synapse-configured external inference providers are separate, opt-in host choices; GG-CORE is **not** a Synapse plugin. The consuming application owns UI, policy and external routing.
+GG-CORE is a standalone upstream component. Applications consume it through its IPC, Rust, C FFI and Python surfaces; the consuming application owns UI, policy, provider routing and process supervision. Do not name or depend on any particular consumer in this repository.
 
-**Philosophy**: Built on triage principles ("Greatest Good for the Greatest Number"). Resource-aware, multi-tenant AI that prioritizes system stability over individual request ego.
+**Philosophy**: Built on triage principles ("Greatest Good for the Greatest Number"). Resource-aware runtime that prioritizes system stability over individual request ego.
 
-## QoreLogic A.E.G.I.S. Lifecycle
+## Governance: Qortara Logic
 
-This project uses the A.E.G.I.S. governance framework with Merkle-chained decision tracking.
+This repository is governed by **Qortara Logic**. Read `AGENTS.md` (Qortara governed-work routing), `GOVERNANCE.md`, `SECURITY.md` and `ARCHITECTURE_INDEX.md`, whose canonical architecture owner register is `docs/README.md`.
 
-**Current Status**: Check `docs/META_LEDGER.md` for lifecycle stage and next required action.
-
-| Phase | Command | Purpose |
-|-------|---------|---------|
-| ALIGN/ENCODE | `/ql-bootstrap` | Initialize project DNA (CONCEPT.md, ARCHITECTURE_PLAN.md, META_LEDGER.md) |
-| GATE | `/ql-audit` | Security review for L2/L3 risk grades (MANDATORY before implementation) |
-| IMPLEMENT | `/ql-implement` | Execute the blueprint |
-| VERIFY | `/ql-verify` | Validate implementation matches contract |
-
-**Risk Grades**: L1 (UI only) → L2 (logic changes) → L3 (security/auth). L2/L3 require `/ql-audit` before implementation.
+- Governance evidence lives in `.qortara/` (`ledger.jsonl`, `shadow.jsonl`). The ledger started a new genesis on 2026-12-17. Record entries only through Qortara's own recording path; never hand-edit `.qortara/` history or fabricate passing results.
+- The earlier QoreLogic A.E.G.I.S. / Qor-logic record (`META_LEDGER.md` and related files) is preserved, unmodified and not continued, in `docs/archive/governance-legacy/`. Do not append to it.
+- The `/ql-*` and `/qor-*` commands are retired for this repository.
+- Risk grades still apply: L1 (docs/UI only) → L2 (logic changes) → L3 (security/auth). L2/L3 work needs an audited plan before implementation.
 
 ## Architecture Constraints
 
@@ -64,31 +58,57 @@ Violations block implementation.
 ```
 core-runtime/
 ├── src/
-│   ├── main.rs             # Entry point
-│   ├── lib.rs              # Public API
-│   ├── ipc/                # IPC handling, auth, protocol
-│   ├── scheduler/          # Queue, priority, batching
-│   ├── engine/             # Inference, tokenizer, streaming
-│   │   └── moe/            # Mixture of Experts (router, executor, combiner)
-│   ├── models/             # Loader, registry, hot swap, versioning
-│   ├── memory/             # Pool, GPU, cache
-│   ├── telemetry/          # Prometheus metrics, OpenTelemetry spans
-│   ├── ab_testing/         # A/B testing (traffic splitting, metrics)
-│   │   ├── traffic/        # Traffic allocation
-│   │   └── metrics/        # Per-variant statistics
+│   ├── main.rs, cli_parser.rs, cli_help.rs   # gg-core-cli entry point and help
+│   ├── lib.rs              # Public API (Runtime façade)
+│   ├── cli/                # CLI commands: probes, status, infer, models, config, verify
+│   ├── ipc/                # IPC server, auth, framing, protocol types
+│   ├── scheduler/          # Queue, priority, batching, workers, cancellation
+│   ├── engine/             # Inference, GGUF/ONNX backends, streaming, tokenizer
+│   │   └── moe/            # Mixture of Experts (experimental)
+│   ├── models/             # Loader, containment, integrity, registry, lifecycle, selection
+│   ├── memory/             # Pools, limits, KV and prompt cache
+│   ├── security/           # Prompt-injection scan, PII sanitization, encryption library
+│   ├── sandbox/            # Platform containment (seccomp, Job Object)
+│   ├── telemetry/          # Metrics, spans, security event log
+│   ├── k8s/, deployment/   # Kubernetes types and canary/blue-green helpers (scope under review)
+│   ├── ab_testing/, shim/  # Variant traffic and rate-limit shim
 │   ├── ffi/                # C FFI bindings
-│   ├── python/             # PyO3 Python bindings
-│   └── cli/                # Health probe CLI
-├── include/                # Generated C headers (cbindgen)
-├── python/                 # Python package structure
+│   └── python/             # PyO3 Python bindings
+├── include/gg_core.h       # Generated C header (cbindgen)
+├── tests/, benches/, fuzz/
 └── Cargo.toml
 ```
 
-Recommended crates: `candle` or `llama-cpp-rs`, `serde`, `tokio` (native Unix sockets and Windows named pipes)
+GPU (CUDA, Metal, multi-GPU), model hot-swap and adaptive speculative decoding exist as feature-gated or experimental code; none is qualified.
 
 ## Key Documents
 
-- `docs/CONCEPT.md` - The "Why" and design philosophy
-- `docs/ARCHITECTURE_PLAN.md` - File tree contract, interface specs, risk grade
-- `docs/META_LEDGER.md` - Merkle-chained decision log with hash integrity
+- `README.md` - What GG-CORE does today, checked against source
+- `ARCHITECTURE_INDEX.md` → `docs/README.md` - Architecture owner register
 - `docs/architecture/CORE_RUNTIME_ARCHITECTURE.md` - Full technical specification
+- `docs/CONCEPT.md` - The "Why" and design philosophy (design vision, not a release spec)
+- `docs/ARCHITECTURE_PLAN.md` - Workspace interface contract
+- `docs/REPO_HYGIENE_AUDIT.md` - What was archived or removed, and why
+
+<!-- BEGIN QORTARA GOVERNANCE: managed by qortara repository init -->
+## Qortara governance for Claude
+
+Read AGENTS.md at the repository root first and apply its Qortara governed-work
+routing together with existing Claude instructions. Follow the accepted
+GOVERNANCE.md, SECURITY.md, architecture entrypoint, and Qortara lifecycle
+checks, routed by AGENTS.md's host-capability routing: the native CLI is
+optional, partial evidence is never a pass, and a gate with no equivalent path
+holds only the operation that depends on it. Do not bypass a failing check,
+claim owner approval, or edit .qortara/ history by hand. Stop on conflicting
+instructions or unverified authority; request the authorized owner's
+resolution. Record NOT_ESTABLISHED owner policy as an open owner action and
+continue only work that does not depend on it.
+For principal-dependent work, follow AGENTS.md's canonical owner-register
+identity mapping before claiming an enrolled agent or independent reviewer.
+Claude's model, account, session and role labels are not a protected host
+binding. Report AGENT_PRINCIPAL_NOT_ESTABLISHED if independently verified
+principal evidence is absent; do not silently replace the repository owner's
+identity contract. Existing host-authorized ordinary work retains its own
+separate governance and admission checks.
+Claude instructions are guidance, not a substitute for runtime enforcement.
+<!-- END QORTARA GOVERNANCE -->

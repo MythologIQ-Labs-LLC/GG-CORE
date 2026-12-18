@@ -1,6 +1,6 @@
 # Core Runtime Automation Scripts
 
-> **Historical script guidance, not a qualified current Windows build matrix.** Check script contents and prerequisites against the pinned source and root README before running. The hardcoded LLVM/bindgen compatibility assertions and workaround below are not verified as universal restrictions. GG-CORE is standalone upstream; CoreForge is only a downstream consumer.
+> **Historical script guidance, not a qualified current Windows build matrix.** Check script contents and prerequisites against the pinned source and root README before running. The hardcoded LLVM/bindgen compatibility assertions and workaround below are not verified as universal restrictions. GG-CORE is a standalone upstream component.
 
 This directory contains automation scripts for building, testing, and validating GG-CORE.
 
