@@ -19,11 +19,14 @@ def delta(before, after):
     if after["uptime_secs"] < before["uptime_secs"]:
         raise ValueError("daemon restarted")
 
-    required = {"prefill_kv_samples_total", "prefill_kv_span_total",
-                "prefill_context_positions_total", "prefill_ns_total", "prefill_tokens_total"}
+    required = {"prefill_ns_total", "prefill_tokens_total"}
+    kv = {"prefill_kv_samples_total", "prefill_kv_span_total", "prefill_context_positions_total"}
     for counters in (old, new):
         if counters and not required.issubset(counters):
             raise ValueError("incomplete prefill snapshot")
+        # KV counters appear together, or not at all for recurrent/hybrid models.
+        if len(kv & counters.keys()) not in (0, len(kv)):
+            raise ValueError("incomplete KV snapshot")
         if ("decode_ns_total" in counters) != ("decode_commits_total" in counters):
             raise ValueError("incomplete decode snapshot")
 

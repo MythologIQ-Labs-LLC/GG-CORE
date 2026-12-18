@@ -29,6 +29,13 @@ class PhaseTests(unittest.TestCase):
         r = delta({"uptime_secs": 0}, self.after)
         self.assertIsNone(r["mean_kv_span_positions"])
         self.assertEqual(r["prefill_tokens"], 80)
+        for key in ("prefill_kv_samples_total", "prefill_kv_span_total",
+                    "prefill_context_positions_total"):
+            del self.c[key]
+        self.assertIsNone(delta({"uptime_secs": 0}, self.after)["mean_context_positions"])
+        with self.assertRaises(ValueError):
+            delta({"uptime_secs": 0}, dict(uptime_secs=1, gguf_phase_totals={
+                **self.c, "prefill_kv_samples_total": 1}))
 
     def test_bad_samples(self):
         for bad in (dict(prefill_kv_samples_total=0), dict(prefill_kv_span_total=513),
