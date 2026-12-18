@@ -14,7 +14,7 @@ and nothing in it changes the frozen v0.10.0-rc.1 or the v1.0.0 release gates.
 | GPU | NVIDIA RTX 5070 Ti 16 GB (compute 12.0), driver 621.47 or newer |
 | CPU / RAM | Ryzen 7 7800X3D, 64 GB |
 | Model | `ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF@38e9fe2`: IQ3_XXS first file plus the Q8_0 n-gram second file |
-| Context | 8192 tokens (verified). 16K and 32K start but are not verified yet. |
+| Context | 8192 tokens (package acceptance). 16K and 32K passed the development journey too (DEV-RUN, `-Context 16384` or `32768`). |
 | Load | One resident model, one request at a time, experts in system RAM, everything else on the GPU |
 | Storage | Model files on an internal NVMe SSD. A USB drive makes loading take about half an hour. |
 
@@ -34,6 +34,16 @@ and nothing in it changes the frozen v0.10.0-rc.1 or the v1.0.0 release gates.
 Smart App Control and Defender stay as they are; the signed executable runs under both.
 
 ## Run
+
+Windows PowerShell refuses unsigned local scripts under the default execution
+policy. If `.\scripts\...` reports that running scripts is disabled, allow them
+for that window only, in each of the two windows:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+```
+
+This changes nothing outside the current window.
 
 In one PowerShell window, start the daemon. It stays in the foreground, and
 Ctrl+C stops it:
