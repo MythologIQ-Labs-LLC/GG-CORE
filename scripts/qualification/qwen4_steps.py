@@ -187,6 +187,11 @@ class Run:
                 or str(limit) != self.daemon_env.get("GG_CORE_MAX_TOTAL_MEMORY")
                 or type(used) not in (int, float) or not 0 < used <= 100):
             raise JourneyError("status-budget-invalid")
+        # No request is in flight between steps: every admission slot is free.
+        slots = (resources.get("admission_slots_used"), resources.get("admission_slots_limit"))
+        if (slots[0] != 0 or type(slots[0]) is not int or type(slots[1]) is not int
+                or str(slots[1]) != self.daemon_env.get("GG_CORE_MAX_CONCURRENT")):
+            raise JourneyError("status-admission-not-idle")
 
     def unload(self):
         out = cli.invoke(self.binary, self.env, ["models", "unload", self.id], timeout=600)

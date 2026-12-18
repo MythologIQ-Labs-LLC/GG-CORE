@@ -50,10 +50,12 @@ class AcceptanceTests(unittest.TestCase):
     def test_status_requires_one_model_and_positive_integer_counters(self):
         model = {"format": "gguf", "state": "ready"}
         self.run_model.daemon_env["GG_CORE_MAX_TOTAL_MEMORY"] = "4096"
+        self.run_model.daemon_env["GG_CORE_MAX_CONCURRENT"] = "1"
 
-        def check(models, count, limit=4096, used=25.0):
+        def check(models, count, limit=4096, used=25.0, slots=(0, 1)):
             raw = {"models": models, "requests": {"total_requests": count, "tokens_generated": 1}}
-            raw["resources"] = {"memory_limit_bytes": limit, "memory_utilization_percent": used}
+            raw["resources"] = {"memory_limit_bytes": limit, "memory_utilization_percent": used,
+                                "admission_slots_used": slots[0], "admission_slots_limit": slots[1]}
             self.invoke(0, json.dumps(raw).encode(), b"", self.run_model.status)
         for models, count in [([model, model], 1), ([], 1), ([None], 1),
                               ([model], True), ([model], 0), ([model], "1")]:
@@ -63,6 +65,9 @@ class AcceptanceTests(unittest.TestCase):
                             (4096, 101), (4096, float("nan")), (4096, None)]:
             with self.subTest(limit=limit, used=used), self.assertRaisesRegex(steps.JourneyError, "budget"):
                 check([model], 1, limit, used)
+        for slots in [(1, 1), (None, 1), (0, None), (0, 2), (False, 1), (0.0, 1)]:
+            with self.subTest(slots=slots), self.assertRaisesRegex(steps.JourneyError, "admission"):
+                check([model], 1, slots=slots)
         check([model], 1)
         check([model], 1, 4096, 100)
 

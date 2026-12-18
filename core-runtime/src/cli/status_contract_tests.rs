@@ -220,3 +220,29 @@ fn budget_requires_a_complete_valid_daemon_sample() {
     assert_eq!(status.resources.memory_limit_bytes, 4096);
     assert_eq!(status.resources.memory_utilization_percent, 25.0);
 }
+
+#[test]
+fn admission_slots_require_a_consistent_sample() {
+    let mut metrics = crate::telemetry::MetricsStore::new().snapshot();
+    assert_eq!(admission_slots(None), (None, None));
+    assert_eq!(admission_slots(Some(&metrics)), (None, None));
+    let (used, limit) = ("core_admission_slots_used", "core_admission_slots_limit");
+    metrics.gauges.insert(limit.into(), 2.0);
+    for invalid in [-1.0, 0.5, 3.0, f64::NAN] {
+        metrics.gauges.insert(used.into(), invalid);
+        assert_eq!(admission_slots(Some(&metrics)), (None, None));
+    }
+    metrics.gauges.insert(used.into(), 0.0);
+    let status = build_status(true, None, Some(metrics.clone()), None);
+    assert_eq!(status.resources.admission_slots_used, Some(0));
+    assert_eq!(status.resources.admission_slots_limit, Some(2));
+    metrics.gauges.insert(limit.into(), 0.0);
+    assert_eq!(admission_slots(Some(&metrics)), (None, None));
+    // Older status JSON without the fields still deserializes.
+    let mut json = serde_json::to_value(&status).unwrap();
+    let res = json["resources"].as_object_mut().unwrap();
+    res.remove("admission_slots_used");
+    res.remove("admission_slots_limit");
+    let old: SystemStatus = serde_json::from_value(json).unwrap();
+    assert_eq!(old.resources.admission_slots_used, None);
+}

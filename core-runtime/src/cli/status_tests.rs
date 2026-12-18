@@ -77,6 +77,8 @@ fn test_system_status_serialization() {
             memory_utilization_percent: 50.0,
             cpu_utilization_percent: 75.0,
             active_threads: 8,
+            admission_slots_used: Some(1),
+            admission_slots_limit: Some(2),
         },
         scheduler: SchedulerStatus {
             queue_depth: 5,

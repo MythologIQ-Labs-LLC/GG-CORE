@@ -29,6 +29,7 @@ pub mod models_select_cmd;
 pub mod models_switch_cmd;
 pub mod probe_args;
 pub mod status;
+mod status_budget;
 pub mod status_format;
 pub mod structured_cmd;
 pub mod typed_cmd;

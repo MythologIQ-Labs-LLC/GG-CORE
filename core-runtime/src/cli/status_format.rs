@@ -96,6 +96,13 @@ fn print_resources(status: &SystemStatus) {
             format_bytes(resources.memory_limit_bytes)
         );
     }
+    match (
+        resources.admission_slots_used,
+        resources.admission_slots_limit,
+    ) {
+        (Some(used), Some(limit)) => println!("  Admission slots: {used} / {limit} in use"),
+        _ => println!("  Admission slots: N/A"),
+    }
     println!("  Process RSS, KV cache, CPU and thread measurements: N/A");
     println!("  Arena: {}", format_bytes(resources.arena_bytes));
 }

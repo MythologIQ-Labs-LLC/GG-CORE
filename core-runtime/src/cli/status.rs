@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::engine::SpeculativeSessionStats;
 
 use super::ipc_client::{CliError, CliIpcClient};
+use super::status_budget::{admission_slots, memory_budget};
 use super::status_format::print_status_human;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,6 +110,12 @@ pub struct ResourceUtilization {
     pub memory_utilization_percent: f64,
     pub cpu_utilization_percent: f64,
     pub active_threads: u32,
+    /// Admission slots in use and the daemon's limit; `None` (JSON null)
+    /// when the daemon did not report a complete budget sample.
+    #[serde(default)]
+    pub admission_slots_used: Option<u64>,
+    #[serde(default)]
+    pub admission_slots_limit: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -197,6 +204,7 @@ fn build_status(
         .map(|r| r.queue_depth as u64)
         .unwrap_or_else(|| get_gauge(&metrics, "core_queue_depth") as u64);
     let (memory_limit_bytes, memory_utilization_percent) = memory_budget(metrics.as_ref());
+    let (admission_slots_used, admission_slots_limit) = admission_slots(metrics.as_ref());
     let memory_pool_bytes = get_gauge(&metrics, "core_memory_pool_used_bytes") as u64;
 
     let latency_hist = metrics
@@ -282,6 +290,8 @@ fn build_status(
             memory_utilization_percent,
             cpu_utilization_percent: 0.0,
             active_threads: 0,
+            admission_slots_used,
+            admission_slots_limit,
         },
         scheduler: SchedulerStatus {
             queue_depth,
@@ -359,28 +369,6 @@ fn get_counter(m: &Option<crate::telemetry::MetricsSnapshot>, key: &str) -> u64 
     m.as_ref()
         .and_then(|m| m.counters.get(key).copied())
         .unwrap_or(0)
-}
-
-// Preserve the legacy numeric schema. A zero limit means no complete budget
-// sample. Never divide registry bytes (historically called RSS) by this limit.
-fn memory_budget(metrics: Option<&crate::telemetry::MetricsSnapshot>) -> (u64, f64) {
-    let Some(gauges) = metrics.map(|m| &m.gauges) else {
-        return (0, 0.0);
-    };
-    let (Some(&limit), Some(&used)) = (
-        gauges.get("core_memory_limit_bytes"),
-        gauges.get("core_memory_reserved_bytes"),
-    ) else {
-        return (0, 0.0);
-    };
-    if !(1.0..=9_007_199_254_740_991.0).contains(&limit)
-        || !(0.0..=limit).contains(&used)
-        || limit.fract() != 0.0
-        || used.fract() != 0.0
-    {
-        return (0, 0.0);
-    }
-    (limit as u64, used / limit * 100.0)
 }
 
 fn get_gauge(m: &Option<crate::telemetry::MetricsSnapshot>, key: &str) -> f64 {
