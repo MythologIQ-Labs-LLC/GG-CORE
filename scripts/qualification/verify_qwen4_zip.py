@@ -1,0 +1,108 @@
+"""Offline #289 ZIP preflight. Supply a trusted SHA256 independently of the ZIP.
+
+Run: python verify_qwen4_zip.py PACKAGE.zip EXPECTED_SHA256
+Does not extract or execute files. Keep the Windows Authenticode and native gates.
+"""
+import argparse
+import hashlib
+import json
+import re
+import stat
+import zipfile
+
+RECEIPT = "evidence-functional-8k.json"
+MODEL = "bin/models/qwen4/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf.manifest.json"
+FILES = {MODEL, RECEIPT, "PROVENANCE.json", "README.md", "bin/gg-core-cli.exe",
+         "bin/cudart64_12.dll", "bin/cublas64_12.dll", "bin/cublasLt64_12.dll",
+         "scripts/GgCoreDev.psm1", "scripts/Install-Qwen4Model.ps1",
+         "scripts/Start-GgCore.ps1", "scripts/Test-Package.ps1", "scripts/gg.ps1"}
+STEPS = "serve generate reasoning repeat multi_turn long_prompt stream cancel refused_recovery status unload restart".split()
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def digest(stream, limit):
+    h = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        limit -= len(chunk)
+        require(limit >= 0, "size limit")
+        h.update(chunk)
+    return h.hexdigest()
+
+
+def unique(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, "duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def verify(path, expected):
+    with open(path, "rb") as source:
+        require(digest(source, 2 << 30) == expected.lower(), "archive hash mismatch")
+        with zipfile.ZipFile(source) as archive:
+            entries = {}
+            for item in archive.infolist():
+                name = item.orig_filename.replace("\\", "/")
+                kind = stat.S_IFMT(item.external_attr >> 16)
+                require(kind in (0, stat.S_IFREG, stat.S_IFDIR), "special entry")
+                require(name not in entries, "duplicate entry")
+                entries[name] = item
+            roots = {name.split("/")[0] for name in entries}
+            require(len(roots) == 1, "archive root")
+            root = roots.pop()
+            require(re.fullmatch(r"gg-core-qwen4-dev-[0-9a-f]{7}", root), "root name")
+            prefix = root + "/"
+            files = {prefix + name for name in FILES | {"SHA256SUMS"}}
+            dirs = {prefix + d for d in ("", "bin/", "bin/models/", "bin/models/qwen4/", "scripts/")}
+            require(files <= entries.keys() <= files | dirs, "unexpected or missing entry")
+            for name, item in entries.items():
+                if name in dirs:
+                    require(item.file_size == 0, "directory payload")
+                else:
+                    require(item.file_size > 0 and stat.S_IFMT(item.external_attr >> 16) != stat.S_IFDIR,
+                            "empty or invalid file")
+
+            def read(name):
+                item = entries[prefix + name]
+                require(item.file_size <= 4 << 20, "oversized metadata")
+                return archive.read(item).decode("utf-8-sig")
+
+            hashes = {}
+            for line in read("SHA256SUMS").splitlines():
+                checksum, sep, name = line.partition("  ")
+                name = name.replace("\\", "/")
+                require(sep and name in FILES and name not in hashes, "invalid checksum inventory")
+                with archive.open(entries[prefix + name]) as stream:
+                    hashes[name] = digest(stream, 1 << 30)
+                require(hashes[name] == checksum, "payload hash mismatch")
+            require(hashes.keys() == FILES, "incomplete checksum inventory")
+            prov = json.loads(read("PROVENANCE.json"), object_pairs_hook=unique)
+            receipt = json.loads(read(RECEIPT), object_pairs_hook=unique)
+            build = prov["source"]["build_commit"]
+            require(re.fullmatch("[0-9a-f]{40}", build) and root.endswith(build[:7]), "build identity")
+            require(prov["schema"] == "gg-core-dev-package-provenance-v1", "provenance schema")
+            run = prov["functional_run"]
+            require(run["receipt_sha256"] == hashes[RECEIPT], "receipt digest")
+            require(receipt["schema"] == "gg-core-qwen4-functional-dev-v2"
+                    and receipt["classification"] == "DEV-RUN" and receipt["n_ctx"] == 8192,
+                    "wrong development receipt")
+            require(run["verdict"] == receipt["verdict"] == "PASS"
+                    and run["steps"] == receipt["steps"] == dict.fromkeys(STEPS, "PASS"),
+                    "incomplete functional acceptance")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive")
+    parser.add_argument("sha256")
+    args = parser.parse_args()
+    try:
+        verify(args.archive, args.sha256)
+    except (ValueError, OSError, KeyError, TypeError, RuntimeError, zipfile.BadZipFile) as exc:
+        parser.error("package rejected: " + str(exc))
+    print("ZIP inventory, hashes and 8K development receipt consistent. Verify Authenticode separately.")
