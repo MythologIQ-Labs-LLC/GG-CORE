@@ -1,0 +1,191 @@
+"""Single-GPU Windows development soak. Use a verified package on an idle machine."""
+import argparse
+import hashlib
+import json
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from statistics import median
+
+import journey_cli as cli
+from qwen4_functional import client_env, daemon_env
+from qwen4_gpu import DeviceMemory
+from qwen4_steps import RECLAIM_SLACK_MIB, Run, require_text
+
+FIRST = "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
+MODEL = "models/qwen4/" + FIRST
+MANIFEST = Path(__file__).resolve().parents[2] / "packaging/qwen4-dev/qwen4.manifest.json"
+SLACK = RECLAIM_SLACK_MIB
+
+
+def check(ok, code):
+    if not ok:
+        raise cli.JourneyError(code)
+
+
+def inspect_package(root, manifest=None):
+    binary = root / "bin"
+    model = binary / MODEL
+    manifest = manifest or MANIFEST
+    expected = json.loads(manifest.read_text(encoding="utf-8-sig"))
+    issues = []
+    for name in ("gg-core-cli.exe", "cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll"):
+        path = binary / name
+        if not path.is_file() or not path.stat().st_size:
+            issues.append("missing-or-empty:" + name)
+    installed = Path(str(model) + ".manifest.json")
+    if not installed.is_file() or installed.stat().st_size > 65536:
+        issues.append("missing-or-oversize-manifest")
+    else:
+        try:
+            if json.loads(installed.read_text(encoding="utf-8-sig")) != expected:
+                issues.append("manifest-differs-from-checkout")
+        except ValueError:
+            issues.append("invalid-manifest")
+    for name, spec in [(FIRST, expected), (expected["shards"][0]["file"], expected["shards"][0])]:
+        path = model.parent / name
+        size = path.stat().st_size if path.is_file() else 0
+        if size != spec["size_bytes"]:
+            issues.append(f'{name}:expected={spec["size_bytes"]},actual={size}')
+    return issues
+
+
+def trend(values):
+    # Compare like-for-like checkpoints; skip first cycle for the sustained signal.
+    warm = values[1:]
+    sustained = len(warm) >= 6 and min(warm[-3:]) > max(warm[:3])
+    return {"higher_final_window": sustained, "delta_mib": values[-1] - values[0], "peak_mib": max(values),
+            "strict_growth_after_warmup": len(warm) >= 3 and all(
+                b > a for a, b in zip(warm, warm[1:]))}
+
+
+def window(run, label):
+    run.gpu.window(label)
+    values = run.gpu.report["samples"][label]
+    check(len(values) == 3 and None not in values, "single-gpu-samples-required")
+    return values
+
+
+def checkpoint(run, label):
+    run.sample(label)
+    point = run.r["memory"][label]
+    rss = point.get("daemon_working_set_mib")
+    check(type(rss) is int and rss > 0, "daemon-rss-unavailable")
+    values = window(run, label + "_window")
+
+    return {"rss_mib": rss, "gpu_mib": median(values)}
+
+
+def exercise(run, cycles, requests, report):
+    run.gpu = DeviceMemory(run.r)
+    report["stage"] = "baseline"
+    base = window(run, "before")
+    check(max(base) - min(base) <= SLACK, "unstable-baseline")
+    run.r["memory"]["before_serve"] = {"gpu_used_mib": min(base)}
+    rows = report["cycles"] = []
+    try:
+        for i in range(cycles):
+            row = {"cycle": i + 1}
+            rows.append(row)
+            report["stage"] = "load"
+            start = time.monotonic()
+            if i == 0:
+                run.serve()
+            else:
+                load = cli.invoke(run.binary, run.env, ["models", "load", run.path, "--id", run.id],
+                                  timeout=1800)
+                check(load.returncode == 0, "reload-failed")
+                cli.wait_ready(run.binary, run.env, run.daemon, [run.id], 1800)
+            row["load_seconds"] = round(time.monotonic() - start, 3)
+            report["stage"] = "generate"
+            row["requests_completed"] = 0
+            for j in range(requests):
+                reply = require_text(run.ask(["--prompt", f"Count from one to {3+j%5}."], 32,
+                                             timeout=120), "empty-answer")
+                check(reply.get("finish_reason") in ("length", "stop"), "incomplete-answer")
+                row["requests_completed"] += 1
+            report["stage"] = "loaded-status"
+            run.status()
+            row["loaded"] = checkpoint(run, f"loaded_{i}")
+            report["stage"] = "unload"
+            run.unload()
+            row["unloaded"] = checkpoint(run, f"unloaded_{i}")
+            # Match the integrated Windows journey's process attribution.
+            observed = run.r["daemon_gpu_mib"]
+            before, after = observed["loaded"], observed["after_unload"]
+            attributed = before is not None and before > SLACK and after is not None
+            row["gpu_source"] = "daemon" if attributed else "device"
+            if attributed:
+                check(0 <= after <= SLACK, "daemon-gpu-not-reclaimed")
+                for phase, value in (("loaded", before), ("unloaded", after)):
+                    row[phase]["gpu_mib"] = value
+            else:
+                points = run.gpu.report["samples"]
+                check(min(points[f"loaded_{i}_window"]) > max(base) + SLACK, "gpu-residency-unconfirmed")
+                check(max(points[f"unloaded_{i}_window"]) <= min(base) + SLACK, "gpu-not-reclaimed")
+            check(row["gpu_source"] == rows[0]["gpu_source"], "gpu-attribution-changed")
+            report["trends"] = {phase + "_" + field: trend([r[phase][field] for r in rows])
+                                for phase in ("loaded", "unloaded") for field in ("rss_mib", "gpu_mib")}
+        report["stage"] = "shutdown"
+    finally:
+        try:
+            run.stop()
+        finally:
+            report["shutdowns"] = run.r.get("shutdowns", [])
+            report["gpu"] = run.gpu.report
+    stops = report["shutdowns"]
+    check(len(stops) == 1 and not stops[0]["forced_kill"] and stops[0]["exit"] == 0, "unclean-stop")
+    time.sleep(5)
+    final = window(run, "final")
+    if max(abs(v - min(base)) for v in final) > SLACK:
+        report["device_drift_after_stop"] = True
+        if rows[0]["gpu_source"] == "device":
+            raise cli.JourneyError("gpu-held-after-stop")
+        return "REVIEW"
+    report["stage"] = "complete"
+    return "REVIEW" if any(t["higher_final_window"] or t["strict_growth_after_warmup"] for t in report["trends"].values()) else "PASS"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--receipt", type=Path, required=True)
+    parser.add_argument("--cycles", type=int, default=5)
+    parser.add_argument("--requests", type=int, default=5)
+    parser.add_argument("--run", action="store_true", help="launch the previously verified package")
+    args = parser.parse_args()
+    if args.cycles < 4 or args.requests < 1:
+        parser.error("need at least four cycles and one request per cycle")
+    root = args.package.resolve()
+    if args.receipt.resolve().is_relative_to(root):
+        parser.error("write the receipt outside the package")
+    report = dict(classification="DEV-RUN", stage="package", verdict="FAIL",
+                  planned_cycles=args.cycles, requests_per_cycle=args.requests)
+    with args.receipt.open("x", encoding="utf-8") as output:
+        try:
+            report["issues"] = inspect_package(root)
+            check(not report["issues"], "package-incomplete")
+            binary = root / "bin/gg-core-cli.exe"
+            with binary.open("rb") as stream:
+                report["cli_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+            if args.run:
+                args.n_ctx, args.max_total_memory = 8192, 48 << 30
+                with tempfile.TemporaryDirectory(prefix="gg-soak-") as temp:
+                    run = Run(binary, MODEL, "qwen4", daemon_env(args), dict(client_env(temp), GGQ_TEMP=temp),
+                              Path(temp) / "daemon.log")
+                    report["verdict"] = exercise(run, args.cycles, args.requests, report)
+            else:
+                report["verdict"] = "LAYOUT-ONLY"
+        except (cli.JourneyError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            report["error"] = type(exc).__name__
+            if isinstance(exc, cli.JourneyError):
+                report["error"] = str(exc).split(":", 1)[0][:80]
+        finally:
+            json.dump(report, output, indent=2, allow_nan=False)
+    print(report["verdict"], report["stage"], report.get("error", ""), *report.get("issues", []))
+    return int(report["verdict"] not in ("PASS", "LAYOUT-ONLY"))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
