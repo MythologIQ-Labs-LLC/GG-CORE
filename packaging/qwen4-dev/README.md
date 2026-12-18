@@ -43,7 +43,7 @@ Ctrl+C stops it:
 
 The first start creates a per-user auth token in `%USERPROFILE%\.gg-core-qwen4-dev`,
 which only your account can read. The daemon is ready when `.\scripts\gg.ps1 status` shows the
-model `ready`. Loading hashes both files first, then maps them; on NVMe expect about one to two minutes.
+model `ready`. Loading hashes both files first, then maps them; from an NVMe drive this took about 30 seconds on the reference workstation.
 `daemon.log` shows each phase as a `load-phase:` line.
 
 In a second window:
@@ -68,8 +68,12 @@ In a second window:
 
 ## Known limitations
 
-- Decode speed is about 6.5–7 tokens per second, because the experts run on the CPU. Long prompts prefill at about 90 tokens per second.
-- The daemon's memory use grows to about 13 GB as the experts are paged in.
+- Measured on the reference workstation at 8K (DEV-RUN, `evidence-functional-8k.json`): 15–22 generated tokens per
+  second and about 150 prompt tokens per second for a 6,000-token prompt. The experts run on the CPU.
+- The daemon's working set grows to about 13.5 GB as the experts are paged in; about 2.9 GB of GPU memory is used.
+- Greedy output matches the pinned llama.cpp reference for the first sentence, then diverges at a near-tie
+  (`--temperature 0` is repeatable within GG-CORE, but not bit-identical to the reference).
+- `status` reports request and token counters and the model format; KV-cache, memory-limit and CPU figures still read 0.
 - One request runs at a time, and a second one waits in the queue.
 - The runtime enforces model custody, IPC authentication and resource bounds.
   It is not a network or filesystem sandbox on Windows; see `SECURITY.md` in
@@ -82,5 +86,5 @@ In a second window:
 - Run `.\scripts\Test-Package.ps1` at any time to check hashes and signatures.
 - Each package is self-contained. To roll back, stop the daemon, delete the
   package folder (model hard links do not delete the source files) and
-  unpack the previous package. Every package's version is in its folder name and in `PROVENANCE.json`.
+  unpack the previous package. Every package's build commit is in its folder name and in `PROVENANCE.json`.
 - To remove all traces, also delete `%USERPROFILE%\.gg-core-qwen4-dev`.

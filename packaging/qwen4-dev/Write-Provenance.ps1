@@ -1,5 +1,5 @@
 # Write PROVENANCE.json for a Qwen4 development package (called by New-Qwen4DevPackage.ps1).
-param([string]$Root, [string]$Repo, [string]$Sha, [string]$Receipt)
+param([string]$Root, [string]$Repo, [string]$Sha, [string]$BuildSha, [string]$Receipt)
 $ErrorActionPreference = 'Stop'
 $lock = Join-Path $Repo 'core-runtime\Cargo.lock'
 $receiptJson = Get-Content $Receipt -Raw | ConvertFrom-Json
@@ -11,7 +11,8 @@ $prov = [ordered]@{
     source         = [ordered]@{
         repository = 'MythologIQ-Labs-LLC/GG-CORE'
         branch     = (git -C $Repo rev-parse --abbrev-ref HEAD).Trim()
-        commit     = $Sha
+        build_commit   = $BuildSha
+        package_commit = $Sha
         cargo_lock_sha256 = (Get-FileHash $lock).Hash.ToLower()
     }
     dependencies   = [ordered]@{
