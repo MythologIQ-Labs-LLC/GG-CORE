@@ -207,7 +207,10 @@ impl IpcHandler {
 
             IpcMessage::MetricsRequest => {
                 // NO AUTH REQUIRED for metrics (orchestrator pattern, same as health)
-                let snapshot = self.metrics_store.snapshot();
+                let mut snapshot = self.metrics_store.snapshot();
+                if let Some(limits) = self.model_lifecycle.resource_limits() {
+                    snapshot.record_budget(limits);
+                }
                 Ok((IpcMessage::MetricsResponse(snapshot), None))
             }
 

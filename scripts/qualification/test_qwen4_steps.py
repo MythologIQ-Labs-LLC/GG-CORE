@@ -49,11 +49,19 @@ class AcceptanceTests(unittest.TestCase):
 
     def test_status_requires_one_model_and_positive_integer_counters(self):
         model = {"format": "gguf", "state": "ready"}
-        def check(models, count):
+        self.run_model.daemon_env["GG_CORE_MAX_TOTAL_MEMORY"] = "4096"
+
+        def check(models, count, limit=4096, used=25.0):
             raw = {"models": models, "requests": {"total_requests": count, "tokens_generated": 1}}
+            raw["resources"] = {"memory_limit_bytes": limit, "memory_utilization_percent": used}
             self.invoke(0, json.dumps(raw).encode(), b"", self.run_model.status)
         for models, count in [([model, model], 1), ([], 1), ([None], 1),
                               ([model], True), ([model], 0), ([model], "1")]:
             with self.subTest(models=models, count=count), self.assertRaises(steps.JourneyError):
                 check(models, count)
+        for limit, used in [(0, 25), (8192, 25), (4096, 0), (4096, True),
+                            (4096, 101), (4096, float("nan")), (4096, None)]:
+            with self.subTest(limit=limit, used=used), self.assertRaisesRegex(steps.JourneyError, "budget"):
+                check([model], 1, limit, used)
         check([model], 1)
+        check([model], 1, 4096, 100)

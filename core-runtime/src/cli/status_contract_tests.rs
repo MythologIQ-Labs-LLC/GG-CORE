@@ -58,6 +58,12 @@ fn status_from_partial_ipc_is_degraded_not_healthy() {
         uptime_secs: 10,
     };
 
+    let mut queued = healthy_report.clone();
+    queued.queue_depth = 3;
+    let busy = build_status(true, Some(queued), Some(snapshot.clone()), None);
+    assert_eq!(busy.scheduler.queue_depth, 3);
+    assert_eq!(busy.scheduler.pending_requests, 3);
+
     // A healthy daemon with successful empty responses is healthy.
     let complete = build_status(
         true,
@@ -195,4 +201,22 @@ fn status_never_invents_quantiles_from_min_max_snapshot() {
     assert!(serialized["requests"]["p50_latency_ms"].is_null());
     assert!(serialized["requests"]["p95_latency_ms"].is_null());
     assert!(serialized["requests"]["p99_latency_ms"].is_null());
+}
+
+#[test]
+fn budget_requires_a_complete_valid_daemon_sample() {
+    let mut metrics = crate::telemetry::MetricsStore::new().snapshot();
+    assert_eq!(memory_budget(None), (0, 0.0));
+    let limit = "core_memory_limit_bytes";
+    let used = "core_memory_reserved_bytes";
+    metrics.gauges.insert(limit.into(), 4096.0);
+    assert_eq!(memory_budget(Some(&metrics)), (0, 0.0));
+    for invalid in [-1.0, 0.5, 4097.0, f64::NAN, f64::INFINITY] {
+        metrics.gauges.insert(used.into(), invalid);
+        assert_eq!(memory_budget(Some(&metrics)), (0, 0.0));
+    }
+    metrics.gauges.insert(used.into(), 1024.0);
+    let status = build_status(true, None, Some(metrics), None);
+    assert_eq!(status.resources.memory_limit_bytes, 4096);
+    assert_eq!(status.resources.memory_utilization_percent, 25.0);
 }
