@@ -1,114 +1,67 @@
 #!/usr/bin/env python3
-"""Qwen4 first functional milestone through the packaged CLI (#289). DEV-RUN only.
+"""Qwen4 functional acceptance through the packaged CLI (#289). DEV-RUN only.
 
 One resident split-GGUF model, one request at a time, a configured context
-(default 8K): serve + authenticated load, a meaningful chat generation, a
-long prompt that fills most of the context, stream cancellation and recovery,
-GPU/host memory samples, unload and memory return. Not qualification
-evidence: it does not replace the native gate or output-parity checks.
+(default 8K): load, generation, reasoning, greedy repeatability, multi-turn,
+a long prompt, streaming, cancellation and refusal recovery, status, unload
+with GPU reclamation, then a daemon restart and inference. Not
+qualification evidence: it does not replace the native gate, and output
+parity against the reference is `qwen4_reference_compare.py`.
 """
 import argparse
 import json
+import re
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-import journey_cli as cli
 from journey_cli import JourneyError
+from qwen4_steps import Run, gpu_used_mib
 from standalone_journey import client_env
 
-PROMPT = ("Explain in three short paragraphs why a local inference runtime should "
-          "refuse to load a model whose files it cannot verify.")
-FILLER = ("Section {n}: The archive lists shipments, dates, and the names of the "
-          "clerks who signed for them; nothing in this section is unusual. ")
+STEP_ERRORS = (JourneyError, ValueError, KeyError, OSError, subprocess.SubprocessError)
+PHASE = re.compile(r"^load-phase: (\S+) (\d+) ms(?: (\d+) bytes (\d+) MiB/s)?")
 
 
-def gpu_used_mib():
-    out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
-                         capture_output=True, text=True, timeout=30, check=False)
-    return int(out.stdout.split()[0]) if out.returncode == 0 and out.stdout.strip() else None
+def daemon_env(a):
+    return {"GG_CORE_N_CTX": str(a.n_ctx), "GG_CORE_MAX_CONTEXT": str(a.n_ctx),
+            "GG_CORE_MAX_CONTEXT_TOKENS": str(a.n_ctx), "GG_CORE_N_GPU_LAYERS": "99",
+            "GG_CORE_MOE_EXPERTS": "cpu", "GG_CORE_MAX_CONCURRENT": "1",
+            "GG_CORE_N_THREADS": "0", "GG_CORE_MAX_TOTAL_MEMORY": str(a.max_total_memory)}
 
 
-def working_set_mib(pid):
-    out = subprocess.run(["powershell", "-NoProfile", "-Command",
-                          f"(Get-Process -Id {pid}).WorkingSet64"],
-                         capture_output=True, text=True, timeout=30, check=False)
-    return int(out.stdout.strip()) // (1 << 20) if out.returncode == 0 and out.stdout.strip() else None
+def steps_for(run, n_ctx):
+    return [("serve", run.serve), ("generate", run.generate), ("reasoning", run.reasoning),
+            ("repeat", run.repeat), ("multi_turn", run.multi_turn),
+            ("long_prompt", lambda: run.long_prompt(n_ctx)), ("stream", run.stream),
+            ("cancel", run.cancel), ("refused_recovery", run.refused_recovery),
+            ("status", run.status), ("unload", run.unload), ("restart", run.restart)]
 
 
-def infer_json(binary, env, model, prompt, max_tokens, timeout=1800):
-    args = ["infer", "--model", model, "--prompt", prompt, "--max-tokens", str(max_tokens),
-            "--chat-template", "chatml", "--json", "--timeout-ms", str(timeout * 1000)]
-    start = time.monotonic()
-    result = cli.invoke(binary, env, args, timeout=timeout + 60)
-    seconds = round(time.monotonic() - start, 2)
-    if result.returncode != 0:
-        raise JourneyError("infer-exit-%d:%s" % (result.returncode, result.stderr[-400:].decode(errors="replace")))
-    reply = json.loads(result.stdout)
-    reply["seconds"] = seconds
-    return reply
+def load_phases(log):
+    """`load-phase:` lines the daemon printed, in order."""
+    phases = []
+    for line in Path(log).read_text(encoding="utf-8", errors="replace").splitlines():
+        m = PHASE.match(line.strip())
+        if m:
+            phases.append({"phase": m[1], "ms": int(m[2]),
+                           "bytes": int(m[3]) if m[3] else None, "mib_s": int(m[4]) if m[4] else None})
+    return phases
 
 
-class Run:
-    def __init__(self, binary, model_path, model_id, daemon_env, env, log):
-        self.binary, self.path, self.id = binary, model_path, model_id
-        self.daemon_env, self.env, self.log = daemon_env, env, log
-        self.daemon, self.r = None, {"memory": {}}
-
-    def sample(self, label):
-        pid = self.daemon.pid if self.daemon and self.daemon.poll() is None else None
-        self.r["memory"][label] = {"gpu_used_mib": gpu_used_mib(),
-                                   "daemon_working_set_mib": working_set_mib(pid) if pid else None}
-
-    def serve(self):
-        args = [str(self.binary), "serve", "--model", self.path, "--model-id", self.id]
-        log = open(self.log, "ab")
-        start = time.monotonic()
-        self.daemon = subprocess.Popen(args, cwd=str(self.binary.parent),
-                                       env=dict(self.env, **self.daemon_env), stdout=log, stderr=log)
-        cli.wait_ready(self.binary, self.env, self.daemon, [self.id], 1800)
-        self.r["load_seconds"] = round(time.monotonic() - start, 1)
-
-    def generate(self):
-        reply = infer_json(self.binary, self.env, self.id, PROMPT, 512)
-        if not reply.get("output", "").strip() or not reply.get("completion_tokens"):
-            raise JourneyError("empty-generation")
-        self.r["generation"] = reply
-
-    def long_prompt(self, n_ctx):
-        filler = "".join(FILLER.format(n=n) for n in range(1, 400))
-        words = filler.split()
-        # About 1.4 tokens per word for this text; aim for ~75% of the context.
-        text = " ".join(words[: int(n_ctx * 0.75 / 1.4)])
-        prompt = text + "\n\nIn one sentence, what does the archive contain?"
-        reply = infer_json(self.binary, self.env, self.id, prompt, 64)
-        self.r["long_prompt"] = {k: reply.get(k) for k in
-                                 ("prompt_tokens", "completion_tokens", "finish_reason", "seconds", "output")}
-
-    def cancel(self):
-        cli.abort_stream(self.binary, self.env, self.id, first_output_timeout=600)
-        reply = infer_json(self.binary, self.env, self.id, "Say 'ready'.", 16)
-        self.r["after_cancel"] = {k: reply.get(k) for k in ("completion_tokens", "finish_reason")}
-
-    def unload(self):
-        out = cli.invoke(self.binary, self.env, ["models", "unload", self.id], timeout=600)
-        self.r["unload_exit"] = out.returncode
-        time.sleep(5)
-        self.r["listed_after_unload"] = sorted(cli.list_models(self.binary, self.env))
-
-    def status(self):
-        out = cli.invoke(self.binary, self.env, ["status", "--json"], timeout=30)
-        self.r["status"] = json.loads(out.stdout) if out.returncode == 0 else {"exit": out.returncode}
-
-    def stop(self):
-        if self.daemon and self.daemon.poll() is None:
-            self.daemon.terminate()
-            try:
-                self.daemon.wait(timeout=60)
-            except subprocess.TimeoutExpired:
-                self.daemon.kill()
+def run_steps(run, steps, receipt):
+    for name, fn in steps:
+        try:
+            fn()
+            receipt["steps"][name] = "PASS"
+        except STEP_ERRORS as exc:
+            receipt["steps"][name] = "FAIL:" + str(exc)[:600]
+            if name in ("serve", "restart"):
+                break
+        finally:
+            run.sample("after_" + name)
 
 
 def main(argv=None):
@@ -122,35 +75,24 @@ def main(argv=None):
     p.add_argument("--receipt", required=True, type=Path)
     p.add_argument("--daemon-log", required=True, type=Path)
     a = p.parse_args(argv)
-    daemon_env = {"GG_CORE_N_CTX": str(a.n_ctx), "GG_CORE_MAX_CONTEXT": str(a.n_ctx),
-                  "GG_CORE_MAX_CONTEXT_TOKENS": str(a.n_ctx), "GG_CORE_N_GPU_LAYERS": "99",
-                  "GG_CORE_MOE_EXPERTS": "cpu", "GG_CORE_MAX_CONCURRENT": "1",
-                  "GG_CORE_N_THREADS": "0", "GG_CORE_MAX_TOTAL_MEMORY": str(a.max_total_memory)}
-    receipt = {"schema": "gg-core-qwen4-functional-dev-v1", "classification": "DEV-RUN",
-               "n_ctx": a.n_ctx, "daemon_env": daemon_env, "steps": {}}
+    env_d = daemon_env(a)
+    receipt = {"schema": "gg-core-qwen4-functional-dev-v2", "classification": "DEV-RUN",
+               "n_ctx": a.n_ctx, "daemon_env": env_d, "steps": {}}
     with tempfile.TemporaryDirectory(prefix="ggqwen4-") as temp:
-        run = Run(a.binary.resolve(), a.model, "qwen4", daemon_env, client_env(temp), a.daemon_log)
+        env = dict(client_env(temp), GGQ_TEMP=temp)
+        run = Run(a.binary.resolve(), a.model, "qwen4", env_d, env, a.daemon_log)
         run.r["memory"]["before_serve"] = {"gpu_used_mib": gpu_used_mib()}
-        steps = [("serve", run.serve), ("generate", run.generate),
-                 ("long_prompt", lambda: run.long_prompt(a.n_ctx)), ("cancel", run.cancel),
-                 ("status", run.status), ("unload", run.unload)]
+        steps = steps_for(run, a.n_ctx)
         try:
-            for name, fn in steps:
-                try:
-                    fn()
-                    receipt["steps"][name] = "PASS"
-                except (JourneyError, ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:
-                    receipt["steps"][name] = "FAIL:" + str(exc)[:600]
-                    break
-                finally:
-                    run.sample("after_" + name)
+            run_steps(run, steps, receipt)
         finally:
             run.stop()
             time.sleep(5)
             run.r["memory"]["after_stop"] = {"gpu_used_mib": gpu_used_mib()}
     receipt.update(run.r)
-    receipt["verdict"] = "PASS" if len(receipt["steps"]) == len(steps) and all(
-        v == "PASS" for v in receipt["steps"].values()) else "FAIL"
+    receipt["load_phases"] = load_phases(a.daemon_log)
+    passed = [v == "PASS" for v in receipt["steps"].values()]
+    receipt["verdict"] = "PASS" if len(passed) == len(steps) and all(passed) else "FAIL"
     a.receipt.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"verdict": receipt["verdict"], "steps": receipt["steps"]}, indent=2))
     return 0 if receipt["verdict"] == "PASS" else 1

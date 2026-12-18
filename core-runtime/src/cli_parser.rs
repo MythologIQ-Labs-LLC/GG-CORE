@@ -195,8 +195,8 @@ OPTIONS:
                          (must match the loaded model)
     --system TEXT        System instructions (requires --chat-template)
     --messages FILE      Conversation instead of --prompt/--system: a JSON
-                         array of {\"role\": system|user|assistant,
-                         \"content\": TEXT}, ending with a user turn
+                         array of {{\"role\": system|user|assistant,
+                         \"content\": TEXT}}, ending with a user turn
                          (requires --chat-template)
     --stream             Enable token-by-token streaming output
     --json               Print one JSON object with output and usage
