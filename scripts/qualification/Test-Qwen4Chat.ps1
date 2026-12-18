@@ -31,6 +31,48 @@ try {
         }
         Invoke-GgChat 'Mock-GgCli'
         if ($script:calls -ne 4 -or @(Get-ChildItem -Force -LiteralPath $dir).Count) { throw 'Incomplete chat or leaked file' }
+        # Drive the same history and file assertions through the streaming branch.
+        function Invoke-GgStream {
+            param($Cli, $Path)
+            try { $reply = Mock-GgCli infer --messages $Path | ConvertFrom-Json }
+            catch { $script:mockFailed = $true; throw }
+            if ($reply.finish_reason -eq 'stop') { return $reply.output }
+        }
+        foreach ($s in @(('caf' + [char]233),'bad','again','/new','fresh','/exit')) { $script:lines.Enqueue($s) }
+        $script:calls = 0
+        Invoke-GgChat 'Mock-GgCli' -Stream
+        if ($script:mockFailed -or $script:calls -ne 4 -or @(Get-ChildItem -Force -LiteralPath $dir).Count) { throw 'Stream history or cleanup failed' }
+
+        # Exercise actual redirected pipes with a tiny local producer.
+        $producer = Join-Path $dir 'producer.ps1'
+        @'
+param([string]$Mode)
+if ($Mode -eq 'stall') { Start-Sleep -Seconds 20; exit 0 }
+[Console]::Error.Write(('x' * 131072))
+$out = [Console]::OpenStandardOutput()
+$out.WriteByte(195)
+$out.Flush()
+Start-Sleep -Milliseconds 80
+$out.WriteByte(169)
+$out.WriteByte(27)
+if ($Mode -ne 'truncated') { $out.WriteByte(10) }
+$out.Flush()
+if ($Mode -eq 'error') { exit 1 }
+'@ | Set-Content -LiteralPath $producer -Encoding Ascii
+        $info = [Diagnostics.ProcessStartInfo]::new()
+        $info.FileName = (Get-Process -Id $PID).Path
+        foreach ($mode in @('ok','error','truncated','stall')) {
+            $info.Arguments = '-NoProfile -NonInteractive -File "' + $producer + '" ' + $mode
+            if ($mode -eq 'stall') {
+                try { Read-GgStream $info 500; throw 'Timeout missed' }
+                catch { if ($_.Exception.Message -ne 'Stream timed out.') { throw } }
+                continue
+            }
+            $answer = Read-GgStream $info 10000
+            if ($mode -eq 'ok') {
+                if ($answer -cne [string][char]233) { throw 'UTF-8 or control filtering failed' }
+            } elseif ($null -ne $answer) { throw 'Incomplete stream accepted' }
+        }
     } $dir
     Write-Host 'PASS'
 } finally {

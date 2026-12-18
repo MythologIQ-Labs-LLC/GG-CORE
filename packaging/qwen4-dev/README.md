@@ -56,7 +56,16 @@ In a second PowerShell window, from the unpacked package directory, run
 
 Readiness checks for a loaded Qwen4 model and exits with code 1 if unavailable.
 While loading, wait for the daemon window to finish initialization and check again.
-Chat sends each line with conversation history using qwen4-nothink. Answers appear
+For live replies, run `.\scripts\gg.ps1 chat --stream` instead of `chat`.
+In a standard Windows console, press Escape during generation to close just the
+current CLI client. Partial text remains visible but is excluded from history
+when the client is interrupted or exits with an error. Check `/status` before
+retrying because the daemon may still be finishing cancellation. Keyboard
+input during streaming is consumed, so wait for the next prompt before typing.
+Streaming uses the CLI's final newline and successful exit. It cannot distinguish
+length limits from normal stops. Use ordinary chat for explicit finish reasons.
+
+Chat sends each line with conversation history using qwen4-nothink. In ordinary chat answers appear
 after generation, with a limit of 512 tokens and a 120-second request timeout.
 Use `/status` to inspect the daemon, `/new` to clear history or `/exit` to leave
 the model loaded. Only successful replies enter history. If the context fills,

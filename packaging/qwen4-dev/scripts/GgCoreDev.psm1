@@ -81,8 +81,80 @@ function Test-GgReady {
     } catch { return $false }
 }
 
+# Read chunks, not lines. A PowerShell native pipeline waits for a newline.
+function Read-GgStream {
+    param([Diagnostics.ProcessStartInfo]$Info, [int]$BudgetMs = 135000)
+    $Info.UseShellExecute = $false
+    $Info.RedirectStandardOutput = $true
+    $Info.RedirectStandardError = $true
+    $Info.StandardOutputEncoding = [Text.UTF8Encoding]::new($false, $true)
+    $child = [Diagnostics.Process]::new()
+    $child.StartInfo = $Info
+    $started = $false
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $answer = [Text.StringBuilder]::new()
+    $buffer = New-Object char[] 512
+    $keyboard = -not [Console]::IsInputRedirected
+    try {
+        $started = $child.Start()
+        if (-not $started) { throw 'Client did not start.' }
+        $drain = $child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+        $reader = $child.StandardOutput
+        $read = $reader.ReadAsync($buffer, 0, $buffer.Length)
+        Write-Host -NoNewline 'Qwen4> '
+        while ($true) {
+            if ($clock.ElapsedMilliseconds -ge $BudgetMs) { throw 'Stream timed out.' }
+            if ($keyboard) {
+                try {
+                    if ([Console]::KeyAvailable) {
+                        if ([Console]::ReadKey($true).Key -eq 'Escape') { return $null }
+                    }
+                } catch [InvalidOperationException] { $keyboard = $false }
+            }
+            if (-not $read.Wait(50)) { continue }
+            $count = $read.Result
+            if ($count -eq 0) { break }
+            if ($answer.Length + $count -gt 65536) { throw 'Stream too large.' }
+            $chunk = [string]::new($buffer, 0, $count) -replace '[\x00-\x08\x0B-\x1F\x7F-\x9F]', ''
+            [void]$answer.Append($chunk)
+            Write-Host -NoNewline $chunk
+            $read = $reader.ReadAsync($buffer, 0, $buffer.Length)
+        }
+        $remaining = [Math]::Max(0, [int]($BudgetMs - $clock.ElapsedMilliseconds))
+        if (-not $child.WaitForExit($remaining) -or $child.ExitCode -ne 0) { return $null }
+        # The CLI writes one final newline after the terminal IPC frame.
+        $text = $answer.ToString()
+        if (-not $text.EndsWith([string][char]10)) { return $null }
+        $text = $text.Substring(0, $text.Length - 1)
+        if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+        return $text
+    } finally {
+        try {
+            if ($started -and -not $child.HasExited) {
+                try { $child.Kill() } catch [InvalidOperationException] {}
+                [void]$child.WaitForExit(3000)
+            }
+        } finally {
+            $child.Dispose()
+            Write-Host ''
+        }
+    }
+}
+
+function Invoke-GgStream {
+    param([string]$Cli, [string]$Path)
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = $Cli
+    $info.WorkingDirectory = $BinDir
+    # Only the internally generated file path varies. No prompt on the command line.
+    $info.Arguments = 'infer --model qwen4 --messages "' + $Path +
+        '" --chat-template qwen4-nothink --max-tokens 512 --timeout-ms 120000 --stream'
+    Read-GgStream $info
+}
+
 function Invoke-GgChat {
-    param([string]$Cli)
+    param([string]$Cli, [switch]$Stream)
+    if ($Stream) { Write-Host 'Streaming enabled. Esc cancels the current client in a console.' }
     if (-not (Test-GgReady $Cli)) {
         throw 'Qwen4 is not ready. Start the daemon in its own window, then run gg.ps1 ready.'
     }
@@ -107,6 +179,16 @@ function Invoke-GgChat {
         try {
             $file.Write($bytes, 0, $bytes.Length)
             $file.Flush()
+            if ($Stream) {
+                try { $answer = Invoke-GgStream $Cli $path }
+                catch { $answer = $null }
+                if ([string]::IsNullOrWhiteSpace($answer)) {
+                    Write-Warning 'Stream interrupted or unavailable. History unchanged. Check /status before retrying.'
+                } else {
+                    $history = $turns + @(@{ role = 'assistant'; content = $answer })
+                }
+                continue
+            }
             $global:LASTEXITCODE = 1
             $raw = & $Cli infer --model qwen4 --messages $path --chat-template qwen4-nothink --max-tokens 512 --timeout-ms 120000 --json
             $code = $LASTEXITCODE
