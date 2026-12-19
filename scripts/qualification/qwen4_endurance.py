@@ -72,9 +72,12 @@ def checkpoint(run, label):
     point = run.r["memory"][label]
     rss = point.get("daemon_working_set_mib")
     check(type(rss) is int and rss > 0, "daemon-rss-unavailable")
+    private = point.get("daemon_private_mib")
+    check(type(private) is int and private > 0, "daemon-private-bytes-unavailable")
     values = window(run, label + "_window")
-
-    return {"rss_mib": rss, "gpu_mib": median(values)}
+    # Working set includes trimmed and re-faulted mapped pages; private bytes is the
+    # committed heap, so a leak shows there while page-cache noise does not.
+    return {"rss_mib": rss, "private_mib": private, "gpu_mib": median(values)}
 
 
 def exercise(run, cycles, requests, report):
@@ -126,7 +129,8 @@ def exercise(run, cycles, requests, report):
                 check(max(points[f"unloaded_{i}_window"]) <= min(base) + SLACK, "gpu-not-reclaimed")
             check(row["gpu_source"] == rows[0]["gpu_source"], "gpu-attribution-changed")
             report["trends"] = {phase + "_" + field: trend([r[phase][field] for r in rows])
-                                for phase in ("loaded", "unloaded") for field in ("rss_mib", "gpu_mib")}
+                                for phase in ("loaded", "unloaded")
+                                for field in ("rss_mib", "private_mib", "gpu_mib")}
         report["stage"] = "shutdown"
     finally:
         try:

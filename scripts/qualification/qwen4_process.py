@@ -54,28 +54,33 @@ def process_sample(pid):
     command = (f"$ErrorActionPreference='Stop'; $p=Get-Process -Id {pid}; "
                "$p.Refresh(); @($p.StartTime.ToUniversalTime().Ticks, "
                "$p.TotalProcessorTime.Ticks, $p.WorkingSet64, $p.Threads.Count, "
-               "[Environment]::ProcessorCount) -join ','")
+               "[Environment]::ProcessorCount, $p.PrivateMemorySize64) -join ','")
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
                              capture_output=True, text=True, timeout=30, check=False)
         if out.returncode:
             return None
-        start, cpu, rss, threads, cores = map(int, out.stdout.strip().split(","))
-        if min(start, threads, cores) <= 0 or min(cpu, rss) < 0:
+        values = list(map(int, out.stdout.strip().split(",")))
+        if len(values) == 5:
+            values.append(None)  # private bytes unavailable
+        start, cpu, rss, threads, cores, private = values
+        if min(start, threads, cores) <= 0 or min(cpu, rss) < 0 or (private is not None and private < 0):
             return None
-        return (pid, start, cpu, rss, threads, cores, time.monotonic_ns())
+        return (pid, start, cpu, rss, threads, cores, time.monotonic_ns(), private)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
 
 
 def process_metrics(previous, current):
     """CPU is a wall-interval average normalized to visible logical processors."""
-    fields = dict.fromkeys(("daemon_working_set_mib", "daemon_threads",
+    fields = dict.fromkeys(("daemon_working_set_mib", "daemon_private_mib", "daemon_threads",
                             "daemon_cpu_seconds", "daemon_cpu_percent", "sample_interval_s"))
     if current is None:
         return fields
-    _, _, ticks, rss, threads, cores, now = current
+    _, _, ticks, rss, threads, cores, now = current[:7]
+    private = current[7] if len(current) > 7 else None
     fields.update(daemon_working_set_mib=rss // (1 << 20), daemon_threads=threads,
+                  daemon_private_mib=None if private is None else private // (1 << 20),
                   daemon_cpu_seconds=ticks / 10_000_000)
     if previous and current[:2] == previous[:2] and previous[5] == cores:
         elapsed = now - previous[6]

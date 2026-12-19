@@ -74,13 +74,14 @@ class AcceptanceTests(unittest.TestCase):
 
 class ProcessTelemetryTests(unittest.TestCase):
     def test_windows_sample_and_interval(self):
-        result = subprocess.CompletedProcess([], 0, "123,10000000,3145728,15,4\r\n", "")
+        result = subprocess.CompletedProcess([], 0, "123,10000000,3145728,15,4,2097152\r\n", "")
         with patch.object(steps.subprocess, "run", return_value=result), \
                 patch.object(steps.time, "monotonic_ns", return_value=2_000_000_000):
             sample = steps.process_sample(42)
         prior = (42, 123, 0, 0, 1, 4, 1_000_000_000)
         values = steps.process_metrics(prior, sample)
         self.assertEqual(values["daemon_working_set_mib"], 3)
+        self.assertEqual(values["daemon_private_mib"], 2)
         self.assertEqual(values["daemon_threads"], 15)
         self.assertEqual(values["daemon_cpu_percent"], 25)
         self.assertEqual(values["daemon_cpu_seconds"], 1)

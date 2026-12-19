@@ -39,7 +39,8 @@ class EnduranceTests(unittest.TestCase):
 
         def sample(label):
             i = int(label.split("_")[1])
-            run.r["memory"][label] = {"daemon_working_set_mib": 128 + i * int(grow)}
+            run.r["memory"][label] = {"daemon_working_set_mib": 128 + i * int(grow == "rss"),
+                                      "daemon_private_mib": 96 + i * int(grow == "private")}
         run.sample.side_effect = sample
         values = [1000]*3 + ([9000]*3 + [1100]*3)*count + [final]*3
         self.report = {}
@@ -68,7 +69,10 @@ class EnduranceTests(unittest.TestCase):
             self.simulate(daemon={"loaded": 3146, "after_unload": 513})
 
     def test_growth(self):
-        self.assertEqual(self.simulate(grow=True), "REVIEW")
+        for kind in ("rss", "private"):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.simulate(grow=kind), "REVIEW")
+                self.assertIn("unloaded_private_mib", self.report["trends"])
 
     def test_failure_stage(self):
         for options, stage in [({"forced": True}, "shutdown"), ({"reload_code": 1}, "load"),
