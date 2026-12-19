@@ -55,8 +55,10 @@ def inspect_package(root, manifest=None):
 def trend(values):
     # Compare like-for-like checkpoints; skip first cycle for the sustained signal.
     warm = values[1:]
-    sustained = len(warm) >= 6 and min(warm[-3:]) > max(warm[:3])
-    return {"higher_final_window": sustained, "delta_mib": values[-1] - values[0], "peak_mib": max(values),
+    width = min(3, len(warm) // 2)
+    sustained = width >= 2 and min(warm[-width:]) > max(warm[:width])
+    return {"higher_final_window": sustained, "window_samples": width if width >= 2 else 0,
+            "delta_mib": values[-1] - values[0], "peak_mib": max(values),
             "strict_growth_after_warmup": len(warm) >= 3 and all(
                 b > a for a, b in zip(warm, warm[1:]))}
 
