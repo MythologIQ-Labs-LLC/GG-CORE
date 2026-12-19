@@ -12,6 +12,7 @@ from statistics import median
 import journey_cli as cli
 from qwen4_functional import client_env, daemon_env
 from qwen4_gpu import DeviceMemory
+from qwen4_endurance_requests import failure_class, timed_ask  # noqa: F401
 from qwen4_steps import RECLAIM_SLACK_MIB, Run, require_text
 
 FIRST = "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
@@ -132,10 +133,10 @@ def exercise(run, cycles, requests, report, progress=None):
             report["stage"] = "generate"
             row["requests_completed"] = 0
             for j in range(requests):
-                reply = require_text(run.ask(["--prompt", f"Count from one to {3+j%5}."], 32,
-                                             timeout=120), "empty-answer")
+                reply = timed_ask(run, row, j)
                 check(reply.get("finish_reason") in ("length", "stop"), "incomplete-answer")
                 row["requests_completed"] += 1
+                row.setdefault("request_seconds", []).append(reply.get("seconds"))
             report["stage"] = "loaded-status"
             run.status()
             row["loaded"] = checkpoint(run, f"loaded_{i}")
@@ -210,8 +211,10 @@ def main():
             if args.run:
                 args.n_ctx, args.max_total_memory = 8192, 48 << 30
                 with tempfile.TemporaryDirectory(prefix="gg-soak-") as temp:
-                    run = Run(binary, MODEL, "qwen4", daemon_env(args), dict(client_env(temp), GGQ_TEMP=temp),
-                              Path(temp) / "daemon.log")
+                    # Kept beside the receipt so a failed cycle can be diagnosed afterwards.
+                    log = args.receipt.with_name(args.receipt.name + ".daemon.log")
+                    log.touch(exist_ok=False)
+                    run = Run(binary, MODEL, "qwen4", daemon_env(args), dict(client_env(temp), GGQ_TEMP=temp), log)
                     progress_path = args.receipt.with_name(args.receipt.name + ".progress.jsonl")
                     with progress_path.open("x", encoding="utf-8") as progress:
                         report["verdict"] = exercise(run, args.cycles, args.requests, report, progress)

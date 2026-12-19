@@ -137,3 +137,21 @@ class EnduranceTests(unittest.TestCase):
                 self.assertEqual(json.loads(receipt.read_text())["error"], "package-incomplete")
                 with self.assertRaises(FileExistsError):
                     soak.main()
+
+
+class FailureClassTests(unittest.TestCase):
+    def test_classes(self):
+        for text, expected in (("error: deadline_exceeded after 120000 ms", "deadline"),
+                               ("request timed out", "deadline"), ("queue full", "admission"),
+                               ("cannot connect to pipe", "ipc"), ("something else", "other"), ("", "other")):
+            self.assertEqual(soak.failure_class(text), expected)
+
+    def test_failed_request_is_recorded_without_text(self):
+        run = Mock()
+        run.ask.side_effect = soak.cli.JourneyError("infer-exit-1:secret prompt text deadline exceeded")
+        row = {}
+        with self.assertRaises(soak.cli.JourneyError):
+            soak.timed_ask(run, row, 2)
+        self.assertEqual(row["failed_request"]["class"], "deadline")
+        self.assertEqual(row["failed_request"]["code"], "infer-exit-1")
+        self.assertNotIn("secret", json.dumps(row))
