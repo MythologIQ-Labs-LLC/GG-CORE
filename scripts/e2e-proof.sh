@@ -39,14 +39,24 @@ fi
 note "CLI source/feature report (unverified as matching the running daemon):"
 "$BINARY" version --json || die "CLI version query failed"
 
-need python3
+# Git Bash can resolve python3 to a Windows Store launcher. Check that
+# the interpreter actually executes Python 3 before using it for JSON.
+PYTHON=""
+for candidate in "${GG_CORE_SMOKE_PYTHON:-}" python3 python; do
+  [[ -n "$candidate" ]] || continue
+  if [[ "$("$candidate" -c 'import sys; print(sys.version_info.major)' 2>/dev/null)" == 3 ]]; then
+    PYTHON="$candidate"
+    break
+  fi
+done
+[[ -n "$PYTHON" ]] || die "Python 3 unavailable; set GG_CORE_SMOKE_PYTHON to the interpreter path"
 INSPECT="$ROOT/scripts/qualification/daemon_json_contract.py"
 [[ -f "$INSPECT" ]] || die "missing canonical daemon JSON contract checker"
 status="$("$BINARY" status --json)" || die "authenticated local daemon is not responding; start it with the pinned model"
-printf '%s' "$status" | python3 "$INSPECT" health ||
+printf '%s' "$status" | "$PYTHON" "$INSPECT" health ||
   die "daemon status is not explicitly healthy (or status JSON invalid)"
 models="$("$BINARY" models list --json)" || die "cannot list models through authenticated IPC"
-printf '%s' "$models" | python3 "$INSPECT" ready-model "$MODEL_ID" ||
+printf '%s' "$models" | "$PYTHON" "$INSPECT" ready-model "$MODEL_ID" ||
   die "model '$MODEL_ID' is not exactly listed as ready (or model JSON invalid)"
 note "Daemon responds and lists the exact ready model name; artifact custody remains unverified."
 
