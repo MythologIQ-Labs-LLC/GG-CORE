@@ -29,8 +29,10 @@ process counters used by the functional journey and falls back to device totals.
 A change of attribution between cycles stops comparison. Device drift after
 clean process exit requires review when process attribution was available.
 Compare loaded checkpoints with loaded and unloaded with unloaded. REVIEW
-means strictly rising samples after warmup, or the last three samples all
-exceeding the first three after warmup. This is a diagnostic heuristic.
+flags strictly rising samples after the first cycle or a sustained step up.
+For five or six cycles, both final samples must exceed both first post-warmup
+samples to flag a step. Longer runs compare three samples at each end.
+Four cycles support only the strictly rising check. This is a diagnostic heuristic.
 Allocator caching or desktop activity can contribute. REVIEW and FAIL return
 nonzero. Inspect stage, cycles and error before rerunning. A PASS applies only
 to the sampled workload. It cannot rule out transient peaks or prove leak freedom.

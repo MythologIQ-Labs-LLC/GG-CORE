@@ -42,7 +42,8 @@ class EnduranceTests(unittest.TestCase):
         def sample(label):
             i = int(label.split("_")[1])
             run.r["memory"][label] = {"daemon_working_set_mib": 128 + i * int(grow == "rss"),
-                                      "daemon_private_mib": 96 + i * int(grow == "private")}
+                                      "daemon_private_mib": (grow[i] if isinstance(grow, list)
+                                                             else 96 + i * int(grow == "private"))}
         run.sample.side_effect = sample
         values = [1000]*3 + ([9000]*3 + [1100]*3)*count + [final]*3
         self.report = {"planned_cycles": count, "cli_sha256": "a" * 64}
@@ -58,6 +59,13 @@ class EnduranceTests(unittest.TestCase):
             self.assertEqual(run.ask.call_count, count * 5)
             self.assertNotIn("secret", json.dumps(self.report))
             return result
+
+    def test_short_run_private_memory_step(self):
+        self.assertEqual(self.simulate(grow=[96, 96, 96, 160, 160]), "REVIEW")
+        self.assertEqual(self.report["review_reasons"], ["loaded_private_mib", "unloaded_private_mib"])
+        self.assertEqual(self.simulate(grow=[96, 96, 96, 160, 96]), "PASS")
+        self.assertEqual(self.simulate(grow=[96, 160, 160, 160, 160]), "PASS")
+        self.assertEqual(self.simulate(grow=[96, 96, 96, 100, 160, 160], count=6), "REVIEW")
 
     def test_interruption_after_first_cycle(self):
         with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as progress:
