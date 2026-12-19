@@ -1,6 +1,6 @@
 """Offline #289 ZIP preflight. Supply a trusted SHA256 independently of the ZIP.
 
-Run: python verify_qwen4_zip.py PACKAGE.zip EXPECTED_SHA256
+Run: python verify_qwen4_zip.py PACKAGE.zip EXPECTED_SHA256 [--unpacked FRESH_ROOT]
 Does not extract or execute files. Keep the Windows Authenticode and native gates.
 """
 import argparse
@@ -9,6 +9,7 @@ import json
 import re
 import stat
 import zipfile
+from pathlib import Path
 
 RECEIPT = "evidence-functional-8k.json"
 MODEL = "bin/models/qwen4/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf.manifest.json"
@@ -41,7 +42,56 @@ def unique(pairs):
     return result
 
 
-def verify(path, expected):
+def check_recovery(receipt):
+    stops = receipt.get("shutdowns")
+    require(isinstance(stops, list) and len(stops) == 2 and all(
+        isinstance(s, dict) and s.get("forced_kill") is False
+        and type(s.get("exit")) is int and s["exit"] == 0 for s in stops),
+        "two clean shutdowns required")
+    require(type(receipt.get("unload_exit")) is int and receipt["unload_exit"] == 0
+            and receipt.get("listed_after_unload") == [], "unload not confirmed")
+    gpu = receipt.get("daemon_gpu_mib")
+    require(isinstance(gpu, dict) and {"loaded", "after_unload"} <= gpu.keys(),
+            "missing GPU observations")
+    loaded, held = gpu["loaded"], gpu["after_unload"]
+    require(all(x is None or (type(x) is int and x >= 0) for x in (loaded, held)),
+            "invalid daemon memory")
+    if held is not None:
+        require(loaded is not None and loaded > 512, "blind daemon counter")
+        source = "daemon"
+    else:
+        source = "device"
+        memory = receipt.get("memory", {})
+        before = memory.get("before_serve", {}).get("gpu_used_mib")
+        require(type(before) is int and before >= 0, "missing device baseline")
+        held = receipt.get("gpu_held_after_unload_mib")
+        require(type(held) is int and held >= -before, "missing device delta")
+    require(held <= 512 and receipt["gpu_reclamation"].get("unload_source") == source,
+            "inconsistent GPU reclamation")
+
+
+def check_unpacked(root, hashes):
+    """Check a fresh extraction before adding logs, user files or model shards."""
+    directories = ("", "bin", "bin/models", "bin/models/qwen4", "scripts")
+    for name in directories:
+        directory = root / name
+        info = directory.lstat()
+        require(stat.S_ISDIR(info.st_mode) and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                f"unsafe extraction directory: {name}")
+        prefix = name + "/" if name else ""
+        expected = {p[len(prefix):].split("/", 1)[0] for p in hashes if p.startswith(prefix)}
+        actual = {entry.name for entry in directory.iterdir()}
+        require(expected == actual, f"unexpected or missing files under {name or 'package root'}")
+    for name, expected in hashes.items():
+        path = root / name
+        info = path.lstat()
+        require(stat.S_ISREG(info.st_mode) and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                f"unsafe extracted file: {name}")
+        with path.open("rb") as stream:
+            require(digest(stream, 1 << 30) == expected, f"extracted file differs: {name}")
+
+
+def verify(path, expected, unpacked=None):
     with open(path, "rb") as source:
         require(digest(source, 2 << 30) == expected.lower(), "archive hash mismatch")
         with zipfile.ZipFile(source) as archive:
@@ -89,6 +139,7 @@ def verify(path, expected):
                     "missing or mismatched stage evidence: rerun the signed 8K development journey")
             require(receipt.get("gpu_reclamation", {}).get("verdict") == "PASS"
                     and receipt["gpu_reclamation"].get("failures") == [], "GPU reclamation unconfirmed")
+            check_recovery(receipt)
             build = prov["source"]["build_commit"]
             require(re.fullmatch("[0-9a-f]{40}", build) and root.endswith(build[:7]), "build identity")
             require(prov["schema"] == "gg-core-dev-package-provenance-v1", "provenance schema")
@@ -100,15 +151,22 @@ def verify(path, expected):
             require(run["verdict"] == receipt["verdict"] == "PASS"
                     and run["steps"] == receipt["steps"] == dict.fromkeys(STEPS, "PASS"),
                     "incomplete functional acceptance")
+            if unpacked is not None:
+                with archive.open(entries[prefix + "SHA256SUMS"]) as stream:
+                    hashes["SHA256SUMS"] = digest(stream, 4 << 20)
+                check_unpacked(Path(unpacked), hashes)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive")
     parser.add_argument("sha256")
+    parser.add_argument("--unpacked", type=Path, help="fresh package root before model installation")
     args = parser.parse_args()
     try:
-        verify(args.archive, args.sha256)
+        verify(args.archive, args.sha256, args.unpacked)
     except (AttributeError, ValueError, OSError, KeyError, TypeError, RuntimeError, zipfile.BadZipFile) as exc:
         parser.error("package rejected: " + str(exc))
+    if args.unpacked is not None:
+        print("Fresh extraction matches the pinned archive.")
     print("ZIP inventory, hashes and 8K development receipt consistent. Verify Authenticode separately.")

@@ -3,11 +3,13 @@
 import subprocess
 import time
 
+import qwen4_gpu
+
 
 def gpu_used_mib():
-    out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
-                         capture_output=True, text=True, timeout=30, check=False)
-    return int(out.stdout.split()[0]) if out.returncode == 0 and out.stdout.strip() else None
+    """The device fallback needs one unambiguous GPU. Never substitute zero."""
+    point = qwen4_gpu.reading()
+    return point[1] if point is not None else None
 
 
 def gpu_process_mib(pid, attempts=3):
