@@ -1,13 +1,14 @@
 """Model-free negative controls for the Qwen4 development journey."""
 import json
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
 import qwen4_steps as steps
 
 REFUSAL = b"Error: Protocol error: request rejected by security policy"
-GOOD = {"output": "ready", "completion_tokens": 1}
+GOOD = {"output": "ready", "completion_tokens": 1, "finish_reason": "stop"}
 
 
 class AcceptanceTests(unittest.TestCase):
@@ -32,6 +33,40 @@ class AcceptanceTests(unittest.TestCase):
         self.invoke(1, b"", REFUSAL + b"\r\n", self.run_model.refused_recovery)
         self.run_model.ask.assert_called_once()
         self.assertEqual(self.run_model.r["after_refusal"]["completion_tokens"], 1)
+
+    def test_recovery_requires_terminal_answer(self):
+        for reason in (None, "cancelled", "error"):
+            self.run_model.ask.return_value = dict(GOOD, finish_reason=reason)
+            with self.subTest(reason=reason), self.assertRaises(steps.JourneyError):
+                self.invoke(1, b"", REFUSAL, self.run_model.refused_recovery)
+        self.assertNotIn("after_refusal", self.run_model.r)
+        self.run_model.ask.return_value = dict(GOOD, finish_reason="length")
+        self.invoke(1, b"", REFUSAL, self.run_model.refused_recovery)
+
+    def test_long_prompt_requires_real_input_coverage_and_answer(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self.run_model.env["GGQ_TEMP"] = temp
+            valid = dict(GOOD, prompt_tokens=4916)
+            for changes in (dict(output=" "), dict(completion_tokens=0),
+                            dict(finish_reason="cancelled"), dict(prompt_tokens=4915),
+                            dict(prompt_tokens=4916.5), dict(prompt_tokens=8192)):
+                self.run_model.ask.return_value = dict(valid, **changes)
+                with self.subTest(changes=changes), self.assertRaises(steps.JourneyError):
+                    self.run_model.long_prompt(8192)
+            self.run_model.ask.return_value = valid
+            self.run_model.long_prompt(8192)
+            self.assertEqual(self.run_model.r["long_prompt"]["context_tokens_used"], 4917)
+
+    def test_capped_context_counts_both_phases(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self.run_model.env["GGQ_TEMP"] = temp
+            for count in (4095, 4097):
+                self.run_model.ask.return_value = dict(GOOD, prompt_tokens=12288, completion_tokens=count)
+                with self.subTest(count=count), self.assertRaises(steps.JourneyError):
+                    self.run_model.long_prompt(32768)
+            self.run_model.ask.return_value = dict(GOOD, prompt_tokens=12288, completion_tokens=4096)
+            self.run_model.long_prompt(32768)
+            self.assertTrue(self.run_model.r["long_prompt"]["text_capped"])
 
     def test_failed_recovery(self):
         self.run_model.ask.return_value = {}
