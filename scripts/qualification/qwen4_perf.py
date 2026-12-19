@@ -87,6 +87,7 @@ def budget(run):
 
 def one_rep(run, long_args):
     conditions = gpu_conditions()
+    host_cpu = host_cpu_busy_pct()
     before = process_sample(run.daemon.pid)
     ttft, total, (mid, gpu_mid) = stream_timing(run, ["--prompt", SHORT], 256)
     p_short, c_short = tokens(run, ["--prompt", SHORT], 256)
@@ -98,6 +99,7 @@ def one_rep(run, long_args):
             "long_prompt_tokens": p_long, "long_ttft_s": round(prefill_s, 3),
             "prefill_tok_s": round(p_long / prefill_s, 1),
             "gpu_used_mib_during_decode": gpu_mid, "gpu_conditions_before": conditions,
+            "host_cpu_busy_pct_before": host_cpu,
             "daemon_during_decode": process_metrics(before, mid)}
 
 
@@ -109,6 +111,19 @@ def gpu_conditions():
     fields = ("utilization_pct", "sm_clock_mhz", "temperature_c", "power_w", "pstate", "memory_used_mib")
     rows = out.stdout.strip().splitlines() if out.returncode == 0 else []
     return dict(zip(fields, (v.strip() for v in rows[0].split(",")))) if len(rows) == 1 else None
+
+
+def host_cpu_busy_pct():
+    """Whole-machine CPU use over two seconds with the daemon idle. The experts run on
+    the CPU, so other work here (a renderer, a compiler) directly lowers decode speed."""
+    command = ("(Get-Counter '\\Processor(_Total)\\% Processor Time' -SampleInterval 1 "
+               "-MaxSamples 2).CounterSamples | Select-Object -Last 1 -ExpandProperty CookedValue")
+    out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+                         capture_output=True, text=True, timeout=60, check=False)
+    try:
+        return round(float(out.stdout.strip()), 1) if out.returncode == 0 else None
+    except ValueError:
+        return None
 
 
 def cancel_rep(run):

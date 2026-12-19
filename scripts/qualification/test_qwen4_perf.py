@@ -127,6 +127,11 @@ class ConditionAndCancelTests(unittest.TestCase):
         self.assertIsNotNone(result["slot_free_s"])
         self.assertEqual(result["next_ttft_s"], 0.5)
 
+    def test_host_cpu(self):
+        for stdout, code, expected in (("37.5\n", 0, 37.5), ("", 1, None), ("n/a", 0, None)):
+            with patch.object(perf.subprocess, "run", return_value=subprocess.CompletedProcess([], code, stdout)):
+                self.assertEqual(perf.host_cpu_busy_pct(), expected)
+
     def test_medians_skip_missing_decode(self):
         reps = [dict(ttft_s=1, decode_tok_s=None, long_ttft_s=2, prefill_tok_s=3)]
         self.assertNotIn("decode_tok_s", perf.medians(reps))
