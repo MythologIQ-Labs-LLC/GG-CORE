@@ -49,6 +49,14 @@ def fixture(root):
 
 @unittest.skipUnless(WINDOWS, "console control events and Windows PowerShell are Windows only")
 class LauncherInterrupt(unittest.TestCase):
+    def setUp(self):
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32")
+        handle = kernel.OpenMutexW(0x00100000, False, "Local\\GG-Core-Qwen4-Dev-Serve")
+        if handle:
+            kernel.CloseHandle(handle)
+            self.fail("a package launcher is running in this session; stop it before this test")
+
     def launch(self, code, log, command=False):
         with tempfile.TemporaryDirectory(prefix="gg launcher ") as temp:
             root = Path(temp)
