@@ -17,6 +17,8 @@ foreach ($key in @($settings.Keys) + @('CORE_AUTH_TOKEN','GG_CORE_SOCKET_PATH','
 $guard = [Threading.Mutex]::new($false, 'Local\GG-Core-Qwen4-Dev-Serve')
 $held = $false
 $writer = $null
+$launched = $false
+$finished = $false
 try {
     try { $held = $guard.WaitOne(0) }
     catch [Threading.AbandonedMutexException] { $held = $true }
@@ -38,6 +40,7 @@ try {
         $serveArgs = @('serve', '--model', "models/qwen4/$FirstFile", '--model-id', 'qwen4')
         $ErrorActionPreference = 'Continue'
         $global:LASTEXITCODE = 1
+        $launched = $true
         if ($LogFile) {
             # Let cmd.exe append to the new log. A PowerShell pipeline would stop reading
             # on Ctrl+C while the daemon is still draining, and its shutdown record was lost.
@@ -45,12 +48,16 @@ try {
         }
         else { & .\gg-core-cli.exe @serveArgs }
         $code = $LASTEXITCODE
+        $finished = $true
     } finally { Pop-Location }
 } finally {
     if ($held) { $guard.ReleaseMutex() }
     $guard.Dispose()
     foreach ($key in $previous.Keys) { [Environment]::SetEnvironmentVariable($key, $previous[$key]) }
     if ($null -ne $writer) { $writer.Dispose() }
+    # Ctrl+C stops this script as well as the daemon. Report the daemon's own result,
+    # not PowerShell's interruption, once it has finished draining.
+    if ($launched -and -not $finished) { Complete-GgInterrupted ([int]$global:LASTEXITCODE) }
 }
-if ($code -ne 0) { Write-Warning "Daemon exited ($code). Check the log, verify the package and retry Start-GgCore.ps1." }
+Write-GgStopResult $code
 exit $code

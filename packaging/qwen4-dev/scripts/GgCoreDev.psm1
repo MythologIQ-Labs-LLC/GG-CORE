@@ -30,6 +30,25 @@ function Open-GgDaemonLog {
     return $writer
 }
 
+function Write-GgStopResult {
+    param([int]$Code)
+    if ($Code -eq 0) { Write-Host 'GG-CORE stopped cleanly.'; return }
+    Write-Warning "Daemon exited ($Code). Check the log, verify the package and retry Start-GgCore.ps1."
+}
+
+function Complete-GgInterrupted {
+    # PowerShell ends a Ctrl+C-stopped script with exit code 1 whatever the daemon did.
+    # When this process exists only to run the launcher, exit with the daemon's code.
+    param([int]$Code)
+    Write-GgStopResult $Code
+    $argv = @([Environment]::GetCommandLineArgs() | Select-Object -Skip 1)
+    $dedicated = @($argv | Where-Object { $_ -match '^[-/](File|Command|f|c)$' }).Count -gt 0
+    if ($dedicated -and -not @($argv | Where-Object { $_ -match '^[-/]NoExit$' })) {
+        [Environment]::Exit($Code)
+    }
+    $global:LASTEXITCODE = $Code
+}
+
 function Initialize-GgToken {
     # A per-user token in a folder only this user can read. Never printed.
     if (-not (Test-Path -LiteralPath $StateDir)) {
@@ -114,4 +133,4 @@ function Test-GgReady {
 # so they share this module's scope and exports.
 . (Join-Path $PSScriptRoot 'GgCoreChat.ps1')
 
-Export-ModuleMember -Function Open-GgDaemonLog, Test-GgReady, Invoke-GgChat, Get-GgModelFiles, Assert-GgShard, Get-GgDaemonEnv, Initialize-GgToken, Set-GgClientEnv -Variable PackageRoot, BinDir, ModelDir, FirstFile, StateDir, TokenFile, PipeName
+Export-ModuleMember -Function Write-GgStopResult, Complete-GgInterrupted, Open-GgDaemonLog, Test-GgReady, Invoke-GgChat, Get-GgModelFiles, Assert-GgShard, Get-GgDaemonEnv, Initialize-GgToken, Set-GgClientEnv -Variable PackageRoot, BinDir, ModelDir, FirstFile, StateDir, TokenFile, PipeName
