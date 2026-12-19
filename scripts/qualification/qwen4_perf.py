@@ -13,6 +13,7 @@ import json
 import statistics
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from qwen4_process import gpu_used_mib, process_metrics, process_sample
 from qwen4_steps import FILLER, Run
 from standalone_journey import client_env
 
+STREAM_TIMEOUT_S = 1800
 SHORT = "Write a 150-word story about a lighthouse keeper."
 
 
@@ -32,14 +34,38 @@ def stream_timing(run, extra, max_tokens):
     start = time.monotonic()
     proc = subprocess.Popen(args, env=run.env, cwd=str(run.binary.parent),
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    first = proc.stdout.read(1)
-    ttft = time.monotonic() - start
-    mid = process_sample(run.daemon.pid), gpu_used_mib()
-    proc.stdout.read()
-    proc.wait(timeout=1800)
+    # A wait timeout alone cannot interrupt a blocked pipe read.
+    expired = threading.Event()
+
+    def interrupt():
+        if proc.poll() is None:
+            expired.set()
+            proc.kill()
+
+    timer = threading.Timer(STREAM_TIMEOUT_S, interrupt)
+    try:
+        timer.start()
+        first = proc.stdout.read(1)
+        ttft = time.monotonic() - start
+        if first:
+            mid = process_sample(run.daemon.pid), gpu_used_mib()
+            while proc.stdout.read(65536):
+                pass
+        proc.wait()
+        total = time.monotonic() - start
+    finally:
+        timer.cancel()
+        if timer.ident is not None:
+            timer.join()
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        proc.stdout.close()
+    if expired.is_set():
+        raise cli.JourneyError("perf-stream-timeout")
     if proc.returncode or not first:
         raise cli.JourneyError("perf-stream-failed")
-    return ttft, time.monotonic() - start, mid
+    return ttft, total, mid
 
 
 def tokens(run, extra, max_tokens):
@@ -91,11 +117,17 @@ def cancel_rep(run):
             "--chat-template", "qwen4-nothink", "--stream", "--prompt", SHORT]
     proc = subprocess.Popen(args, env=run.env, cwd=str(run.binary.parent),
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    if not proc.stdout.read(1):
-        raise cli.JourneyError("perf-cancel-no-output")
-    time.sleep(1)
-    proc.kill()
-    proc.wait(timeout=60)
+    timer = threading.Timer(STREAM_TIMEOUT_S, proc.kill)
+    try:
+        timer.start()
+        if not proc.stdout.read(1):
+            raise cli.JourneyError("perf-cancel-no-output")
+        time.sleep(1)
+    finally:
+        timer.cancel()
+        proc.kill()
+        proc.wait(timeout=60)
+        proc.stdout.close()
     start = time.monotonic()
     free = None
     while time.monotonic() - start < 30:
@@ -125,17 +157,53 @@ def main(argv=None):
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--daemon-log", required=True, type=Path)
     a = p.parse_args(argv)
+    if min(a.reps, a.n_ctx, a.max_total_memory) < 1:
+        p.error("repetitions, context and memory must be positive")
+    a.long_target = a.long_tokens or min(a.n_ctx * 0.5, 6000)
+    if not 0 < a.long_target < a.n_ctx - 64:
+        p.error("--long-tokens must leave room in the context")
+    if a.out.resolve() == a.daemon_log.resolve():
+        p.error("use distinct result and daemon log paths")
+    if a.daemon_log.exists() or a.daemon_log.is_symlink():
+        p.error("use a fresh daemon log path")
+    try:
+        output = a.out.open("x", encoding="utf-8")
+    except OSError as exc:
+        p.error(f"cannot create fresh result: {exc}")
     env_d = daemon_env(a)
     result = {"schema": "gg-core-qwen4-perf-dev-v1", "classification": "DEV-RUN", "n_ctx": a.n_ctx,
-              "daemon_env": env_d, "gpu_before_serve_mib": gpu_used_mib(), "reps": []}
+              "daemon_env": env_d, "planned_reps": a.reps, "reps": [], "verdict": "FAIL"}
+    with output:
+        try:
+            a.daemon_log.touch(exist_ok=False)
+            measure(a, env_d, result)
+            stops = result["shutdowns"]
+            if (len(result["reps"]) == a.reps and len(stops) == 1
+                    and stops[0]["exit"] == 0 and stops[0]["forced_kill"] is False):
+                result["median"] = medians(result["reps"])
+                result["verdict"] = "PASS"
+            else:
+                result["runner_error"] = "unclean-or-missing-shutdown"
+        except (cli.JourneyError, OSError, subprocess.SubprocessError, ValueError, KeyError,
+                TypeError, ArithmeticError) as exc:
+            result["runner_error"] = type(exc).__name__
+            if isinstance(exc, cli.JourneyError) and str(exc) in ("perf-stream-timeout", "perf-stream-failed",
+                                                        "perf-json-failed", "perf-cancel-no-output"):
+                result["runner_error"] = str(exc)
+        finally:
+            json.dump(result, output, indent=2, allow_nan=False)
+            output.write("\n")
+    print(json.dumps({k: result.get(k) for k in ("verdict", "runner_error", "median", "load_s")}, indent=2))
+    return 0 if result["verdict"] == "PASS" else 1
+
+
+def measure(a, env_d, result):
+    result["gpu_before_serve_mib"] = gpu_used_mib()
     with tempfile.TemporaryDirectory(prefix="ggqwen4perf-") as temp:
         env = dict(client_env(temp), GGQ_TEMP=temp)
         run = Run(a.binary.resolve(), a.model, "qwen4", env_d, env, a.daemon_log)
         words = "".join(FILLER.format(n=n) for n in range(1, 1 + a.n_ctx // 16)).split()
-        target = a.long_tokens or min(a.n_ctx * 0.5, 6000)
-        if not 0 < target < a.n_ctx - 64:
-            p.error("--long-tokens must leave room in the context")
-        text = " ".join(words[: int(target / 1.4)])
+        text = " ".join(words[: int(a.long_target / 1.4)])
         msgs = Path(temp) / "long.json"
         msgs.write_text(json.dumps([{"role": "user", "content": text + "\n\nSummarize."}]), encoding="utf-8")
         try:
@@ -148,13 +216,10 @@ def main(argv=None):
             result["budget_after"] = budget(run)
             result["gpu_after_reps_mib"] = gpu_used_mib()
         finally:
+            result["shutdowns"] = run.r.setdefault("shutdowns", [])
             run.stop()
             time.sleep(5)
             result["gpu_after_stop_mib"] = gpu_used_mib()
-    result["median"] = medians(result["reps"]) if result["reps"] else {}
-    a.out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"median": result["median"], "load_s": result.get("load_s")}, indent=2))
-    return 0 if len(result["reps"]) == a.reps else 1
 
 
 if __name__ == "__main__":
