@@ -172,15 +172,21 @@ function Send-GgTurn {
         Write-Warning 'Conversation exceeds 64 KiB. Use /new or shorten the message.'
         return $null
     }
-    $path = Join-Path $StateDir ([guid]::NewGuid().ToString('N') + '.json')
-    $file = [IO.FileStream]::new($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write,
-        [IO.FileShare]::Read, 4096, [IO.FileOptions]::DeleteOnClose)
+    $file = $null
     try {
-        $file.Write($bytes, 0, $bytes.Length)
-        $file.Flush()
+        try {
+            $path = Join-Path $StateDir ([guid]::NewGuid().ToString('N') + '.json') -ErrorAction Stop
+            $file = [IO.FileStream]::new($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write,
+                [IO.FileShare]::Read, 4096, [IO.FileOptions]::DeleteOnClose)
+            $file.Write($bytes, 0, $bytes.Length)
+            $file.Flush()
+        } catch {
+            Write-Warning 'Message not sent. Check free space and write access to the state directory, then retry. History unchanged.'
+            return $null
+        }
         if ($Stream) { return Send-GgStreamTurn $Cli $path }
         return Send-GgJsonTurn $Cli $path
-    } finally { $file.Dispose() }
+    } finally { if ($null -ne $file) { $file.Dispose() } }
 }
 
 function Invoke-GgChat {

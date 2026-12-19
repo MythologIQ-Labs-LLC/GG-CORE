@@ -8,9 +8,14 @@ try {
         param($dir)
         $script:StateDir = $dir
         $script:lines = [Collections.Queue]::new()
-        foreach ($s in @(('caf' + [char]233),'bad','again','/new','fresh','/exit')) { $script:lines.Enqueue($s) }
+        foreach ($s in @(('caf' + [char]233),'unsent','bad','again','/new','fresh','/exit')) { $script:lines.Enqueue($s) }
         $script:calls = 0
-        function Read-Host { $script:lines.Dequeue() }
+        function Read-Host {
+            $line = $script:lines.Dequeue()
+            $script:StateDir = $dir
+            if ($line -eq 'unsent') { $script:StateDir = Join-Path $dir 'missing' }
+            return $line
+        }
         function Mock-GgCli {
             $global:LASTEXITCODE = 0
             if ($args[0] -eq 'models') {
@@ -21,6 +26,7 @@ try {
             $stream = [IO.File]::Open($path, 'Open', 'Read', ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
             $reader = [IO.StreamReader]::new($stream)
             try { $raw = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            if ($raw.Contains('unsent')) { throw 'Failed local write entered history' }
             if (-not $raw.StartsWith('[')) { throw 'Expected an array' }
             # Windows PowerShell 5.1 emits a JSON array as one pipeline object; bind it directly.
             $history = ConvertFrom-Json -InputObject $raw
@@ -47,7 +53,7 @@ try {
             catch { $script:mockFailed = $true; throw }
             if ($reply.finish_reason -eq 'stop') { return $reply.output }
         }
-        foreach ($s in @(('caf' + [char]233),'bad','again','/new','fresh','/exit')) { $script:lines.Enqueue($s) }
+        foreach ($s in @(('caf' + [char]233),'unsent','bad','again','/new','fresh','/exit')) { $script:lines.Enqueue($s) }
         $script:calls = 0
         Invoke-GgChat 'Mock-GgCli' -Stream
         if ($script:mockFailed -or $script:calls -ne 4 -or @(Get-ChildItem -Force -LiteralPath $dir).Count) { throw 'Stream history or cleanup failed' }
