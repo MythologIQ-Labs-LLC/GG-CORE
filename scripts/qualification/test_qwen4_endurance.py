@@ -30,9 +30,11 @@ class EnduranceTests(unittest.TestCase):
         self.assertTrue(soak.trend([20, 10, 12, 11, 20, 19, 21])["higher_final_window"])
         self.assertFalse(soak.trend([30, 10, 12, 11, 10, 12, 11])["higher_final_window"])
 
-    def simulate(self, count=5, grow=False, forced=False, reload_code=0, final=1000, daemon=None):
+    def simulate(self, count=5, grow=False, forced=False, reload_code=0, final=1000, daemon=None, progress=None):
         run = Mock()
         run.r = {"memory": {}, "daemon_gpu_mib": daemon or {"loaded": None, "after_unload": None}}
+        run.unload.side_effect = lambda: run.r.update(
+            daemon_gpu_mib=daemon or {"loaded": None, "after_unload": None})
         run.gpu = DeviceMemory(run.r)
         run.ask.return_value = dict(output="secret answer", completion_tokens=2, finish_reason="stop")
         run.stop.side_effect = lambda: run.r.update(shutdowns=[dict(exit=0, forced_kill=forced)])
@@ -43,12 +45,12 @@ class EnduranceTests(unittest.TestCase):
                                       "daemon_private_mib": 96 + i * int(grow == "private")}
         run.sample.side_effect = sample
         values = [1000]*3 + ([9000]*3 + [1100]*3)*count + [final]*3
-        self.report = {}
+        self.report = {"planned_cycles": count, "cli_sha256": "a" * 64}
         with patch("qwen4_gpu.reading", side_effect=[("gpu", n, 16384) for n in values]), \
                 patch.object(soak.time, "sleep"), patch.object(soak.cli, "wait_ready"), \
                 patch.object(soak.cli, "invoke", return_value=Mock(returncode=reload_code)) as reload:
             try:
-                result = soak.exercise(run, count, 5, self.report)
+                result = soak.exercise(run, count, 5, self.report, progress)
             finally:
                 run.stop.assert_called_once()
             self.assertEqual(reload.call_count, count - 1)
@@ -56,6 +58,34 @@ class EnduranceTests(unittest.TestCase):
             self.assertEqual(run.ask.call_count, count * 5)
             self.assertNotIn("secret", json.dumps(self.report))
             return result
+
+    def test_interruption_after_first_cycle(self):
+        with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as progress:
+            with self.assertRaises(soak.cli.JourneyError):
+                self.simulate(progress=progress, reload_code=1)
+            progress.seek(0)
+            events = [json.loads(line) for line in progress]
+        self.assertEqual([e["stage"] for e in events], ["baseline", "cycle-complete"])
+        self.assertEqual(events[-1]["cycle"]["requests_completed"], 5)
+        self.assertNotIn("verdict", events[-1])
+        self.assertNotIn("secret", json.dumps(events))
+
+    def test_failed_unload_preserves_only_current_readings(self):
+        run = Mock()
+        run.r = {"daemon_gpu_mib": {"loaded": 9000}, "gpu_held_after_unload_mib": 0}
+
+        def fail():
+            run.r["unload_exit"] = 1
+            raise soak.cli.JourneyError("unload-failed")
+        run.unload.side_effect = fail
+        row = {}
+        with self.assertRaises(soak.cli.JourneyError):
+            soak.unload_with_evidence(run, row)
+        self.assertEqual(row["unload_evidence"], {"unload_exit": 1})
+
+    def test_review_reasons(self):
+        self.assertEqual(self.simulate(grow="private"), "REVIEW")
+        self.assertEqual(self.report["review_reasons"], ["loaded_private_mib", "unloaded_private_mib"])
 
     def test_hundred_cycles(self):
         self.assertEqual(self.simulate(count=100), "PASS")

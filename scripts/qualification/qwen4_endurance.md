@@ -35,3 +35,10 @@ Allocator caching or desktop activity can contribute. REVIEW and FAIL return
 nonzero. Inspect stage, cycles and error before rerunning. A PASS applies only
 to the sampled workload. It cannot rule out transient peaks or prove leak freedom.
 The existing 512 MiB reclamation allowance applies after unload and shutdown.
+
+Each --run writes a separate RECEIPT.progress.jsonl file with a baseline marker
+and one flushed record per completed cycle. Use fresh names for both files.
+After interruption, retain complete lines as diagnostic evidence only. These
+observations never certify a run or authorize resuming it. Only the final JSON
+receipt contains a verdict. Inspect review_reasons, unload_evidence and both
+private and working-set trends before attributing growth to a leak.

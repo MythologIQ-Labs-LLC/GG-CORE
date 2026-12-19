@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import tempfile
 import time
@@ -80,9 +81,34 @@ def checkpoint(run, label):
     return {"rss_mib": rss, "private_mib": private, "gpu_mib": median(values)}
 
 
-def exercise(run, cycles, requests, report):
+def journal(stream, report, row=None):
+    """Append one recoverable observation. Only the final receipt carries a verdict."""
+    event = {"classification": "DEV-RUN-INCOMPLETE", "stage": report["stage"],
+             "cli_sha256": report["cli_sha256"], "planned_cycles": report["planned_cycles"]}
+    if row is not None:
+        event["cycle"] = row
+    stream.write(json.dumps(event, allow_nan=False) + "\n")
+    stream.flush()
+    os.fsync(stream.fileno())
+
+
+def unload_with_evidence(run, row):
+    # No stale readings if an unload fails before collecting new measurements.
+    keys = ("unload_exit", "daemon_gpu_mib", "gpu_held_after_unload_mib")
+    for key in keys:
+        run.r.pop(key, None)
+    try:
+        run.unload()
+    finally:
+        row["unload_evidence"] = {key: run.r[key] for key in keys if key in run.r}
+
+
+def exercise(run, cycles, requests, report, progress=None):
     run.gpu = DeviceMemory(run.r)
     report["stage"] = "baseline"
+    report["gpu"] = run.gpu.report
+    if progress is not None:
+        journal(progress, report)
     base = window(run, "before")
     check(max(base) - min(base) <= SLACK, "unstable-baseline")
     run.r["memory"]["before_serve"] = {"gpu_used_mib": min(base)}
@@ -112,7 +138,7 @@ def exercise(run, cycles, requests, report):
             run.status()
             row["loaded"] = checkpoint(run, f"loaded_{i}")
             report["stage"] = "unload"
-            run.unload()
+            unload_with_evidence(run, row)
             row["unloaded"] = checkpoint(run, f"unloaded_{i}")
             # Match the integrated Windows journey's process attribution.
             observed = run.r["daemon_gpu_mib"]
@@ -131,6 +157,9 @@ def exercise(run, cycles, requests, report):
             report["trends"] = {phase + "_" + field: trend([r[phase][field] for r in rows])
                                 for phase in ("loaded", "unloaded")
                                 for field in ("rss_mib", "private_mib", "gpu_mib")}
+            if progress is not None:
+                report["stage"] = "cycle-complete"
+                journal(progress, report, row)
         report["stage"] = "shutdown"
     finally:
         try:
@@ -142,13 +171,16 @@ def exercise(run, cycles, requests, report):
     check(len(stops) == 1 and not stops[0]["forced_kill"] and stops[0]["exit"] == 0, "unclean-stop")
     time.sleep(5)
     final = window(run, "final")
+    reasons = report["review_reasons"] = [
+        name for name, t in report["trends"].items()
+        if t["higher_final_window"] or t["strict_growth_after_warmup"]]
     if max(abs(v - min(base)) for v in final) > SLACK:
         report["device_drift_after_stop"] = True
         if rows[0]["gpu_source"] == "device":
             raise cli.JourneyError("gpu-held-after-stop")
-        return "REVIEW"
+        reasons.append("device_drift_after_stop")
     report["stage"] = "complete"
-    return "REVIEW" if any(t["higher_final_window"] or t["strict_growth_after_warmup"] for t in report["trends"].values()) else "PASS"
+    return "REVIEW" if reasons else "PASS"
 
 
 def main():
@@ -178,10 +210,13 @@ def main():
                 with tempfile.TemporaryDirectory(prefix="gg-soak-") as temp:
                     run = Run(binary, MODEL, "qwen4", daemon_env(args), dict(client_env(temp), GGQ_TEMP=temp),
                               Path(temp) / "daemon.log")
-                    report["verdict"] = exercise(run, args.cycles, args.requests, report)
+                    progress_path = args.receipt.with_name(args.receipt.name + ".progress.jsonl")
+                    with progress_path.open("x", encoding="utf-8") as progress:
+                        report["verdict"] = exercise(run, args.cycles, args.requests, report, progress)
             else:
                 report["verdict"] = "LAYOUT-ONLY"
         except (cli.JourneyError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            report["verdict"] = "FAIL"
             report["error"] = type(exc).__name__
             if isinstance(exc, cli.JourneyError):
                 report["error"] = str(exc).split(":", 1)[0][:80]
