@@ -115,9 +115,44 @@ def main(argv=None):
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--daemon-log", required=True, type=Path)
     a = p.parse_args(argv)
+    if min(a.reps, a.n_ctx, a.max_total_memory) < 1:
+        p.error("repetitions, context and memory must be positive")
+    if a.out.resolve() == a.daemon_log.resolve():
+        p.error("use distinct result and daemon log paths")
+    if a.daemon_log.exists() or a.daemon_log.is_symlink():
+        p.error("use a fresh daemon log path")
+    try:
+        output = a.out.open("x", encoding="utf-8")
+    except OSError as exc:
+        p.error(f"cannot create fresh result: {exc}")
     env_d = daemon_env(a)
     result = {"schema": "gg-core-qwen4-perf-dev-v1", "classification": "DEV-RUN", "n_ctx": a.n_ctx,
-              "daemon_env": env_d, "gpu_before_serve_mib": gpu_used_mib(), "reps": []}
+              "daemon_env": env_d, "planned_reps": a.reps, "reps": [], "verdict": "FAIL"}
+    with output:
+        try:
+            a.daemon_log.touch(exist_ok=False)
+            measure(a, env_d, result)
+            stops = result["shutdowns"]
+            if (len(result["reps"]) == a.reps and len(stops) == 1
+                    and stops[0]["exit"] == 0 and stops[0]["forced_kill"] is False):
+                result["median"] = medians(result["reps"])
+                result["verdict"] = "PASS"
+            else:
+                result["runner_error"] = "unclean-or-missing-shutdown"
+        except (cli.JourneyError, OSError, subprocess.SubprocessError, ValueError, KeyError,
+                TypeError, ArithmeticError) as exc:
+            result["runner_error"] = type(exc).__name__
+            if isinstance(exc, cli.JourneyError) and str(exc) in ("perf-stream-timeout", "perf-stream-failed", "perf-json-failed"):
+                result["runner_error"] = str(exc)
+        finally:
+            json.dump(result, output, indent=2, allow_nan=False)
+            output.write("\n")
+    print(json.dumps({k: result.get(k) for k in ("verdict", "runner_error", "median", "load_s")}, indent=2))
+    return 0 if result["verdict"] == "PASS" else 1
+
+
+def measure(a, env_d, result):
+    result["gpu_before_serve_mib"] = gpu_used_mib()
     with tempfile.TemporaryDirectory(prefix="ggqwen4perf-") as temp:
         env = dict(client_env(temp), GGQ_TEMP=temp)
         run = Run(a.binary.resolve(), a.model, "qwen4", env_d, env, a.daemon_log)
@@ -134,13 +169,10 @@ def main(argv=None):
             result["budget_after"] = budget(run)
             result["gpu_after_reps_mib"] = gpu_used_mib()
         finally:
+            result["shutdowns"] = run.r.setdefault("shutdowns", [])
             run.stop()
             time.sleep(5)
             result["gpu_after_stop_mib"] = gpu_used_mib()
-    result["median"] = medians(result["reps"]) if result["reps"] else {}
-    a.out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"median": result["median"], "load_s": result.get("load_s")}, indent=2))
-    return 0 if len(result["reps"]) == a.reps else 1
 
 
 if __name__ == "__main__":
