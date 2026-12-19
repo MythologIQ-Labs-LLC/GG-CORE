@@ -13,6 +13,7 @@ import json
 import statistics
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from qwen4_process import gpu_used_mib, process_metrics, process_sample
 from qwen4_steps import FILLER, Run
 from standalone_journey import client_env
 
+STREAM_TIMEOUT_S = 1800
 SHORT = "Write a 150-word story about a lighthouse keeper."
 
 
@@ -32,14 +34,38 @@ def stream_timing(run, extra, max_tokens):
     start = time.monotonic()
     proc = subprocess.Popen(args, env=run.env, cwd=str(run.binary.parent),
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    first = proc.stdout.read(1)
-    ttft = time.monotonic() - start
-    mid = process_sample(run.daemon.pid), gpu_used_mib()
-    proc.stdout.read()
-    proc.wait(timeout=1800)
+    # A wait timeout alone cannot interrupt a blocked pipe read.
+    expired = threading.Event()
+
+    def interrupt():
+        if proc.poll() is None:
+            expired.set()
+            proc.kill()
+
+    timer = threading.Timer(STREAM_TIMEOUT_S, interrupt)
+    try:
+        timer.start()
+        first = proc.stdout.read(1)
+        ttft = time.monotonic() - start
+        if first:
+            mid = process_sample(run.daemon.pid), gpu_used_mib()
+            while proc.stdout.read(65536):
+                pass
+        proc.wait()
+        total = time.monotonic() - start
+    finally:
+        timer.cancel()
+        if timer.ident is not None:
+            timer.join()
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        proc.stdout.close()
+    if expired.is_set():
+        raise cli.JourneyError("perf-stream-timeout")
     if proc.returncode or not first:
         raise cli.JourneyError("perf-stream-failed")
-    return ttft, time.monotonic() - start, mid
+    return ttft, total, mid
 
 
 def tokens(run, extra, max_tokens):
