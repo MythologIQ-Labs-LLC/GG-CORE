@@ -8,6 +8,7 @@ $oldPipe = $env:GG_CORE_SOCKET_PATH
 $oldEncoding = [Console]::OutputEncoding
 try {
     $ErrorActionPreference = 'Stop'
+    if (-not [IO.File]::Exists($cli)) { throw 'Package CLI missing. Verify the package.' }
     if (-not [IO.File]::Exists($TokenFile)) { throw 'Start-GgCore.ps1 must initialize the daemon first.' }
     Set-GgClientEnv
     $ErrorActionPreference = 'Continue'

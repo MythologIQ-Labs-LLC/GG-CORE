@@ -20,11 +20,15 @@ try {
     try { $held = $guard.WaitOne(0) }
     catch [Threading.AbandonedMutexException] { $held = $true }
     if (-not $held) { throw 'A package daemon is starting or running. Check gg.ps1 ready in a second window.' }
+    if (-not [IO.File]::Exists((Join-Path $BinDir 'gg-core-cli.exe'))) {
+        throw 'Package CLI missing. Verify the package.'
+    }
+    Initialize-GgToken
     Set-GgClientEnv
+    if ($LogFile) { $LogFile = New-GgDaemonLog $LogFile }
     foreach ($key in $settings.Keys) { Set-Item "env:$key" $settings[$key] }
     Push-Location -LiteralPath $BinDir
     try {
-        if (-not [IO.File]::Exists((Join-Path $BinDir 'gg-core-cli.exe'))) { throw 'Package CLI missing. Verify the package.' }
         $serveArgs = @('serve', '--model', "models/qwen4/$FirstFile", '--model-id', 'qwen4')
         $ErrorActionPreference = 'Continue'
         $global:LASTEXITCODE = 1
@@ -32,7 +36,7 @@ try {
             # Let cmd.exe redirect to the file. A PowerShell pipeline would stop reading
             # on Ctrl+C while the daemon is still draining, and its shutdown record was lost.
             $env:GG_CORE_DEV_LOG = $LogFile
-            & $env:ComSpec /d /c ".\gg-core-cli.exe $($serveArgs -join ' ') >> `"%GG_CORE_DEV_LOG%`" 2>&1"
+            & $env:ComSpec /d /v:off /c ".\gg-core-cli.exe $($serveArgs -join ' ') >> `"%GG_CORE_DEV_LOG%`" 2>&1"
         }
         else { & .\gg-core-cli.exe @serveArgs }
         $code = $LASTEXITCODE

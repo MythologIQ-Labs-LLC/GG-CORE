@@ -16,9 +16,22 @@ function Get-GgDaemonEnv {
     }
 }
 
+function New-GgDaemonLog {
+    param([string]$LogFile)
+    if ([IO.File]::Exists($LogFile)) {
+        $id = [guid]::NewGuid().ToString('N').Substring(0, 8)
+        $LogFile = "$LogFile.$id.log"
+    }
+    $logStream = [IO.File]::Open($LogFile, 'CreateNew', 'Write', 'Read')
+    # Release the reservation before cmd.exe opens the log for native redirection.
+    $logStream.Dispose()
+    Write-Host "Daemon log: $LogFile"
+    return $LogFile
+}
+
 function Initialize-GgToken {
     # A per-user token in a folder only this user can read. Never printed.
-    if (-not (Test-Path $StateDir)) {
+    if (-not (Test-Path -LiteralPath $StateDir)) {
         New-Item -ItemType Directory $StateDir | Out-Null
         icacls $StateDir /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F" | Out-Null
         if ($LASTEXITCODE -ne 0) {
@@ -26,15 +39,30 @@ function Initialize-GgToken {
             throw 'Cannot protect the GG-CORE state directory.'
         }
     }
-    if (-not (Test-Path $TokenFile)) {
-        $bytes = New-Object byte[] 32; $rng = [Security.Cryptography.RandomNumberGenerator]::Create(); $rng.GetBytes($bytes); $rng.Dispose()
-        [BitConverter]::ToString($bytes).Replace('-', '').ToLower() | Set-Content $TokenFile -NoNewline -Encoding ascii
+    if (-not [IO.File]::Exists($TokenFile)) {
+        $bytes = New-Object byte[] 32
+        $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+        try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+        $hex = [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
+        $tmp = Join-Path $StateDir ([guid]::NewGuid().ToString('N') + '.tmp')
+        $stream = [IO.File]::Open($tmp, 'CreateNew', 'Write', 'None')
+        try {
+            try { $stream.Write([Text.Encoding]::ASCII.GetBytes($hex), 0, 64) }
+            finally { $stream.Dispose() }
+            [IO.File]::Move($tmp, $TokenFile)
+        } finally { [IO.File]::Delete($tmp) }
     }
 }
 
 function Set-GgClientEnv {
-    Initialize-GgToken
-    $env:CORE_AUTH_TOKEN = (Get-Content $TokenFile -Raw).Trim()
+    if (-not [IO.File]::Exists($TokenFile)) {
+        throw 'Authentication token missing. Start the package daemon first.'
+    }
+    $token = [IO.File]::ReadAllText($TokenFile).Trim()
+    if ($token -cnotmatch '\A[0-9a-f]{64}\z') {
+        throw 'Invalid auth-token. Stop the daemon, move the damaged file aside and restart.'
+    }
+    $env:CORE_AUTH_TOKEN = $token
     $env:GG_CORE_SOCKET_PATH = $PipeName
 }
 
@@ -85,4 +113,4 @@ function Test-GgReady {
 # so they share this module's scope and exports.
 . (Join-Path $PSScriptRoot 'GgCoreChat.ps1')
 
-Export-ModuleMember -Function Test-GgReady, Invoke-GgChat, Get-GgModelFiles, Assert-GgShard, Get-GgDaemonEnv, Initialize-GgToken, Set-GgClientEnv -Variable PackageRoot, BinDir, ModelDir, FirstFile, StateDir, TokenFile, PipeName
+Export-ModuleMember -Function New-GgDaemonLog, Test-GgReady, Invoke-GgChat, Get-GgModelFiles, Assert-GgShard, Get-GgDaemonEnv, Initialize-GgToken, Set-GgClientEnv -Variable PackageRoot, BinDir, ModelDir, FirstFile, StateDir, TokenFile, PipeName
