@@ -129,8 +129,40 @@ function Test-GgReady {
     } catch { return $false }
 }
 
+function Test-GgLauncherActive {
+    # True while a package launcher in this session holds the serve mutex.
+    $m = [Threading.Mutex]::new($false, 'Local\GG-Core-Qwen4-Dev-Serve')
+    try {
+        try { $free = $m.WaitOne(0) } catch [Threading.AbandonedMutexException] { $free = $true }
+        if ($free) { $m.ReleaseMutex() }
+        return -not $free
+    } finally { $m.Dispose() }
+}
+
+function Wait-GgReady {
+    param([string]$Cli, [int]$Seconds = 600)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $next = 0
+    while ($true) {
+        if (Test-GgReady $Cli) { Write-Host "Qwen4 ready after $([int]$clock.Elapsed.TotalSeconds) s"; return $true }
+        if (-not (Test-GgLauncherActive)) {
+            Write-Warning 'No daemon is running. Start it in another window: .\scripts\Start-GgCore.ps1 -LogFile .\daemon.log'
+            return $false
+        }
+        if ($clock.Elapsed.TotalSeconds -ge $Seconds) {
+            Write-Warning "Not ready after $Seconds s. Check the daemon window or its log for load-phase lines or errors."
+            return $false
+        }
+        if ($clock.Elapsed.TotalSeconds -ge $next) {
+            Write-Host "Loading Qwen4 ($([int]$clock.Elapsed.TotalSeconds) s; model verification takes about 30 s from NVMe)..."
+            $next += 10
+        }
+        Start-Sleep -Seconds 2
+    }
+}
+
 # Chat and streaming helpers live in GgCoreChat.ps1 (Section 4 Razor); dot-sourced
 # so they share this module's scope and exports.
 . (Join-Path $PSScriptRoot 'GgCoreChat.ps1')
 
-Export-ModuleMember -Function Write-GgStopResult, Complete-GgInterrupted, Open-GgDaemonLog, Test-GgReady, Invoke-GgChat, Get-GgModelFiles, Assert-GgShard, Get-GgDaemonEnv, Initialize-GgToken, Set-GgClientEnv -Variable PackageRoot, BinDir, ModelDir, FirstFile, StateDir, TokenFile, PipeName
+Export-ModuleMember -Function Wait-GgReady, Test-GgLauncherActive, Write-GgStopResult, Complete-GgInterrupted, Open-GgDaemonLog, Test-GgReady, Invoke-GgChat, Get-GgModelFiles, Assert-GgShard, Get-GgDaemonEnv, Initialize-GgToken, Set-GgClientEnv -Variable PackageRoot, BinDir, ModelDir, FirstFile, StateDir, TokenFile, PipeName

@@ -41,6 +41,8 @@ try {
         $ErrorActionPreference = 'Continue'
         $global:LASTEXITCODE = 1
         $launched = $true
+        Write-Host "Starting GG-CORE with Qwen4 ($Context-token context). Loading verifies both model files first (about 30 s from NVMe)."
+        Write-Host 'In a second window: .\scripts\gg.ps1 ready --wait, then .\scripts\gg.ps1 chat. Press Ctrl+C here to stop.'
         if ($LogFile) {
             # Let cmd.exe append to the new log. A PowerShell pipeline would stop reading
             # on Ctrl+C while the daemon is still draining, and its shutdown record was lost.

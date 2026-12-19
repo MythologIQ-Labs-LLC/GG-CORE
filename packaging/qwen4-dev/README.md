@@ -67,12 +67,14 @@ the daemon again. Never paste the token into a terminal command or report.
 In a second PowerShell window, from the unpacked package directory, run
 
 ```powershell
-.\scripts\gg.ps1 ready
+.\scripts\gg.ps1 ready --wait
 .\scripts\gg.ps1 chat
 ```
 
-Readiness checks for a loaded Qwen4 model and exits with code 1 if unavailable.
-While loading, wait for the daemon window to finish initialization and check again.
+`ready --wait` prints progress until the model is loaded (at most 600 s; give a
+number of seconds after `--wait` to change that). It exits with code 1 and says
+so if no daemon is running in this Windows session or the model is not ready in
+time. Plain `ready` checks once and tells "still loading" apart from "no daemon".
 For live replies, run `.\scripts\gg.ps1 chat --stream` instead of `chat`.
 In a standard Windows console, press Escape during generation to close just the
 current CLI client. Partial text stays visible but is not added to history when
@@ -91,7 +93,9 @@ use `/new`. Each request uses a temporary UTF-8 message file in the user state
 directory, deleted on close. Console scrollback is not cleared.
 
 To restart, stop the foreground launcher with Ctrl+C and wait for exit before
-starting again. A session-local mutex guards against duplicate package launchers.
+starting again. After Ctrl+C the launcher prints `GG-CORE stopped cleanly.` or a
+warning with the daemon's exit code, and a PowerShell process started only to run
+the launcher (`-File` or `-Command`) exits with that same code. A session-local mutex guards against duplicate package launchers.
 If startup fails, inspect the log, check the shards and rerun Test-Package.ps1.
 Do not delete the auth token or kill unrelated processes.
 
@@ -120,7 +124,7 @@ For individual commands in the second window:
 | Step | Window | Command |
 |---|---|---|
 | 1. Start the daemon | A | `.\scripts\Start-GgCore.ps1 -LogFile .\daemon.log` |
-| 2. Load the model | A | Loaded at start; wait until `.\scripts\gg.ps1 status` shows `qwen4` `ready` (about 30 s from NVMe) |
+| 2. Load the model | B | Loaded at start; `.\scripts\gg.ps1 ready --wait` returns once `qwen4` is ready (about 30 s from NVMe) |
 | 3. Prompt | B | `.\scripts\gg.ps1 infer --model qwen4 --chat-template qwen4-nothink --max-tokens 512 --prompt "Explain how a heat pump works."` |
 | 4. Stream | B | Add `--stream` to the same command; tokens print as they arrive |
 | 5. Status | B | `.\scripts\gg.ps1 status` (`--json` for scripts) |

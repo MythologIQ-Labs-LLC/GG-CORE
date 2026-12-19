@@ -1,5 +1,6 @@
 # Run any gg-core-cli client command against the package daemon, for example:
 #   .\scripts\gg.ps1 status
+#   .\scripts\gg.ps1 ready --wait        (wait for the model to finish loading)
 #   .\scripts\gg.ps1 infer --model qwen4 --chat-template qwen4-nothink --prompt "Hello"
 Import-Module (Join-Path $PSScriptRoot 'GgCoreDev.psm1') -Force
 $cli = Join-Path $BinDir 'gg-core-cli.exe'
@@ -17,11 +18,19 @@ try {
         Invoke-GgChat $cli -Stream
         exit 0
     }
+    if ($args.Count -in 2, 3 -and $args[0] -eq 'ready' -and $args[1] -eq '--wait') {
+        $limit = 600
+        if ($args.Count -eq 3 -and -not [int]::TryParse([string]$args[2], [ref]$limit)) {
+            throw 'Usage: gg.ps1 ready --wait [seconds]'
+        }
+        if (Wait-GgReady $cli $limit) { exit 0 } else { exit 1 }
+    }
     if ($args.Count -eq 1 -and $args[0] -in 'chat','ready') {
         [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
         if ($args[0] -eq 'chat') { Invoke-GgChat $cli; exit 0 }
         if (Test-GgReady $cli) { Write-Host 'Qwen4 ready'; exit 0 }
-        Write-Warning 'Qwen4 unavailable. Check the daemon window for load progress or startup errors.'
+        if (Test-GgLauncherActive) { Write-Warning 'Qwen4 is still loading. Run .\scripts\gg.ps1 ready --wait to wait for it.' }
+        else { Write-Warning 'No daemon is running. Start it in another window: .\scripts\Start-GgCore.ps1 -LogFile .\daemon.log' }
         exit 1
     }
     & $cli @args
