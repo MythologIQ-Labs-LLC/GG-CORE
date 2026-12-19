@@ -60,6 +60,7 @@ def budget(run):
 
 
 def one_rep(run, long_args):
+    conditions = gpu_conditions()
     before = process_sample(run.daemon.pid)
     ttft, total, (mid, gpu_mid) = stream_timing(run, ["--prompt", SHORT], 256)
     p_short, c_short = tokens(run, ["--prompt", SHORT], 256)
@@ -70,8 +71,41 @@ def one_rep(run, long_args):
             "decode_tok_s": round((c_short - 1) / (total - ttft), 2) if c_short > 1 else None,
             "long_prompt_tokens": p_long, "long_ttft_s": round(prefill_s, 3),
             "prefill_tok_s": round(p_long / prefill_s, 1),
-            "gpu_used_mib_during_decode": gpu_mid,
+            "gpu_used_mib_during_decode": gpu_mid, "gpu_conditions_before": conditions,
             "daemon_during_decode": process_metrics(before, mid)}
+
+
+def gpu_conditions():
+    """Device state before a repetition, to show whether other GPU work was competing."""
+    out = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,clocks.sm,temperature.gpu,"
+                          "power.draw,pstate,memory.used", "--format=csv,noheader,nounits"],
+                         capture_output=True, text=True, timeout=30, check=False)
+    fields = ("utilization_pct", "sm_clock_mhz", "temperature_c", "power_w", "pstate", "memory_used_mib")
+    rows = out.stdout.strip().splitlines() if out.returncode == 0 else []
+    return dict(zip(fields, (v.strip() for v in rows[0].split(",")))) if len(rows) == 1 else None
+
+
+def cancel_rep(run):
+    """Kill a streaming client mid-answer; time until the slot is free and the next first token."""
+    args = [str(run.binary), "infer", "--model", run.id, "--max-tokens", "400", "--temperature", "0",
+            "--chat-template", "qwen4-nothink", "--stream", "--prompt", SHORT]
+    proc = subprocess.Popen(args, env=run.env, cwd=str(run.binary.parent),
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if not proc.stdout.read(1):
+        raise cli.JourneyError("perf-cancel-no-output")
+    time.sleep(1)
+    proc.kill()
+    proc.wait(timeout=60)
+    start = time.monotonic()
+    free = None
+    while time.monotonic() - start < 30:
+        if budget(run).get("admission_slots_used") == 0:
+            free = round(time.monotonic() - start, 3)
+            break
+        time.sleep(0.05)
+    ttft, _, _ = stream_timing(run, ["--prompt", "Say ready."], 8)
+    return {"slot_free_s": free, "next_ttft_s": round(ttft, 3),
+            "after_cancel": process_metrics(None, process_sample(run.daemon.pid))}
 
 
 def medians(reps):
@@ -86,6 +120,8 @@ def main(argv=None):
     p.add_argument("--n-ctx", type=int, default=8192)
     p.add_argument("--max-total-memory", type=int, default=48 << 30)
     p.add_argument("--reps", type=int, default=3)
+    p.add_argument("--long-tokens", type=int, help="approximate long-prompt size (default: half the "
+                   "context, at most 6000 tokens)")
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--daemon-log", required=True, type=Path)
     a = p.parse_args(argv)
@@ -96,7 +132,10 @@ def main(argv=None):
         env = dict(client_env(temp), GGQ_TEMP=temp)
         run = Run(a.binary.resolve(), a.model, "qwen4", env_d, env, a.daemon_log)
         words = "".join(FILLER.format(n=n) for n in range(1, 1 + a.n_ctx // 16)).split()
-        text = " ".join(words[: int(min(a.n_ctx * 0.5, 6000) / 1.4)])
+        target = a.long_tokens or min(a.n_ctx * 0.5, 6000)
+        if not 0 < target < a.n_ctx - 64:
+            p.error("--long-tokens must leave room in the context")
+        text = " ".join(words[: int(target / 1.4)])
         msgs = Path(temp) / "long.json"
         msgs.write_text(json.dumps([{"role": "user", "content": text + "\n\nSummarize."}]), encoding="utf-8")
         try:
@@ -105,6 +144,7 @@ def main(argv=None):
             result["budget_idle"] = budget(run)
             for _ in range(a.reps):
                 result["reps"].append(one_rep(run, ["--messages", str(msgs)]))
+            result["cancel"] = cancel_rep(run)
             result["budget_after"] = budget(run)
             result["gpu_after_reps_mib"] = gpu_used_mib()
         finally:
