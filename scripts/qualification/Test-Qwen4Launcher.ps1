@@ -43,6 +43,23 @@ if ($ok) { $m.ReleaseMutex() }; $m.Dispose(); if ($ok) { exit 0 } else { exit 3 
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File $probe
     if ($LASTEXITCODE -ne 0) { throw 'Launcher mutex still held after a failed start' }
 
+    # A launcher that died without releasing the mutex (window closed, process killed)
+    # must not block the next start: the abandoned mutex is taken over.
+    Set-Content $probe -Encoding ascii -Value @'
+$m = [Threading.Mutex]::new($false, 'Local\GG-Core-Qwen4-Dev-Serve')
+if (-not $m.WaitOne(0)) { exit 3 }
+[Environment]::Exit(0)
+'@
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File $probe
+    if ($LASTEXITCODE -ne 0) { throw 'Could not abandon the launcher mutex' }
+    $abandonedLog = Join-Path $root 'after-abandon.log'
+    $ErrorActionPreference = 'Continue'
+    $out = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $start -LogFile $abandonedLog 2>&1 | Out-String
+    $ErrorActionPreference = 'Stop'
+    if ($out -match 'A package daemon is starting or running' -or -not [IO.File]::Exists($abandonedLog)) {
+        throw "Abandoned launcher mutex blocked a new start: $out"
+    }
+
     $guard = [Threading.Mutex]::new($false, 'Local\GG-Core-Qwen4-Dev-Serve')
     $held = $guard.WaitOne(0)
     if (-not $held) { throw 'Could not take the launcher mutex' }
