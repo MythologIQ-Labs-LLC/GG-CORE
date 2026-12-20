@@ -36,7 +36,9 @@ fn supported(d: &ModelDims, s: &ContextShape, arch: &str, window: &str) -> bool 
 }
 
 fn validate(model: &LlamaModel, shape: &ContextShape) -> Result<(), InferenceError> {
-    let arch = model.meta_val_str("general.architecture").unwrap_or_default();
+    let arch = model
+        .meta_val_str("general.architecture")
+        .unwrap_or_default();
     let window = model
         .meta_val_str("muse-glimmer.attention.sliding_window")
         .unwrap_or_default();
@@ -116,12 +118,10 @@ mod tests {
         assert!(!ok(&d, &s));
     }
 
-    #[test]
-    #[ignore = "requires pinned Q4_K_M artifact and an isolated CPU host"]
-    fn glimmer_swa_native() {
+    const PINNED_SHA256: &str = "46f1b94507d91fe7ffe943504e99e6c82dd763ba7cb380de85d9f6cbca16719a";
+
+    fn sha256_file(path: &std::path::Path) -> String {
         use sha2::{Digest, Sha256};
-        let path = std::env::var_os("GG_CORE_GLIMMER_MODEL").expect("set GG_CORE_GLIMMER_MODEL");
-        let path = std::path::Path::new(&path);
         let mut file = std::fs::File::open(path).unwrap();
         let mut hash = Sha256::new();
         let mut buf = vec![0u8; 1024 * 1024];
@@ -132,10 +132,57 @@ mod tests {
             }
             hash.update(&buf[..n]);
         }
-        assert_eq!(
-            hex::encode(hash.finalize()),
-            "46f1b94507d91fe7ffe943504e99e6c82dd763ba7cb380de85d9f6cbca16719a"
-        );
+        hex::encode(hash.finalize())
+    }
+
+    fn argmax_finite(logits: &[f32]) -> usize {
+        assert!(!logits.is_empty() && logits.iter().all(|v| v.is_finite()));
+        logits
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap()
+            .0
+    }
+
+    /// 16 raw greedy IDs after `tokens[..n]`; the selected mode uses the
+    /// production `create_context` path, the other mode is the control.
+    fn greedy(b: &LlamaBackendInner, tokens: &[LlamaToken], n: usize, reduced: bool) -> Vec<usize> {
+        let mut ctx = if reduced == requested().unwrap() {
+            b.create_context().unwrap()
+        } else {
+            b.create_context_with_swa(reduced).unwrap()
+        };
+        assert!(b.prefill(&mut ctx, &tokens[..n], None).unwrap());
+        let mut ids = Vec::new();
+        for pos in n..n + 16 {
+            ids.push(argmax_finite(ctx.get_logits()));
+            if ids.len() == 16 {
+                break;
+            }
+            let mut batch = LlamaBatch::new(1, 1);
+            let token = LlamaToken(i32::try_from(ids[ids.len() - 1]).unwrap());
+            super::super::add_one(&mut batch, token, i32::try_from(pos).unwrap()).unwrap();
+            super::super::decode(&mut ctx, &mut batch).unwrap();
+        }
+        ids
+    }
+
+    fn station_prompt() -> String {
+        use std::fmt::Write;
+        let mut prompt = String::new();
+        for i in 0..1500 {
+            writeln!(prompt, "Station {i}: beacon interval {}.", (i * 37) % 251).unwrap();
+        }
+        prompt
+    }
+
+    #[test]
+    #[ignore = "requires pinned Q4_K_M artifact and an isolated CPU host"]
+    fn glimmer_swa_native() {
+        let path = std::env::var_os("GG_CORE_GLIMMER_MODEL").expect("set GG_CORE_GLIMMER_MODEL");
+        let path = std::path::Path::new(&path);
+        assert_eq!(sha256_file(path), PINNED_SHA256);
         let config = GgufConfig {
             n_ctx: 8192,
             n_gpu_layers: 0,
@@ -145,44 +192,16 @@ mod tests {
         };
         let backend = LlamaBackendInner::load(path, &config).unwrap();
         validate(&backend.model, &backend.shape).unwrap();
-        let mut prompt = String::new();
-        for i in 0..1500 {
-            use std::fmt::Write;
-            writeln!(prompt, "Station {i}: beacon interval {}.", (i * 37) % 251).unwrap();
-        }
-        let tokens = backend.tokenize(&prompt).unwrap();
+        let tokens = backend.tokenize(&station_prompt()).unwrap();
         assert!(tokens.len() >= 6144);
         let selected = requested().unwrap();
         for n in [2047, 2048, 2049, 2559, 2560, 2561, 6144] {
-            let greedy = |reduced| {
-                let mut ctx = if reduced == selected {
-                    backend.create_context().unwrap()
-                } else {
-                    backend.create_context_with_swa(reduced).unwrap()
-                };
-                assert!(backend.prefill(&mut ctx, &tokens[..n], None).unwrap());
-                let mut ids = Vec::new();
-                for pos in n..n + 16 {
-                    let logits = ctx.get_logits();
-                    assert!(!logits.is_empty() && logits.iter().all(|v| v.is_finite()));
-                    let id = logits
-                        .iter()
-                        .enumerate()
-                        .max_by(|a, b| a.1.total_cmp(b.1))
-                        .unwrap()
-                        .0;
-                    ids.push(id);
-                    if ids.len() == 16 {
-                        break;
-                    }
-                    let mut batch = LlamaBatch::new(1, 1);
-                    let token = LlamaToken(i32::try_from(id).unwrap());
-                    super::super::add_one(&mut batch, token, i32::try_from(pos).unwrap()).unwrap();
-                    super::super::decode(&mut ctx, &mut batch).unwrap();
-                }
-                ids
-            };
-            assert_eq!(greedy(false), greedy(true), "greedy mismatch at {n}");
+            let full = greedy(&backend, &tokens, n, false);
+            assert_eq!(
+                full,
+                greedy(&backend, &tokens, n, true),
+                "greedy mismatch at {n}"
+            );
             eprintln!("GG335 prompt={n} matched=16 reduced_build={selected}");
         }
     }
