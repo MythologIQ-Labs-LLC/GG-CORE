@@ -100,3 +100,59 @@ def check_public_output(pieces, ordinary, chunks):
     expected = turn.finish()
     if ordinary != expected or "".join(chunks) != expected:
         raise ValueError("public Glimmer output differs from user segment")
+
+
+class PublicTrace:
+    """Online check for synthetic text-only probe events in observed order.
+
+    Call generated before forwarding each raw piece, emitted at the actual
+    public sink, and complete only after a successful terminal response.
+    Delayed sanitizer flushes are allowed. This cannot infer timing from
+    a final transcript. Use cancel on failure and never commit its output.
+    """
+    def __init__(self):
+        self._turn = Turn()
+        self._sent = 0
+        self._closed = False
+
+    def _active(self):
+        if self._closed:
+            raise InvalidTurn()
+
+    def _fail(self):
+        self._closed = True
+        self._turn.reject()
+
+    def generated(self, piece):
+        self._active()
+        try:
+            self._turn.feed(piece)
+        except InvalidTurn:
+            self._closed = True
+            raise
+
+    def emitted(self, text):
+        self._active()
+        if not isinstance(text, str) or len(text) > 65536:
+            self._fail()
+        try:
+            data = text.encode("utf-8")
+        except UnicodeEncodeError:
+            data = None
+        if data is None or not self._turn.answer.startswith(data, self._sent):
+            self._fail()
+        self._sent += len(data)
+
+    def cancel(self):
+        self._active()
+        self._closed = True
+        self._turn = Turn()
+        self._sent = 0
+
+    def complete(self, ordinary, history_answer):
+        self._active()
+        self._closed = True
+        expected = self._turn.finish()
+        if (self._sent != len(self._turn.answer) or ordinary != expected
+                or history_answer != expected):
+            self._fail()

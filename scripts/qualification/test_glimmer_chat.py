@@ -1,5 +1,5 @@
 import unittest
-from glimmer_chat import Control as C, InvalidTurn, Turn, check_prompt, check_public_output
+from glimmer_chat import Control as C, PublicTrace, InvalidTurn, Turn, check_prompt, check_public_output
 
 USER = [b" to=user", C.MESSAGE, "café".encode(), C.EOT]
 HIDDEN = [b" to=self", C.MESSAGE, b"fixture", C.EOM]
@@ -64,3 +64,83 @@ class ChatTests(unittest.TestCase):
             with self.assertRaises(ValueError) as caught:
                 check_public_output(parts, answer, stream)
             self.assertNotIn("fixture", str(caught.exception))
+
+
+class PublicTraceTests(unittest.TestCase):
+    def trace(self, pieces):
+        trace = PublicTrace()
+        for piece in pieces:
+            trace.generated(piece)
+        return trace
+
+    def test_early_output_even_if_final_text_matches(self):
+        pieces = HIDDEN + NEXT + USER[:2]
+        check_public_output(pieces + USER[2:], "café", ["ca", "fé"])
+        for i in range(len(pieces) + 1):
+            trace = self.trace(pieces[:i])
+            with self.assertRaises(InvalidTurn):
+                trace.emitted("ca")
+            with self.assertRaises(InvalidTurn):
+                trace.generated(b"retry")
+
+    def test_partial_utf8_and_delayed_flush(self):
+        trace = self.trace(HIDDEN + NEXT + USER[:2] + [b"caf\xc3"])
+        trace.emitted("ca")
+        trace.generated(b"\xa9")
+        trace.generated(C.EOT)
+        trace.emitted("fé")
+        trace.complete("café", "café")
+        with self.assertRaises(InvalidTurn):
+            trace.emitted("late")
+
+    def test_no_lookahead(self):
+        trace = self.trace(USER[:2] + [b"ca"])
+        with self.assertRaises(InvalidTurn):
+            trace.emitted("café")
+
+    def test_cancel_and_retry(self):
+        parts = HIDDEN + NEXT + USER
+        for i in range(len(parts) + 1):
+            trace = self.trace(parts[:i])
+            trace.cancel()
+            with self.assertRaises(InvalidTurn):
+                trace.complete("café", "café")
+        fresh = self.trace(USER)
+        fresh.emitted("café")
+        fresh.complete("café", "café")
+
+    def test_history_stream_and_unary_must_agree(self):
+        for i in range(3):
+            trace = self.trace(HIDDEN + NEXT + USER)
+            values = ["café"] * 3
+            values[i] = "fixture"
+            with self.assertRaises(InvalidTurn) as error:
+                trace.emitted(values[0])
+                trace.complete(*values[1:])
+            self.assertNotIn("fixture", str(error.exception))
+
+    def test_missing_flush_and_duplicate(self):
+        for text in ("", "ca", "café"):
+            trace = self.trace(USER)
+            trace.emitted(text)
+            with self.assertRaises(InvalidTurn):
+                if text == "café":
+                    trace.emitted(text)
+                trace.complete("café", "café")
+
+    def test_all_byte_splits_and_flush_offsets(self):
+        text = "Aé水🚀"
+        raw = text.encode()
+        hidden = HIDDEN + NEXT + [b" to=commentary", C.MESSAGE, b"fixture", C.EOM] + NEXT
+        for i in range(len(raw) + 1):
+            for j in range(len(text) + 1):
+                trace = self.trace(hidden + USER[:2] + [raw[:i]])
+                if len(text[:j].encode()) > i:
+                    with self.assertRaises(InvalidTurn):
+                        trace.emitted(text[:j])
+                    continue
+                trace.emitted(text[:j])
+                trace.generated(raw[i:])
+                trace.generated(C.EOT)
+                trace.emitted(text[j:])
+                trace.complete(text, text)
