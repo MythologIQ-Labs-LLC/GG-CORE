@@ -133,7 +133,7 @@ mod tests {
             hash.update(&buf[..n]);
         }
         assert_eq!(
-            format!("{:x}", hash.finalize()),
+            hex::encode(hash.finalize()),
             "46f1b94507d91fe7ffe943504e99e6c82dd763ba7cb380de85d9f6cbca16719a"
         );
         let config = GgufConfig {
@@ -145,12 +145,21 @@ mod tests {
         };
         let backend = LlamaBackendInner::load(path, &config).unwrap();
         validate(&backend.model, &backend.shape).unwrap();
-        let tokens = backend
-            .tokenize(&"A distant beacon shines. ".repeat(3000))
-            .unwrap();
+        let mut prompt = String::new();
+        for i in 0..1500 {
+            use std::fmt::Write;
+            writeln!(prompt, "Station {i}: beacon interval {}.", (i * 37) % 251).unwrap();
+        }
+        let tokens = backend.tokenize(&prompt).unwrap();
+        assert!(tokens.len() >= 6144);
+        let selected = requested().unwrap();
         for n in [2047, 2048, 2049, 2559, 2560, 2561, 6144] {
             let greedy = |reduced| {
-                let mut ctx = backend.create_context_with_swa(reduced).unwrap();
+                let mut ctx = if reduced == selected {
+                    backend.create_context().unwrap()
+                } else {
+                    backend.create_context_with_swa(reduced).unwrap()
+                };
                 assert!(backend.prefill(&mut ctx, &tokens[..n], None).unwrap());
                 let mut ids = Vec::new();
                 for pos in n..n + 16 {
@@ -163,6 +172,9 @@ mod tests {
                         .unwrap()
                         .0;
                     ids.push(id);
+                    if ids.len() == 16 {
+                        break;
+                    }
                     let mut batch = LlamaBatch::new(1, 1);
                     let token = LlamaToken(i32::try_from(id).unwrap());
                     super::super::add_one(&mut batch, token, i32::try_from(pos).unwrap()).unwrap();
@@ -171,6 +183,7 @@ mod tests {
                 ids
             };
             assert_eq!(greedy(false), greedy(true), "greedy mismatch at {n}");
+            eprintln!("GG335 prompt={n} matched=16 reduced_build={selected}");
         }
     }
 }
