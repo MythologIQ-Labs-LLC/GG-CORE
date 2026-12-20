@@ -4,6 +4,9 @@
 //! Rust bindings. Request execution on a prepared context lives in
 //! `execute.rs`; speculative helpers in `backend_speculative.rs`.
 
+#[path = "glimmer_swa.rs"]
+mod glimmer_swa;
+
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
@@ -132,21 +135,7 @@ impl LlamaBackendInner {
     /// Production calls this only while preparing a model or on the
     /// refiller thread, never on a request path (plan v4 I1).
     pub(super) fn create_context(&self) -> Result<LlamaContext<'_>, InferenceError> {
-        let params = self.shape.params(self.n_threads);
-        if params.n_seq_max() != 1 {
-            return Err(InferenceError::ModelError(
-                "prepared contexts require exactly one sequence".into(),
-            ));
-        }
-        let _gpu_admission = super::offload::admit_context(
-            &self.shape,
-            self.working_bytes,
-            self.gpu_binding.as_ref(),
-        )?;
-        CONTEXTS_CREATED_HERE.with(|c| c.set(c.get() + 1));
-        self.model
-            .new_context(self.backend, params)
-            .map_err(|e| InferenceError::ModelError(format!("ctx: {e}")))
+        self.create_context_with_swa(glimmer_swa::requested()?)
     }
 
     /// What a context created now is bound to (plan v4 §2, condition F).
