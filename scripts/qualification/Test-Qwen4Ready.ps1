@@ -18,6 +18,10 @@ try {
     $env:USERPROFILE = Join-Path $root 'profile'
     $module = Import-Module (Join-Path $root 'scripts\GgCoreDev.psm1') -Force -PassThru
     Initialize-GgToken
+    & $module {
+        function Test-GgReady { Start-Sleep -Milliseconds 1100; return $true }
+        if (Wait-GgReady 'mock' 1) { throw 'Late readiness accepted' }
+    }
     Remove-Module -ModuleInfo $module
 
     $r = Invoke-Gg @('ready')
