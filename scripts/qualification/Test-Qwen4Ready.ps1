@@ -24,9 +24,10 @@ try {
         if (Wait-GgReady 'mock' 1) { throw 'Late readiness accepted' }
     }
     & $module {
-        $script:checks = 0
-        function Test-GgLauncherActive { $script:checks++; return ($script:checks -gt 1) }
-        function Test-GgReady { return ($script:checks -gt 1) }
+        # The launcher takes its mutex 0.5 s after the wait starts, as a script-started launcher can.
+        $script:started = [Diagnostics.Stopwatch]::StartNew()
+        function Test-GgLauncherActive { return ($script:started.ElapsedMilliseconds -ge 500) }
+        function Test-GgReady { return ($script:started.ElapsedMilliseconds -ge 500) }
         if (-not (Wait-GgReady 'mock' 3)) { throw 'Missed delayed launcher' }
     }
     Remove-Module -ModuleInfo $module
