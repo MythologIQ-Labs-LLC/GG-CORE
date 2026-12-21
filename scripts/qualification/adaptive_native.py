@@ -20,6 +20,9 @@ import adaptive_native_measure as m
 from adaptive_native_lib import Daemon, StatusPoller, daemon_env, infer, sha256_file, write_pinned
 from adaptive_native_report import summarise_run
 
+# The high tier's staged file name and chat template, e.g. "qwen2.5-1.5b-instruct-q4_k_m.gguf:qwen2.5".
+HIGH_NAME, HIGH_TEMPLATE = os.environ.get(
+    "GG_ADAPTIVE_HIGH", "smollm2-1.7b-instruct-q4_k_m.gguf:chatml").rsplit(":", 1)
 TOTAL = 4 << 30
 POLICY = {"dwell_ms": 0, "cooldown_ms": 45000, "window_ms": 600000, "max_switches_per_window": 10,
           "min_improvement_bps": 1000, "quality_floor_bps": 0, "require_custody": True,
@@ -31,7 +34,7 @@ def stage(run, low_src, high_src):
     (run / "adaptive").mkdir()
     tiers = []
     for tier_id, src, name, template in (("low", low_src, "qwen2.5-0.5b-instruct-q4_k_m.gguf", "qwen2.5"),
-                                         ("high", high_src, "smollm2-1.7b-instruct-q4_k_m.gguf", "chatml")):
+                                         ("high", high_src, HIGH_NAME, HIGH_TEMPLATE)):
         os.link(src, run / "models" / name)
         rel = f"models/{name}"
         tiers.append({"id": tier_id, "path": rel, "template": template,
@@ -114,7 +117,7 @@ def adaptive_run(exe, run, out, tiers, receipts, policy_path):
     R["upshift"] = up
     if not up:
         R["held"] = poller.events[-1] if poller.events else None
-    R["high_answers"] = infer(d, "high", "chatml", m.FINGERPRINT, 48)
+    R["high_answers"] = infer(d, "high", HIGH_TEMPLATE, m.FINGERPRINT, 48)
     time.sleep(40)
     poller.wait_for(lambda s: s.get("cooldown_remaining_ms", 0) == 0, 30)
     R["requests"] = []
@@ -150,7 +153,7 @@ def no_resident(d, poller):
     time.sleep(3)
     return {"unload": unload, "status": poller.latest(), "list": d.json("models", "list"),
             "infer_low": infer(d, "low", "qwen2.5", m.FINGERPRINT, 8),
-            "infer_high": infer(d, "high", "chatml", m.FINGERPRINT, 8)}
+            "infer_high": infer(d, "high", HIGH_TEMPLATE, m.FINGERPRINT, 8)}
 
 
 def main():

@@ -11,6 +11,7 @@ with no model resident. Nothing is simulated: every answer comes from a real
 model, attributed by its greedy fingerprint.
 """
 import json
+import os
 import shutil
 import sys
 import threading
@@ -22,8 +23,10 @@ import adaptive_native_measure as m
 from cold_switch_report import summarise
 
 TOTAL = 4 << 30
-LOW, HIGH = ("low", "qwen2.5"), ("high", "chatml")
-STAGED = {"low": "models/qwen2.5-0.5b-instruct-q4_k_m.gguf", "high": "models/smollm2-1.7b-instruct-q4_k_m.gguf"}
+HIGH_NAME, HIGH_TEMPLATE = os.environ.get(
+    "GG_ADAPTIVE_HIGH", "smollm2-1.7b-instruct-q4_k_m.gguf:chatml").rsplit(":", 1)
+LOW, HIGH = ("low", "qwen2.5"), ("high", HIGH_TEMPLATE)
+STAGED = {"low": "models/qwen2.5-0.5b-instruct-q4_k_m.gguf", "high": f"models/{HIGH_NAME}"}
 LONG_PROMPT = "Write a short story about a lighthouse keeper, in about 150 words."
 
 
