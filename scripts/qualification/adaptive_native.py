@@ -1,0 +1,172 @@
+"""Native adaptive low->high->low DEV-RUN on Windows (#50, #137).
+
+python adaptive_native.py EXE RUN_DIR OUT_DIR LOW_GGUF HIGH_GGUF
+
+RUN_DIR becomes the daemon's base: models/ (hard links to the given GGUFs) and adaptive/
+(pinned policy inputs). OUT_DIR must not exist. Phases: measure each tier, write the
+pinned policy from those measurements, run the daemon with the policy (idle upshift,
+pressure downshift, a tampered upshift target, unload to no resident), then summarise
+Job Object peak memory and per-switch reclamation. A development run, not qualification."""
+import hashlib
+import inspect
+import json
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+
+import adaptive_native_measure as m
+from adaptive_native_lib import Daemon, StatusPoller, daemon_env, infer, sha256_file, write_pinned
+from adaptive_native_report import summarise_run
+
+TOTAL = 4 << 30
+POLICY = {"dwell_ms": 0, "cooldown_ms": 45000, "window_ms": 600000, "max_switches_per_window": 10,
+          "min_improvement_bps": 1000, "quality_floor_bps": 0, "require_custody": True,
+          "pressure_queue_depth": 2, "idle_queue_depth": 0, "release_wait_ms": 120000, "evaluate_every_ms": 250}
+
+
+def stage(run, low_src, high_src):
+    (run / "models").mkdir(parents=True)
+    (run / "adaptive").mkdir()
+    tiers = []
+    for tier_id, src, name, template in (("low", low_src, "qwen2.5-0.5b-instruct-q4_k_m.gguf", "qwen2.5"),
+                                         ("high", high_src, "smollm2-1.7b-instruct-q4_k_m.gguf", "chatml")):
+        os.link(src, run / "models" / name)
+        rel = f"models/{name}"
+        tiers.append({"id": tier_id, "path": rel, "template": template,
+                      "sha256": sha256_file(run / rel), "size_bytes": (run / rel).stat().st_size})
+    return tiers
+
+
+def workload(run):
+    protocol = f"2x{len(m.QUESTIONS)} unary prompts verbatim, temperature 0, max_tokens 16, GG_CORE_MAX_CONCURRENT=1, CPU".encode()
+    def h(b):
+        return hashlib.sha256(b).hexdigest()
+
+    value = {"schema_version": 1, "task": "text_generation", "mode": "unary",
+             "dataset_sha256": h(m.dataset_bytes()), "rubric_sha256": h(inspect.getsource(m.score).encode()),
+             "harness_sha256": sha256_file(m.__file__), "preprocessing_sha256": h(b"chat template per tier"),
+             "execution_protocol_sha256": h(protocol), "max_input_bytes": 4096, "max_input_tokens": 1024,
+             "concurrency": 1, "batch_size": 1, "context_tokens": 4096, "timeout_ms": 30000,
+             "generation": {"max_tokens": 16, "temperature": 0.0, "top_p": 1.0, "top_k": 40}}
+    return write_pinned(run / "adaptive" / "workload.json", value)
+
+
+def record(tier, receipt, set_sha, workload_sha):
+    working = max((receipt["private_bytes_peak"] or 0) - (receipt["private_bytes_after_load"] or 0), 64 << 20)
+    return {"key": {"artifact_set_sha256": set_sha, "runtime_sha256": receipt["runtime_sha256"],
+                    "environment_sha256": receipt["environment_sha256"], "workload_sha256": workload_sha,
+                    "backend": "gguf", "task": "text_generation", "target": "cpu"},
+            "receipt_sha256": receipt["receipt_sha256"], "quality_bps": receipt["quality_bps"],
+            "p95_inference_ms": receipt["p95_inference_ms"], "p95_cold_load_ms": receipt["cold_load_ms"],
+            "resident_memory_bytes": tier["size_bytes"], "working_memory_bytes": working,
+            "streaming_supported": True}
+
+
+def write_policy(run, tiers, receipts):
+    workload_sha = workload(run)
+    entries, records = [], []
+    for tier in tiers:
+        manifest = {"schema_version": 1, "assets": [{"role": "weights", "path": tier["path"],
+                                                      "size_bytes": tier["size_bytes"], "sha256": tier["sha256"]}]}
+        set_path = f"adaptive/{tier['id']}.set.json"
+        set_sha = write_pinned(run / set_path, manifest)
+        entries.append({"id": tier["id"], "path": tier["path"], "sha256": tier["sha256"],
+                        "artifact_manifest": {"path": set_path, "sha256": set_sha}})
+        records.append(record(tier, receipts[tier["id"]], set_sha, workload_sha))
+    catalog_sha = write_pinned(run / "adaptive" / "catalog.json", {"schema_version": 1, "records": records})
+    policy = dict(POLICY, schema_version=1, enabled=True, task="text_generation", tiers=entries,
+                  evidence_catalog={"path": "adaptive/catalog.json", "sha256": catalog_sha},
+                  workload={"path": "adaptive/workload.json", "sha256": workload_sha})
+    write_pinned(run / "adaptive" / "policy.json", policy)
+    return "adaptive/policy.json"
+
+
+def flood(d, poller, tiers, prints, seconds, log):
+    templates = {t["id"]: t["template"] for t in tiers}
+    end = time.monotonic() + seconds
+
+    def client():
+        while time.monotonic() < end:
+            tier = (poller.latest() or {}).get("current_tier") or "high"
+            r = infer(d, tier, templates[tier], m.FINGERPRINT, 48)
+            log.append({"t_ms": int(time.time() * 1000), "tier": tier, "ok": r["ok"], "ms": r["ms"],
+                        "served_by_requested": r["ok"] and r["output"] == prints[tier],
+                        "error": r["error"]})
+    workers = [threading.Thread(target=client) for _ in range(4)]
+    for w in workers:
+        w.start()
+    for w in workers:
+        w.join()
+
+
+def adaptive_run(exe, run, out, tiers, receipts, policy_path):
+    env = dict(daemon_env("run", TOTAL), GG_CORE_ADAPTIVE_POLICY=policy_path)
+    d = Daemon(run, exe, env, "adaptive")
+    d.start(tiers[0]["path"], "low", out)
+    R = {"load_ms": d.wait_loaded("low")}
+    R["identity"] = d.json("models", "select", "--task", "text_generation")
+    poller = StatusPoller(d)
+    poller.start()
+    prints = {t["id"]: receipts[t["id"]]["fingerprint"] for t in tiers}
+    up = poller.wait_for(lambda s: s.get("current_tier") == "high", 120)
+    R["upshift"] = up
+    if not up:
+        R["held"] = poller.events[-1] if poller.events else None
+    R["high_answers"] = infer(d, "high", "chatml", m.FINGERPRINT, 48)
+    time.sleep(40)
+    poller.wait_for(lambda s: s.get("cooldown_remaining_ms", 0) == 0, 30)
+    R["requests"] = []
+    flood(d, poller, tiers, prints, 25, R["requests"])
+    R["downshift"] = poller.wait_for(lambda s: s.get("current_tier") == "low", 120)
+    R["low_answers"] = infer(d, "low", "qwen2.5", m.FINGERPRINT, 48)
+    time.sleep(30)
+    R["tamper"] = tampered_upshift(d, poller, run, tiers[1])
+    R["no_resident"] = no_resident(d, poller)
+    poller.halt.set()
+    R["stop"] = d.stop()
+    R["status_events"] = poller.events
+    return R
+
+
+def tampered_upshift(d, poller, run, high):
+    target, held = run / high["path"], run / (high["path"] + ".held")
+    os.replace(target, held)
+    with open(held, "rb") as src, open(target, "wb") as dst:
+        dst.write(src.read(32 << 20))
+    before = len(poller.events)
+    seen = poller.wait_for(lambda s: (s.get("last_switch") or {}).get("to_tier") == "high"
+                           and s.get("current_tier") == "low" and len(poller.events) > before, 120)
+    out = {"status": seen, "low_answers_after": infer(d, "low", "qwen2.5", m.FINGERPRINT, 48)}
+    os.remove(target)
+    os.replace(held, target)
+    out["restored_sha_ok"] = sha256_file(target) == high["sha256"]
+    return out
+
+
+def no_resident(d, poller):
+    unload = d.cli("models", "unload", "low")
+    time.sleep(3)
+    return {"unload": unload, "status": poller.latest(), "list": d.json("models", "list"),
+            "infer_low": infer(d, "low", "qwen2.5", m.FINGERPRINT, 8),
+            "infer_high": infer(d, "high", "chatml", m.FINGERPRINT, 8)}
+
+
+def main():
+    exe, run, out, low, high = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], sys.argv[5]
+    out.mkdir(parents=True, exist_ok=False)
+    tiers = stage(run, low, high)
+    receipts = {t["id"]: m.measure(exe, run, out, t, TOTAL) for t in tiers}
+    policy_path = write_policy(run, tiers, receipts)
+    result = {"exe": exe, "exe_sha256": sha256_file(exe), "tiers": tiers,
+              "dataset": os.environ.get("GG_ADAPTIVE_DATASET", "facts24"),
+              "measurements": {k: {x: v.get(x) for x in v if x != "results"} for k, v in receipts.items()}}
+    result["run"] = adaptive_run(exe, run, out, tiers, receipts, policy_path)
+    result["summary"] = summarise_run(out, result)
+    (out / "adaptive-native.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
+    print(json.dumps(result["summary"], indent=1))
+
+
+if __name__ == "__main__":
+    main()
