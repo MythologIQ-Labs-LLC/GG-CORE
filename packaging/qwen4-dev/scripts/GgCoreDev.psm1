@@ -143,22 +143,24 @@ function Wait-GgReady {
     param([string]$Cli, [int]$Seconds = 600)
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $next = 0
-    while ($true) {
-        if (Test-GgReady $Cli) { Write-Host "Qwen4 ready after $([int]$clock.Elapsed.TotalSeconds) s"; return $true }
+    $budgetMs = [long]$Seconds * 1000
+    while ($clock.ElapsedMilliseconds -lt $budgetMs) {
+        $ready = Test-GgReady $Cli
+        if ($clock.ElapsedMilliseconds -ge $budgetMs) { break }
+        if ($ready) { Write-Host "Qwen4 ready after $([int]$clock.Elapsed.TotalSeconds) s"; return $true }
         if (-not (Test-GgLauncherActive)) {
             Write-Warning 'No daemon is running. Start it in another window: .\scripts\Start-GgCore.ps1 -LogFile .\daemon.log'
-            return $false
-        }
-        if ($clock.Elapsed.TotalSeconds -ge $Seconds) {
-            Write-Warning "Not ready after $Seconds s. Check the daemon window or its log for load-phase lines or errors."
             return $false
         }
         if ($clock.Elapsed.TotalSeconds -ge $next) {
             Write-Host "Loading Qwen4 ($([int]$clock.Elapsed.TotalSeconds) s; model verification takes about 30 s from NVMe)..."
             $next += 10
         }
-        Start-Sleep -Seconds 2
+        $remaining = $budgetMs - $clock.ElapsedMilliseconds
+        if ($remaining -gt 0) { Start-Sleep -Milliseconds ([int][Math]::Min(2000L, $remaining)) }
     }
+    Write-Warning "Not ready after $Seconds s. Check the daemon window or its log for load-phase lines or errors."
+    return $false
 }
 
 # Chat and streaming helpers live in GgCoreChat.ps1 (Section 4 Razor); dot-sourced

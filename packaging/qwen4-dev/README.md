@@ -71,8 +71,9 @@ In a second PowerShell window, from the unpacked package directory, run
 .\scripts\gg.ps1 chat
 ```
 
-`ready --wait` prints progress until the model is loaded (at most 600 s; give a
-number of seconds after `--wait` to change that). It exits with code 1 and says
+`ready --wait` prints progress with a default polling budget of 600 seconds. Pass a positive
+number of seconds after `--wait` to change it. A pending CLI probe can delay
+exit, but a response after the deadline cannot report success. It exits with code 1 and says
 so if no daemon is running in this Windows session or the model is not ready in
 time. Plain `ready` checks once and tells "still loading" apart from "no daemon".
 For live replies, run `.\scripts\gg.ps1 chat --stream` instead of `chat`.
