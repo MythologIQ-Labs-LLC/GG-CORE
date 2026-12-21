@@ -26,6 +26,7 @@
 - `cargo clippy --locked --offline --no-default-features --features gguf --all-targets -- -D warnings` is clean for `GG_CORE_GLIMMER_SWA=full` and `=reduced` at `df94208` and at `f2d044b`.
 - Python: `test_glimmer_cpu.py` and `test_glimmer_verify.py` pass (6 tests, 83 subtests).
 - Lib suite (`--features gguf --lib`) at `f2d044b`, in both modes: 1,713 passed, 1 failed, 5 ignored. The failure is pre-existing (see section 6).
+- After the owner's fix `1d99f182` was cherry-picked as `ed4426e`: default-feature clippy passes, the gguf lib suite passes 1,714/1,714 (5 ignored) in 3 consecutive parallel runs, and default-feature `--lib` passes 1,587 (1 ignored).
 
 ## 2. Native CPU comparison
 Command, from the repository root at `df94208`:
@@ -123,9 +124,10 @@ Paths: `tokenize`, `create_context`, prefill, `decode_loop`, `generation_result`
 
 ## 6. Other findings
 - **Pinned `muse-glimmer.cpp` versus upstream b13489:** upstream only moves the final-layer `inp_out_ids` row selection earlier. Every operation in between works row by row, so this is a prefill efficiency difference, not a correctness defect.
-- **Pre-existing, outside #335 (present at the unmodified base `df94208`):**
-  - Clippy with default features fails on `core-runtime/src/engine/gguf/offload_gguf_dir.rs:29`, an unused `read_arrays` import from #289 `eed82f5`.
-  - `models::split_custody::tests::pinned_split_files_pass_and_are_rechecked` fails in the full parallel lib suite but passes alone (5/5).
+- **Pre-existing, outside #335 (present at the unmodified base `df94208`). Both are resolved by the owner's #289 commit `1d99f182` (`fix/289-default-build-and-fixture`), cherry-picked onto this branch as `ed4426e`:**
+  - Clippy with default features failed on `core-runtime/src/engine/gguf/offload_gguf_dir.rs:29`, an unused `read_arrays` import from #289 `eed82f5`. It is now gated on `feature = "gguf"`. At `1d99f182`, clippy `--all-targets -D warnings` passes for default, gguf, advanced, ffi and onnx (onnx needs `protoc`).
+  - `models::split_custody::tests::pinned_split_files_pass_and_are_rechecked` failed in the full parallel lib suite but passed alone. Cause: the panic at line 83 is the "replaced file must fail the recheck" assertion. After `remove_file`, the same-size replacement could reuse the freed inode, and `FileIdentity` is (size, device, inode). The fix keeps the original file alive, so the replacement gets a distinct inode. The gguf lib suite passes 5/5 at `1d99f182`; the unmodified base failed 2/2.
+  - Owner observation, not changed: custody identity cannot detect a same-size replacement that reuses the original inode. The module documents identity as path-identity evidence, not proof of content. Adding, for example, ctime would be an L3 custody design decision for the owner.
 - **No CLI Glimmer template:** GG-CORE's fixed `ChatTemplate` list has no Glimmer entry, so CLI chat formatting for Glimmer is unsupported.
 
 ## 7. Governance and open owner actions
