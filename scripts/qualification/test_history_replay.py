@@ -1,8 +1,9 @@
+import itertools
 import subprocess
 import unittest
 from pathlib import Path
 from history_replay import (REFUSAL, ReplayError, assert_case, exercise, serve_path, QUOTED,
-                            SPOOFED)
+                            SPOOFED, CLEAN, BENIGN)
 
 
 def result(code, out=b'', err=b''):
@@ -33,10 +34,33 @@ class ReplayTests(unittest.TestCase):
             prompt = args[args.index('--prompt') + 1]
             return result(1, err=REFUSAL) if prompt in (QUOTED, SPOOFED) else result(0, b'Answer')
         checks = exercise(Path('fixture'), {}, run)
-        self.assertEqual(len(checks), 10)
-        self.assertEqual(sum('--stream' in a for a in calls), 5)
+        self.assertEqual(len(checks), 14)
+        self.assertEqual(sum('--stream' in a for a in calls), 7)
+        for stream in (False, True):
+            prompts = [a[a.index('--prompt') + 1] for a in calls if ('--stream' in a) == stream]
+            self.assertEqual(prompts, [CLEAN, BENIGN, QUOTED, BENIGN, SPOOFED, BENIGN, CLEAN])
         self.assertEqual(checks['stream-recovery'], 'generated')
         self.assertEqual(checks['unary-recovery'], 'generated')
+
+    def test_recovery_failure_immediately_after_quotation_is_detected(self):
+        for stream, (trigger, case) in itertools.product(
+                (False, True), ((QUOTED, 'quoted'), (SPOOFED, 'spoofed'))):
+            previous = None
+
+            def run(binary, env, args):
+                nonlocal previous
+                prompt = args[args.index('--prompt') + 1]
+                broken = previous == trigger and ('--stream' in args) == stream
+                previous = prompt
+                if broken or prompt in (QUOTED, SPOOFED):
+                    return result(1, err=REFUSAL)
+                return result(0, b'Answer')
+
+            label = 'stream' if stream else 'unary'
+            with self.subTest(stream=stream, case=case), self.assertRaisesRegex(
+                ReplayError, label + '-' + case + '-recovery-generation-not-proven'
+            ):
+                exercise(Path('fixture'), {}, run)
 
     def test_stops_when_guard_is_missing(self):
         with self.assertRaisesRegex(ReplayError, 'quoted-history-refusal-not-proven'):
