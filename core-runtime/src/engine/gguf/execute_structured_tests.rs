@@ -142,6 +142,8 @@ fn one_non_eog_token_refuses_without_returning_a_prefix() {
     let mut ctx = backend.create_context().expect("fixture context");
     let prompt = "Reply with JSON.";
     let result = backend.generate_structured_in(&mut ctx, prompt, &config, &contract, None);
-    assert!(matches!(result, Err(InferenceError::OutputFiltered { reason })
-        if reason == crate::engine::structured::TOKEN_LIMIT));
+    assert!(
+        matches!(result, Err(InferenceError::OutputFiltered { reason })
+        if reason == crate::engine::structured::TOKEN_LIMIT)
+    );
 }
