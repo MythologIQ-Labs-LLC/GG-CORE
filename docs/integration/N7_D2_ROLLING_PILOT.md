@@ -96,3 +96,18 @@ approval remain open. Do not implement or enable a runtime default on this basis
    Check non-OpenMP builds. Roll back by reverting the default and rebuilding
    from the pinned baseline if any required control fails. No automatic retry,
    inherited acceptance, signing decision or release authorization.
+
+## Replay notes
+
+On the Windows pilot host the approved process-local invocation used
+`powershell.exe -NoProfile -ExecutionPolicy Bypass -Command` for the reviewed
+collector. Keep the array arguments inside the command block. Do not change
+machine policy or Smart App Control. Keep traced and untraced labels distinct.
+
+Replay the archived rows with the revised stage report. The activity endpoint
+is the last positive CPU sample or the observation start if none was seen.
+Only confirmedQuietMs represents both quiet windows. Missing confirmation
+stays unknown. The origin residual compares the observation wall clock with
+the initial wall clock plus stopwatch elapsed time. It cannot establish
+daemon clock synchronization. Review negative confirmed offsets against raw
+trace anchors. Never subtract the residual from D2 or R6.

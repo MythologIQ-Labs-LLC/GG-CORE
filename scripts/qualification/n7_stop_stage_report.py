@@ -312,6 +312,23 @@ def stages_for(events, request_id, kind):
     return row
 
 
+def stage_offsets(row, stages):
+    """Descriptive cross-clock estimates only. Never adjust a gate or clip a negative."""
+    origin, release = row.get("tailClockOriginUnixMs"), stages.get("s4_unix_ms")
+    if type(origin) is not int or release is None:
+        return
+    elapsed, wall = row.get("cpuObservationStartMs"), row.get("cpuObservationStartUnixMs")
+    if type(elapsed) is int and type(wall) is int:
+        stages["origin_residual_ms"] = wall - elapsed - origin
+    for field, label in (("tailWallMs", "last_activity"), ("confirmedQuietMs", "quiet")):
+        value = row.get(field)
+        if type(value) not in (int, float) or value < 0:
+            continue
+        if label == "quiet" and row.get("quiesced") is not True:
+            continue
+        stages[f"s4_to_{label}_ms"] = round((origin - release) + value, 1)
+
+
 def join(rows, traces, trace_label):
     joined = []
     for r in rows:
@@ -320,12 +337,7 @@ def join(rows, traces, trace_label):
         st = None
         if split_tag(r["tag"])[0] == trace_label:
             st = stages_for(traces.get(r["tag"], []), r["requestId"], r["kind"])
-            # Measure from the actual CPU-sampling start, not the terminal or
-            # a guessed deadline timestamp. Historical receipts without this
-            # field get no derived S4-to-quiet statistic (rather than fiction).
-            quiet_started = r.get("tailClockOriginUnixMs")
-            if st.get("s4_unix_ms") and type(quiet_started) is int:
-                st["s4_to_quiet_ms"] = round(quiet_started + (r.get("tailWallMs") or 0) - st["s4_unix_ms"], 1)
+            stage_offsets(r, st)
         joined.append({**r, "stages": st})
     return joined
 
@@ -337,7 +349,7 @@ def pct(values, q):
 
 def describe(joined):
     print("DESCRIPTIVE (all runs; stage columns from complete traces only)")
-    print("label kind config n tail_p50 tail_p95 tail_max incomplete observe_max last_decode_max release_max s4_to_quiet_max")
+    print("label kind config n tail_p50 tail_p95 tail_max incomplete observe_max last_decode_max release_max s4_to_quiet_max s4_to_last_activity_min s4_to_quiet_min origin_residual_abs_max")
     groups = {}
     for j in joined:
         label, cfg = split_tag(j["tag"])
@@ -347,8 +359,12 @@ def describe(joined):
         st = [j["stages"] for j in js if j["stages"]]
         ok = [s for s in st if not s["incomplete"]]
         col = lambda k: max((s[k] for s in ok if s.get(k) is not None), default=None)
+        def minimum(key):
+            return min((s[key] for s in ok if key in s), default=None)
+        residual = max((abs(s["origin_residual_ms"]) for s in ok if "origin_residual_ms" in s), default=None)
         print(label, kind, cfg, len(js), pct(tails, .5), pct(tails, .95), max((t for t in tails if t is not None), default=None),
-              len(st) - len(ok), col("observe_ms"), col("last_decode_ms"), col("release_ms"), col("s4_to_quiet_ms"))
+              len(st) - len(ok), col("observe_ms"), col("last_decode_ms"), col("release_ms"), col("s4_to_quiet_ms"),
+              minimum("s4_to_last_activity_ms"), minimum("s4_to_quiet_ms"), residual)
 
 
 def stop_ok(j):
