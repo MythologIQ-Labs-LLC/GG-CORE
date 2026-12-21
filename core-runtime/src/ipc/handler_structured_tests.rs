@@ -101,3 +101,17 @@ fn preparation_refuses_invalid_requests_before_any_queue_access() {
     };
     assert_eq!(code(&refused), Some(expected));
 }
+
+#[test]
+fn only_exact_reserved_queue_reason_reaches_the_wire() {
+    use crate::engine::structured::TOKEN_LIMIT;
+    for message in [TOKEN_LIMIT.to_owned(), format!("{TOKEN_LIMIT} extra")] {
+        let expected = message == TOKEN_LIMIT;
+        let reply = worker_outcome(RequestId(1), 1, Ok(Err(message)));
+        assert_eq!(code(&reply), Some(InferenceErrorCode::ExecutionFailed));
+        let StructuredOutcome::Refused { error, .. } = reply.outcome else {
+            panic!("expected refusal");
+        };
+        assert_eq!(error == TOKEN_LIMIT, expected);
+    }
+}
