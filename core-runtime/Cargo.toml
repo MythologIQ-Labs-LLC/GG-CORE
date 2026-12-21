@@ -33,7 +33,7 @@ candle-onnx = { version = "0.11", optional = true }
 # drops the `onig`/`esaxx` C deps; the pure-Rust `fancy-regex` backend replaces
 # `onig`. `http`/`hf-hub` stays off (offline: `from_file` only, no Hub download
 # path compiled in).
-tokenizers = { version = "0.21", default-features = false, features = [
+tokenizers = { version = "0.23", default-features = false, features = [
     "fancy-regex",
 ], optional = true }
 
