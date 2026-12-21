@@ -1,5 +1,6 @@
 """Synthetic #186 installed CLI replay; no real conversation data is used."""
 import argparse
+from daemon_json_contract import strict_document, version_has_feature
 from installed_runtime_pin import add_runtime_args, runtime_receipt
 import hashlib
 import json
@@ -107,8 +108,11 @@ def run_replay(binary, model, sha, source):
            if k != 'CORE_AUTH_TOKEN' and not k.startswith('GG_CORE_')}
     env['CORE_AUTH_TOKEN'] = secrets.token_hex(32)
     result = invoke(binary, env, ['version', '--json'], timeout=10)
-    version = json.loads(result.stdout)
-    if result.returncode or version.get('commit') != source or 'gguf' not in version.get('features', []):
+    try:
+        version = strict_document(result.stdout, require_object=True)
+    except ValueError as exc:
+        raise ReplayError('version-mismatch') from exc
+    if result.returncode or not version_has_feature(version, source, 'gguf'):
         raise ReplayError('version-mismatch')
     with tempfile.TemporaryDirectory(prefix='gg186-') as temp:
         env['GG_CORE_SOCKET_PATH'] = (r'\\.\pipe\gg186-' + secrets.token_hex(16)
