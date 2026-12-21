@@ -162,8 +162,44 @@ function Quiesce($t0, $cpu0) {
     $observedMs = $t0.ElapsedMilliseconds
     $observedUnix = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $prev = Cpu; $calm = 0; $n = 0; $last = $observedMs
-    while ($calm -lt 2 -and $n -lt 300) { Start-Sleep -Milliseconds 100; $now = Cpu; $n++; if (($now - $prev) -lt 15) { $calm++ } else { $calm = 0; $last = $t0.ElapsedMilliseconds }; $prev = $now }
-    @{ tailWallMs = $last; tailBound = 'conservativeUpperBound'; cpuObservationStartMs = $observedMs; cpuObservationStartUnixMs = $observedUnix; tailCpuMs = [math]::Round((Cpu) - $cpu0); quiesced = ($calm -ge 2); samples = $n }
+    $sampleStart = $t0.Elapsed.TotalMilliseconds
+    $previousMs = $sampleStart
+    $samples = [Collections.Generic.List[object]]::new()
+    while ($calm -lt 2 -and $n -lt 300) {
+        Start-Sleep -Milliseconds 100
+        $now = Cpu; $at = $t0.Elapsed.TotalMilliseconds; $n++
+        $delta = $now - $prev
+        if ($delta -lt 0) { throw 'Non-monotonic CPU observation' }
+        $samples.Add(@{ intervalMs = ($at - $previousMs); cpuMs = $delta })
+        if ($delta -lt 15) { $calm++ } else { $calm = 0; $last = $t0.ElapsedMilliseconds }
+        $prev = $now; $previousMs = $at
+    }
+    # Retain the historical tail estimator. D2 includes both confirmation intervals.
+    $confirmed = $null
+    if ($calm -ge 2) { $confirmed = [math]::Ceiling($at) }
+    @{ tailWallMs = $last; tailBound = 'conservativeUpperBound'
+       cpuObservationStartMs = $observedMs; cpuObservationStartUnixMs = $observedUnix
+       tailCpuMs = [math]::Round($prev - $cpu0); quiesced = ($calm -ge 2); samples = $n
+       sampleStartMs = $sampleStart; cpuIntervals = $samples.ToArray()
+       confirmedQuietMs = $confirmed }
+}
+function Read-StopFrames($c, $requestId, $timer) {
+    $frames = @(); $ack = $null; $terminal = $null; $code = $null; $tokens = $null
+    $accepted = $false
+    while ($frames.Count -lt 2) {
+        $f = Recv-Ipc $c 120000
+        $elapsed = $timer.ElapsedMilliseconds
+        if ($f -is [string]) { $frames += $f; break }
+        if ($f.request_id -ne $requestId) { $frames += 'wrong_request'; break }
+        $frames += $f.type
+        if ($f.type -eq 'cancel_response') {
+            $ack = $elapsed; $accepted = ($f.cancelled -eq $true)
+        } elseif ($f.type -eq 'inference_response') {
+            $terminal = $elapsed; $code = $f.error_code; $tokens = $f.tokens_generated
+        }
+    }
+    @{ ackMs = $ack; ack = $accepted; terminalMs = $terminal
+       frames = ($frames -join ','); errorCode = $code; tokens = $tokens }
 }
 function Infer([string]$prompt, [int]$max, [int]$timeoutMs = 0) {
     $c = Session; try { $sw = [Diagnostics.Stopwatch]::StartNew(); Send-Ipc $c (Req $prompt $max $timeoutMs); $r = Recv-Ipc $c; @{ r = $r; ms = $sw.ElapsedMilliseconds } } finally { $c.Dispose() }
@@ -174,12 +210,10 @@ function Prefill-Cancel([int]$afterMs) {
         $req = Req $long 64; Send-Ipc $c $req; Start-Sleep -Milliseconds $afterMs
         $t0 = [Diagnostics.Stopwatch]::StartNew(); $cpu0 = Cpu; $sentUnix = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         Send-Ipc $c ([ordered]@{ type = 'cancel_request'; request_id = $req.request_id })
-        $frames = @(); $code = $null; $tokens = $null
-        while ($frames.Count -lt 2) { $f = Recv-Ipc $c 120000; if ($f -is [string]) { $frames += $f; break }; $frames += $f.type; if ($f.type -eq 'inference_response') { $code = $f.error_code; $tokens = $f.tokens_generated } }
-        # Caller response latency must be observed before the CPU-stop sample.
-        $terminalMs = $t0.ElapsedMilliseconds
+        $reply = Read-StopFrames $c $req.request_id $t0
         $q = Quiesce $t0 $cpu0
-        $q + @{ kind = 'prefillCancel'; stopSentUnixMs = $sentUnix; tailClockOriginUnixMs = $sentUnix; afterMs = $afterMs; requestId = $req.request_id; terminalMs = $terminalMs; frames = ($frames -join ','); errorCode = $code; tokens = $tokens }
+        $reply.postTerminalRead = Probe-Late-Bytes $c 350
+        $q + $reply + @{ kind = 'prefillCancel'; stopSentUnixMs = $sentUnix; tailClockOriginUnixMs = $sentUnix; afterMs = $afterMs; requestId = $req.request_id }
     } finally { $c.Dispose() }
 }
 # Cancel while generating: short prompt, long output, stop after prefill is done.
@@ -189,12 +223,10 @@ function Decode-Cancel([int]$afterMs) {
         $req = Req 'Write a long, detailed story about a river and the towns along it.' 400; Send-Ipc $c $req; Start-Sleep -Milliseconds $afterMs
         $t0 = [Diagnostics.Stopwatch]::StartNew(); $cpu0 = Cpu; $sentUnix = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         Send-Ipc $c ([ordered]@{ type = 'cancel_request'; request_id = $req.request_id })
-        $frames = @(); $code = $null; $tokens = $null
-        while ($frames.Count -lt 2) { $f = Recv-Ipc $c 120000; if ($f -is [string]) { $frames += $f; break }; $frames += $f.type; if ($f.type -eq 'inference_response') { $code = $f.error_code; $tokens = $f.tokens_generated } }
-        # Caller response latency must be observed before the CPU-stop sample.
-        $terminalMs = $t0.ElapsedMilliseconds
+        $reply = Read-StopFrames $c $req.request_id $t0
         $q = Quiesce $t0 $cpu0
-        $q + @{ kind = 'decodeCancel'; stopSentUnixMs = $sentUnix; tailClockOriginUnixMs = $sentUnix; afterMs = $afterMs; requestId = $req.request_id; terminalMs = $terminalMs; frames = ($frames -join ','); errorCode = $code; tokens = $tokens }
+        $reply.postTerminalRead = Probe-Late-Bytes $c 350
+        $q + $reply + @{ kind = 'decodeCancel'; stopSentUnixMs = $sentUnix; tailClockOriginUnixMs = $sentUnix; afterMs = $afterMs; requestId = $req.request_id }
     } finally { $c.Dispose() }
 }
 # Both workers busy with a mid-length prompt; a third, queued request is cancelled.
@@ -209,11 +241,11 @@ function Queued-Cancel {
         Start-Sleep -Milliseconds 300; $qr = Req $mid 4; Send-Ipc $q $qr; Start-Sleep -Milliseconds 300
         $t0 = [Diagnostics.Stopwatch]::StartNew()
         Send-Ipc $q ([ordered]@{ type = 'cancel_request'; request_id = $qr.request_id })
-        $frames = @(); $code = $null
-        while ($frames.Count -lt 2) { $f = Recv-Ipc $q 120000; if ($f -is [string]) { $frames += $f; break }; $frames += $f.type; if ($f.type -eq 'inference_response') { $code = $f.error_code } }
-        $qMs = $t0.ElapsedMilliseconds; $busyOk = 0
+        $reply = Read-StopFrames $q $qr.request_id $t0
+        $busyOk = 0
         foreach ($c in $busy) { $f = Recv-Ipc $c 240000; if ($f -isnot [string] -and $f.type -eq 'inference_response' -and -not $f.error) { $busyOk++ } }
-        @{ kind = 'queuedCancel'; requestId = $qr.request_id; terminalMs = $qMs; frames = ($frames -join ','); errorCode = $code; busyOk = $busyOk }
+        $reply.postTerminalRead = Probe-Late-Bytes $q 350
+        $reply + @{ kind = 'queuedCancel'; requestId = $qr.request_id; busyOk = $busyOk }
     } finally { foreach ($c in $busy + $q) { $c.Dispose() } }
 }
 function Prefill-Deadline([int]$timeoutMs) {
@@ -221,10 +253,18 @@ function Prefill-Deadline([int]$timeoutMs) {
     try {
         $sw = [Diagnostics.Stopwatch]::StartNew(); $req = Req $long 64 $timeoutMs; Send-Ipc $c $req
         $f = Recv-Ipc $c 120000; $answered = $sw.ElapsedMilliseconds
+        if ($f.request_id -ne $req.request_id) { throw 'Deadline request mismatch' }
         # This CPU observation starts AFTER the terminal, not at deadline.
         $t0 = [Diagnostics.Stopwatch]::StartNew(); $cpu0 = Cpu; $observedUnix = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         $q = Quiesce $t0 $cpu0
-        $q + @{ kind = 'prefillDeadline'; stopSentUnixMs = $observedUnix; tailClockOriginUnixMs = $observedUnix; quiescenceOrigin = 'afterTerminal'; requestId = $req.request_id; timeoutMs = $timeoutMs; answeredAfterMs = $answered; errorCode = $f.error_code; tokens = $f.tokens_generated }
+        # Earliest possible expiry is client start + budget. This is an upper
+        # bound, never a substitute for the daemon's traced deadline anchor.
+        $bound = $null
+        if ($q.quiesced -and $answered -ge $timeoutMs) {
+            $bound = [math]::Ceiling($sw.Elapsed.TotalMilliseconds - $timeoutMs)
+        }
+        $q.postTerminalRead = Probe-Late-Bytes $c 350
+        $q + @{ deadlineToQuietUpperMs = $bound; kind = 'prefillDeadline'; stopSentUnixMs = $observedUnix; tailClockOriginUnixMs = $observedUnix; quiescenceOrigin = 'afterTerminal'; requestId = $req.request_id; timeoutMs = $timeoutMs; answeredAfterMs = $answered; errorCode = $f.error_code; tokens = $f.tokens_generated }
     } finally { $c.Dispose() }
 }
 
@@ -379,9 +419,9 @@ foreach ($ctx in $Contexts) { foreach ($t in $Threads) {
         $den = [double]($wallMs * $logicalCpus)
         $outHash = if ($tp.r.output) { ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes([string]$tp.r.output)))).Replace('-', '').Substring(0, 16) } else { $null }
         Rec @{ kind = 'throughput'; tag = $tag; rep = $r; ms = $tp.ms; tokens = $tp.r.tokens_generated; ok = (-not $tp.r.error); outputSha = $outHash; guestOtherCpuPct = [math]::Round(100.0 * (Other-CpuDelta $other0 $other1) / $den, 1); daemonCpuPct = [math]::Round(100.0 * ($cpuB - $cpuA) / $den, 1); logicalCpus = $logicalCpus; hostLoad = (Host-Load) }
-        Rec ((Prefill-Cancel (1500 + 500 * $r)) + @{ tag = $tag; rep = $r })
-        Rec ((Prefill-Deadline (2000 + 500 * $r)) + @{ tag = $tag; rep = $r })
-        Rec ((Decode-Cancel (2500 + 500 * $r)) + @{ tag = $tag; rep = $r })
+        Rec ((Prefill-Cancel (1500 + 500 * ($r % 3))) + @{ tag = $tag; rep = $r })
+        Rec ((Prefill-Deadline (2000 + 500 * ($r % 3))) + @{ tag = $tag; rep = $r })
+        Rec ((Decode-Cancel (2500 + 500 * ($r % 3))) + @{ tag = $tag; rep = $r })
         Rec ((Stream-Cancel) + @{ tag = $tag; rep = $r })
         Rec ((Queued-Cancel) + @{ tag = $tag; rep = $r })
         $rc = Infer 'Reply with one word: ok' 4; Rec @{ kind = 'recover'; tag = $tag; rep = $r; ok = (-not $rc.r.error); ms = $rc.ms; alive = (-not $script:d.HasExited) }
