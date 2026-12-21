@@ -1,6 +1,6 @@
 """Offline #289 ZIP preflight. Supply a trusted SHA256 independently of the ZIP.
 
-Run: python verify_qwen4_zip.py PACKAGE.zip EXPECTED_SHA256 [--unpacked FRESH_ROOT]
+Run: python verify_qwen4_zip.py PACKAGE.zip EXPECTED_SHA256 [--unpacked FRESH_ROOT] [--checkout BUILD_TREE]
 Does not extract or execute files. Keep the Windows Authenticode and native gates.
 """
 import argparse
@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import stat
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -99,7 +100,30 @@ def check_unpacked(root, hashes):
             require(digest(stream, 1 << 30) == expected, f"extracted file differs: {name}")
 
 
-def verify(path, expected, unpacked=None):
+def check_checkout(root, source, hashes):
+    """Compare with the exact clean worktree used to package (including line endings)."""
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+
+    require(git("rev-parse", "--show-prefix") == "", "expected checkout root")
+    head = git("rev-parse", "HEAD")
+    require(head == source["package_commit"], "wrong packaging revision")
+    require(not git("status", "--porcelain"), "dirty packaging checkout")
+    require(not git("diff", "--name-only", source["build_commit"], head, "--", "core-runtime"),
+            "runtime differs from build revision")
+    with (root / "core-runtime/Cargo.lock").open("rb") as stream:
+        require(digest(stream, 4 << 20) == source["cargo_lock_sha256"], "lockfile differs")
+    package = root / "packaging/qwen4-dev"
+    for name in sorted(FILES):
+        if name in (MODEL, "README.md") or name.startswith("scripts/"):
+            local = package / ("qwen4.manifest.json" if name == MODEL else name)
+            with local.open("rb") as stream:
+                require(digest(stream, 4 << 20) == hashes[name], f"checkout differs: {name}")
+    require(git("rev-parse", "HEAD") == head and not git("status", "--porcelain"),
+            "packaging checkout changed")
+
+
+def verify(path, expected, unpacked=None, checkout=None):
     with open(path, "rb") as source:
         require(digest(source, 2 << 30) == expected.lower(), "archive hash mismatch")
         with zipfile.ZipFile(source) as archive:
@@ -159,6 +183,8 @@ def verify(path, expected, unpacked=None):
             require(run["verdict"] == receipt["verdict"] == "PASS"
                     and run["steps"] == receipt["steps"] == dict.fromkeys(STEPS, "PASS"),
                     "incomplete functional acceptance")
+            if checkout is not None:
+                check_checkout(Path(checkout), prov["source"], hashes)
             if unpacked is not None:
                 with archive.open(entries[prefix + "SHA256SUMS"]) as stream:
                     hashes["SHA256SUMS"] = digest(stream, 4 << 20)
@@ -170,11 +196,14 @@ if __name__ == "__main__":
     parser.add_argument("archive")
     parser.add_argument("sha256")
     parser.add_argument("--unpacked", type=Path, help="fresh package root before model installation")
+    parser.add_argument("--checkout", type=Path, help="exact clean packaging worktree, with build history")
     args = parser.parse_args()
     try:
-        verify(args.archive, args.sha256, args.unpacked)
-    except (AttributeError, ValueError, OSError, KeyError, TypeError, RuntimeError, zipfile.BadZipFile) as exc:
+        verify(args.archive, args.sha256, args.unpacked, args.checkout)
+    except (subprocess.CalledProcessError, AttributeError, ValueError, OSError, KeyError, TypeError, RuntimeError, zipfile.BadZipFile) as exc:
         parser.error("package rejected: " + str(exc))
+    if args.checkout is not None:
+        print("Package revision, runtime sources, lockfile and operator files match checkout.")
     if args.unpacked is not None:
         print("Fresh extraction matches the pinned archive.")
     print("ZIP inventory, hashes and 8K development receipt consistent. Verify Authenticode separately.")
