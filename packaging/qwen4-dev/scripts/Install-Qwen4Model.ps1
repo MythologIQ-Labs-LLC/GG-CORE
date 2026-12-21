@@ -8,6 +8,9 @@ $files = @(Get-GgModelFiles)
 $pending = @()
 foreach ($f in $files) {
     $dst = Join-Path $ModelDir $f.file
+    if ([IO.Directory]::Exists($dst)) {
+        throw "A directory occupies the model file path '$dst'. Move it aside before retrying."
+    }
     if ([IO.File]::Exists($dst)) {
         Assert-GgShard -Path $dst -Spec $f -Hash
         Write-Host "Already verified: $($f.file)"

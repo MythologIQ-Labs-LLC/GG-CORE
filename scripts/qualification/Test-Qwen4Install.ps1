@@ -31,6 +31,17 @@ try {
     $m.shards[0].sha256 = (Get-FileHash $inputB).Hash
     $m | ConvertTo-Json -Depth 8 | Set-Content "$first.manifest.json" -Encoding UTF8
     Expect-Failure { & $start } 'Missing Qwen4'
+    # A directory at the second destination must fail before publishing the first.
+    [void][IO.Directory]::CreateDirectory($second)
+    $keep = Join-Path $second 'keep.txt'
+    [IO.File]::WriteAllText($keep, 'keep')
+    foreach ($copyMode in $true, $false) {
+        Expect-Failure { & $install -SourceDir $src -Copy:$copyMode } 'directory occupies'
+        if ([IO.File]::Exists($first)) { throw 'Partial install after destination conflict' }
+        if ([IO.File]::ReadAllText($keep) -ne 'keep') { throw 'Existing directory changed' }
+    }
+    [IO.File]::Delete($keep)
+    [IO.Directory]::Delete($second)
     [IO.File]::WriteAllText($inputB, 'bad')
     Expect-Failure { & $install -SourceDir $src -Copy } 'SHA256 mismatch'
     if ([IO.File]::Exists($first)) { throw 'First shard published too early' }
