@@ -140,12 +140,23 @@ function Test-GgLauncherActive {
 }
 
 function Wait-GgReady {
-    param([string]$Cli, [int]$Seconds = 600)
+    param([string]$Cli, [int]$Seconds = 600, [switch]$InitializeClient)
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $next = 0
     $budgetMs = [long]$Seconds * 1000
     while ($clock.ElapsedMilliseconds -lt $budgetMs) {
-        $ready = Test-GgReady $Cli
+        # The foreground launcher may still be starting or creating its first token.
+        $active = Test-GgLauncherActive
+        if (-not $active -and $clock.ElapsedMilliseconds -lt 1500) {
+            $left = $budgetMs - $clock.ElapsedMilliseconds
+            if ($left -gt 0) { Start-Sleep -Milliseconds ([int][Math]::Min(100L, $left)) }
+            continue
+        }
+        if ($InitializeClient -and [IO.File]::Exists($TokenFile)) {
+            Set-GgClientEnv
+            $InitializeClient = $false
+        }
+        $ready = -not $InitializeClient -and (Test-GgReady $Cli)
         if ($clock.ElapsedMilliseconds -ge $budgetMs) { break }
         if ($ready) { Write-Host "Qwen4 ready after $([int]$clock.Elapsed.TotalSeconds) s"; return $true }
         if (-not (Test-GgLauncherActive)) {
@@ -153,7 +164,7 @@ function Wait-GgReady {
             return $false
         }
         if ($clock.Elapsed.TotalSeconds -ge $next) {
-            Write-Host "Loading Qwen4 ($([int]$clock.Elapsed.TotalSeconds) s; model verification takes about 30 s from NVMe)..."
+            Write-Host "Waiting for Qwen4 ($([int]$clock.Elapsed.TotalSeconds) s; model verification takes about 30 s from NVMe)..."
             $next += 10
         }
         $remaining = $budgetMs - $clock.ElapsedMilliseconds

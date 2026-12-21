@@ -75,7 +75,9 @@ In a second PowerShell window, from the unpacked package directory, run
 number of seconds after `--wait` to change it. A pending CLI probe can delay
 exit, but a response after the deadline cannot report success. It exits with code 1 and says
 so if no daemon is running in this Windows session or the model is not ready in
-time. Plain `ready` checks once and tells "still loading" apart from "no daemon".
+time. The wait allows up to 1.5 seconds within that budget for launcher startup.
+Plain `ready` checks once. An active launcher can also have an unloaded model.
+Check `gg.ps1 models list` and restart the launcher after an unload.
 For live replies, run `.\scripts\gg.ps1 chat --stream` instead of `chat`.
 In a standard Windows console, press Escape during generation to close just the
 current CLI client. Partial text stays visible but is not added to history when
