@@ -5,7 +5,9 @@ Reads one `helm template` output (stdlib only). For every pair of
 Deployments, if one's `spec.selector.matchLabels` is a subset of the other's
 Pod template labels, the two controllers would select each other's Pods
 (Kubernetes: overlapping selectors make controllers fight). Prints a stable
-summary line; exit 1 on overlap or on a Deployment without matchLabels.
+summary line. Reject empty matrices, missing or duplicate Deployment names,
+missing selectors and selectors which miss their own pods. This checks the
+chart's block-style matchLabels subset, not arbitrary Kubernetes YAML.
 """
 import sys
 
@@ -22,7 +24,7 @@ def block(lines, start, indent):
             break
         if lead == indent and ": " in stripped:
             key, value = stripped.split(": ", 1)
-            out[key] = value.strip().strip('"')
+            out[key] = value.strip().strip('"\'')
     return out
 
 
@@ -32,6 +34,10 @@ def find(lines, path):
     for key in path:
         target = " " * depth + key + ":"
         while i < len(lines) and lines[i].rstrip() != target:
+            line = lines[i]
+            if (line.strip() and not line.lstrip().startswith("#")
+                    and len(line) - len(line.lstrip(" ")) < depth):
+                return None
             i += 1
         if i == len(lines):
             return None
@@ -44,7 +50,8 @@ def deployments(text):
         lines = doc.splitlines()
         if "kind: Deployment" not in (l.strip() for l in lines):
             continue
-        name = next((l.split(": ", 1)[1] for l in lines if l.startswith("  name: ")), "?")
+        meta = find(lines, ["metadata"])
+        name = block(lines, *meta).get("name", "") if meta else ""
         sel = find(lines, ["spec", "selector", "matchLabels"])
         tpl = find(lines, ["spec", "template", "metadata", "labels"])
         selector = block(lines, *sel) if sel else {}
@@ -53,12 +60,21 @@ def deployments(text):
 
 
 def overlaps(found):
+    if not found:
+        return ["no Deployments"]
     bad = []
-    for name, selector, _ in found:
+    names = set()
+    for i, (name, selector, own) in enumerate(found):
+        if not name or name in names:
+            bad.append(f"{name}: missing or duplicate Deployment name")
+        names.add(name)
         if not selector:
             bad.append(f"{name}: no matchLabels")
-        for other, _, labels in found:
-            if other != name and selector.items() <= labels.items():
+            continue
+        if not selector.items() <= own.items():
+            bad.append(f"{name}: selector misses own pods")
+        for j, (other, _, labels) in enumerate(found):
+            if i != j and selector.items() <= labels.items():
                 bad.append(f"{name} selects pods of {other}")
     return bad
 

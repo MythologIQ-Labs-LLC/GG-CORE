@@ -41,6 +41,27 @@ class Overlap(unittest.TestCase):
     def test_missing_selector_fails(self):
         self.assertEqual(self.check(deployment("d", {}, BASE)), ["d: no matchLabels"])
 
+    def test_empty_matrix_is_not_disjoint_evidence(self):
+        self.assertTrue(self.check("---\nkind: Service\n"))
+
+    def test_selector_must_match_own_pods(self):
+        for labels in ({}, typed("blue")):
+            with self.subTest(labels=labels):
+                self.assertTrue(self.check(deployment("d", typed("green"), labels)))
+
+    def test_duplicate_deployment_names_are_not_ignored(self):
+        self.assertTrue(self.check(deployment("d", BASE, BASE) * 2))
+
+    def test_find_does_not_borrow_labels_from_later_sibling(self):
+        text = deployment("d", BASE, BASE).replace(
+            "    metadata:\n      labels:", "    metadata:\n    other:\n      labels:")
+        self.assertTrue(self.check(text))
+
+    def test_single_quoted_labels_match_unquoted(self):
+        text = deployment("first", {"app": "'a'"}, {"app": "'a'"})
+        text += deployment("second", {"app": "a"}, {"app": "a"})
+        self.assertEqual(len(self.check(text)), 2)
+
     def test_non_deployments_are_ignored(self):
         text = "---\nkind: Service\nmetadata:\n  name: s\nspec:\n  selector:\n    a: b\n"
         self.assertEqual(list(hso.deployments(text)), [])
