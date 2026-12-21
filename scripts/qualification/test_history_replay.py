@@ -1,6 +1,8 @@
 import itertools
 import subprocess
 import unittest
+from unittest.mock import patch
+import history_replay as replay
 from pathlib import Path
 from history_replay import (REFUSAL, ReplayError, assert_case, exercise, serve_path, QUOTED,
                             SPOOFED, CLEAN, BENIGN)
@@ -11,6 +13,27 @@ def result(code, out=b'', err=b''):
 
 
 class ReplayTests(unittest.TestCase):
+    def test_invalid_version_evidence_stops_before_daemon(self):
+        sha = "a" * 40
+        for flags in ['"gguf"', '["gguf",7]', '["gguf"],"features":["gguf"]', '["gguf",NaN]']:
+            raw = ('{"commit":"' + sha + '","features":' + flags + '}').encode()
+            with self.subTest(flags=flags), patch.object(replay, "pin"), \
+                    patch.object(Path, "stat") as stat, patch.object(replay, "invoke", return_value=result(0, raw)), \
+                    patch.object(replay.subprocess, "Popen", side_effect=AssertionError("daemon started")):
+                stat.return_value.st_size = replay.MODEL_BYTES
+                with self.assertRaisesRegex(ReplayError, "version-mismatch"):
+                    replay.run_replay(Path("cli"), Path("model"), "b"*64, sha)
+
+    def test_pinned_gguf_version_reaches_launch(self):
+        sha = "a" * 40
+        raw = ('{"commit":"' + sha + '","features":["gguf","ffi"]}').encode()
+        with patch.object(replay, "pin"), patch.object(Path, "stat") as stat, \
+                patch.object(replay, "invoke", return_value=result(0, raw)), \
+                patch.object(replay.subprocess, "Popen", side_effect=RuntimeError("launch reached")):
+            stat.return_value.st_size = replay.MODEL_BYTES
+            with self.assertRaisesRegex(RuntimeError, "launch reached"):
+                replay.run_replay(Path("cli"), Path("model"), "b"*64, sha)
+
     def test_positive_controls(self):
         assert_case(result(0, b'Answer'), 'clean', False)
         assert_case(result(1, err=REFUSAL + b'\n'), 'quoted', True)

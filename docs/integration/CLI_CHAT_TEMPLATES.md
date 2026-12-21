@@ -44,3 +44,16 @@ Qualify with an isolated offline Windows/Linux build: `cargo fmt --check` and `c
 Use a separate model-family scope and acceptance table for **all** v1.0.0 models. This first CLI feature is NOT sufficient to declare [#160](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/160) complete. A full v1.0.0 runtime must derive correct templates from trusted model metadata/explicit owner policy and enforce role boundaries in **both** streaming/nonstreaming and embedded SDK paths. The current [`GgufGenerator::format_chat_prompt`](https://github.com/MythologIQ-Labs-LLC/GG-CORE/blob/fd9ee79574dfca8ba860b2e579bbce5555f0c6b0/core-runtime/src/engine/gguf/generator.rs) uses hard-coded non-Qwen delimiters and is **not** changed by this CLI-only patch.
 
 **Security:** Model-specific chat formatting controls inference framing, not the authority to run tools, read arbitrary files, expose HTTP, transmit data, install dependencies or pick models. Preserve networkless IPC, sandbox, auth, validation and egress across every evaluation.
+
+## Conversation history and refusal recovery
+
+For v1.0.0, treat the entire submitted prompt as screened input, including
+prior assistant output. A quoted high-severity instruction can cause a refusal
+even when the newest question is benign. Role labels never grant an exemption.
+
+On a policy refusal, display the refusal separately and leave the last
+accepted conversation intact. Do not append rejected text, partial output or
+the error to history. Do not silently rewrite or retry the rejected prompt.
+If the same history triggers another refusal, offer a fresh conversation.
+The next legitimate request must remain usable in both unary and streaming
+modes. See the [synthetic replay](V1_HISTORY_REPLAY.md) for its exact scope.
