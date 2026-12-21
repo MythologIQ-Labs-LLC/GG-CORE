@@ -39,8 +39,14 @@ spec:
         - name: gg-core
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if .Values.models.preload }}
+          workingDir: {{ .Values.models.mountPath | quote }}
+          {{- end }}
           args:
             - serve
+            {{- if .Values.models.preload }}
+            {{- include "gg-core.preloadArgs" . | nindent 12 }}
+            {{- end }}
           env:
             {{- include "gg-core.authTokenEnv" . | nindent 12 }}
             - name: GG_CORE_SOCKET_PATH

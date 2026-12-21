@@ -138,3 +138,16 @@ startupProbe:
   failureThreshold: {{ .Values.probes.startup.failureThreshold }}
 {{- end -}}
 {{- end -}}
+
+{{/* Paths passed to serve are relative to the process working directory. */}}
+{{- define "gg-core.preloadArgs" -}}
+{{- with .Values.models.preload }}
+{{- if or (not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_.-]*$" (default "" .file))) (not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_-]*$" (default "" .id))) }}
+{{- fail "models.preload requires a model filename and id" }}
+{{- end }}
+- --model
+- {{ .file | quote }}
+- --model-id
+- {{ .id | quote }}
+{{- end }}
+{{- end }}

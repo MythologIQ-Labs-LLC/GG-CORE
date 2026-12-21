@@ -40,6 +40,10 @@ gpu:
 models:
   pvcName: "models-pvc"
   mountPath: "/models"
+  # Optional single model at the root of the read-only PVC. Use an image
+  # with an absolute entrypoint. Model and sidecar must already be staged.
+  # preload: {file: "local.gguf", id: "local-model"}
+  preload: {}
 
 # Runtime configuration
 # All values map directly to GG_CORE_* environment variables.

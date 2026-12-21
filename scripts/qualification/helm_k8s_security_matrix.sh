@@ -53,6 +53,23 @@ assert_hardened() {
 
 helm lint "$chart"
 render default
+assert_count default '^ *- --model$' 0
+preload() {
+    local mode="$1" count="$2"
+    shift 2
+    render "$mode" --set-string models.preload.file=demo.gguf,models.preload.id=demo,models.mountPath=/weights "$@"
+    assert_count "$mode" '^ *workingDir: "/weights"$' "$count"
+    for arg in --model '"demo.gguf"' --model-id '"demo"'; do
+        assert_count "$mode" "^ *- $arg$" "$count"
+    done
+}
+preload resident 1
+preload resident_canary 2 --set canary.enabled=true --set-string canary.canary.version=source-test
+preload resident_bg 2 --set bluegreen.enabled=true --set-string bluegreen.blue.version=blue,bluegreen.green.version=green
+for invalid in 'file=demo.gguf' 'id=demo' 'file=../demo.gguf,models.preload.id=demo'; do
+    if render invalid --set-string "models.preload.$invalid" 2>"$tmp/preload.err"; then exit 1; fi
+    grep -Fq 'models.preload requires' "$tmp/preload.err"
+done
 assert_hardened default 1
 assert_count default '^          startupProbe:$' 1
 render no_startup --set probes.startup.enabled=false
