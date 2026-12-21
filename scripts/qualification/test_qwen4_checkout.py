@@ -64,3 +64,17 @@ class CheckoutTests(unittest.TestCase):
         self.source["cargo_lock_sha256"] = "0" * 64
         with self.assertRaisesRegex(ValueError, "lockfile differs"):
             self.check()
+
+    def test_checkout_and_extraction_together(self):
+        import shutil
+        from test_verify_qwen4_zip import PACKAGE, ZipTests
+
+        for name in self.hashes:
+            relative = "qwen4.manifest.json" if name == gate.MODEL else name
+            shutil.copyfile(PACKAGE / relative, self.root / "packaging/qwen4-dev" / relative)
+        self.source["package_commit"] = self.commit()
+        archive = ZipTests()
+        archive.check("packaged-scripts", self.root, self.source)
+        # The archive and extraction agree, but a stale chat script differs from HEAD.
+        with self.assertRaisesRegex(ValueError, "checkout differs: scripts/GgCoreChat.ps1"):
+            archive.check("packaged-scripts", self.root, self.source, stale=True)

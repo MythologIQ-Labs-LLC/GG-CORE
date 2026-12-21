@@ -16,7 +16,7 @@ def sha(data):
 
 
 class ZipTests(unittest.TestCase):
-    def check(self, mode):
+    def check(self, mode, checkout=None, source=None, stale=False):
         files = dict.fromkeys(gate.FILES, b"fixture")
         if mode == "packaged-scripts":
             for script in (PACKAGE / "scripts").glob("*"):
@@ -132,6 +132,10 @@ class ZipTests(unittest.TestCase):
             run["receipt_sha256"] = "0" * 64
         prov = dict(schema="gg-core-dev-package-provenance-v1", functional_run=run,
                     source=dict(build_commit="a" * 40))
+        if source is not None:
+            prov["source"] = source
+        if stale:
+            files["scripts/GgCoreChat.ps1"] = b"# obsolete operator script"
         files["PROVENANCE.json"] = json.dumps(prov).encode("utf-8-sig")
         lines = [sha(data) + "  " + name.replace("/", "\\") for name, data in files.items()]
         if mode == "duplicate":
@@ -149,15 +153,16 @@ class ZipTests(unittest.TestCase):
             files["bin\\gg-core-cli.exe"] = b"duplicate"
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "test.zip"
+            build = prov["source"]["build_commit"][:7]
+            folder = f"gg-core-qwen4-dev-{build}"
             with zipfile.ZipFile(path, "w") as archive:
                 for name, data in files.items():
-                    archive.writestr("gg-core-qwen4-dev-aaaaaaa/" + name, data)
-            if mode.startswith("extract"):
-                root = Path(tmp) / "fresh package [Qwen4]"
-                for name, data in files.items():
-                    item = root / name
-                    item.parent.mkdir(parents=True, exist_ok=True)
-                    item.write_bytes(data)
+                    archive.writestr(folder + "/" + name, data)
+            if mode.startswith("extract") or checkout is not None:
+                destination = Path(tmp) / "fresh package [Qwen4]"
+                with zipfile.ZipFile(path) as archive:
+                    archive.extractall(destination)
+                root = destination / folder
                 if mode == "extract-extra":
                     (root / "bin/unknown.dll").write_bytes(b"unexpected")
                 if mode == "extract-modified":
@@ -174,7 +179,7 @@ class ZipTests(unittest.TestCase):
                         original.symlink_to(target)
                     except OSError:
                         self.skipTest("symlinks unavailable")
-                return gate.verify(path, sha(path.read_bytes()), unpacked=root)
+                return gate.verify(path, sha(path.read_bytes()), unpacked=root, checkout=checkout)
             gate.verify(path, "0" * 64 if mode == "pin" else sha(path.read_bytes()))
 
     def test_fresh_directory(self):
