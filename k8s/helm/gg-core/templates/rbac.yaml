@@ -14,10 +14,10 @@ rules:
     resources: ["ggcoremodels"]
     verbs: ["get", "list", "watch"]
   # Canary and Blue-Green CRD access (read-only for runtime)
-  - apiGroups: ["gg-core.hearthlink.ai"]
+  - apiGroups: ["gg-core.io"]
     resources: ["ggcorecanaries", "ggcoreenvironments"]
     verbs: ["get", "list", "watch"]
-  - apiGroups: ["gg-core.hearthlink.ai"]
+  - apiGroups: ["gg-core.io"]
     resources: ["ggcorecanaries/status", "ggcoreenvironments/status"]
     verbs: ["get"]
 ---

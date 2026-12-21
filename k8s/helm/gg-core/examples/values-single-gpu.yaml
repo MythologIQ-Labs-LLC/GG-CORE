@@ -157,8 +157,6 @@ blueGreen:
 env:
   - name: RUST_LOG
     value: "info"
-  - name: VERITAS_ENV
-    value: "production"
   - name: CUDA_VISIBLE_DEVICES
     value: "0"
 

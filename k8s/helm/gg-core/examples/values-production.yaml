@@ -249,25 +249,8 @@ blueGreen:
 env:
   - name: RUST_LOG
     value: "warn"
-  - name: VERITAS_ENV
-    value: "production"
   - name: CUDA_VISIBLE_DEVICES
     value: "0,1"
-  - name: VERITAS_SECURITY_STRICT_MODE
-    value: "true"
-  - name: VERITAS_AUDIT_ENABLED
-    value: "true"
-  # Secrets from Vault
-  - name: VERITAS_ENCRYPTION_KEY
-    valueFrom:
-      secretKeyRef:
-        name: GG-CORE-secrets
-        key: encryption-key
-  - name: VERITAS_API_KEY
-    valueFrom:
-      secretKeyRef:
-        name: GG-CORE-secrets
-        key: api-key
 
 # ConfigMap data
 config:
@@ -372,14 +355,14 @@ autoscaling:
     - type: Pods
       pods:
         metric:
-          name: veritas_inference_queue_depth
+          name: core_queue_depth
         target:
           type: AverageValue
           averageValue: 5
     - type: External
       external:
         metric:
-          name: veritas_request_latency_p99
+          name: core_inference_latency_ms_p99
           selector:
             matchLabels:
               env: production
@@ -474,7 +457,7 @@ extraVolumeMounts:
   - name: dshm
     mountPath: /dev/shm
   - name: audit-logs
-    mountPath: /var/log/veritas
+    mountPath: /var/log/gg-core
 
 # Init containers
 initContainers:

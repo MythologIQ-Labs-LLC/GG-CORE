@@ -135,7 +135,7 @@ fn unique_pipe_name(label: &str) -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    format!(r"\\.\pipe\veritas-test-{}-{}-{}", label, id, ts)
+    format!(r"\\.\pipe\gg-core-test-{}-{}-{}", label, id, ts)
 }
 
 #[cfg(windows)]

@@ -58,8 +58,8 @@ authority, no external service call found in any TierSynergy artifact.
 |------|-----------|--------|
 | `docs/RECOMMENDED_MODELS.md` | TierSynergy tiers and model assignments | In-scope doc, consistent with code |
 | `SECURITY.md` | TierSynergy boundary assertions | Consistent with C.O.R.E. constraints |
-| `docs/plan-adr007-epic-execution.md` | Execution plan for #60–#68 | Lives in main branch, governs this epic |
-| `docs/BACKLOG.md` B-21 | Epic pointer | Up to date |
+| `docs/archive/governance-legacy/plans/plan-adr007-epic-execution.md` | Execution plan for #60–#68 | Lives in main branch, governs this epic |
+| `docs/archive/governance-legacy/BACKLOG.md` B-21 | Epic pointer | Up to date |
 
 ### D. Test coverage
 
@@ -143,7 +143,7 @@ integration test. Issue #64 (TierSynergy integration) should add
 ## Canonical Status Affirmation
 
 `GG-CORE/core-runtime/src/models/tier_synergy.rs` is the **canonical
-implementation** of TierSynergy within the COREFORGE stack. The ADR-007
+implementation** of TierSynergy within GG-CORE. The ADR-007
 speculative decoding epic (#60–#67) builds on top of this file. No migration
 from an external repo is required. C.O.R.E. boundary is maintained.
 

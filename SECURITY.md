@@ -39,6 +39,11 @@ Use **GitHub private vulnerability reporting** on this repository
 (Security → Report a vulnerability). Do not open a public issue for
 security reports.
 
+## Response
+
+Reports are triaged by the repository owner, MythologIQ Labs, LLC, which is
+the sole maintainer under [GOVERNANCE.md](GOVERNANCE.md).
+
 - Acknowledgement target: 7 days.
 - Coordinated disclosure: we ask for a reasonable embargo while a fix ships.
 

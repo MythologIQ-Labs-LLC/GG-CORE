@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  GG-CORE offline developer smoke, not release or CoreForge acceptance.
+  GG-CORE offline developer smoke, not release or consumer acceptance.
 .DESCRIPTION
   Tests a pre-existing authenticated local daemon with a locally staged Qwen
   GGUF fixture. Does not download, sign, start a daemon, or claim cancellation,
