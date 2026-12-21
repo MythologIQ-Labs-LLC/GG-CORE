@@ -1,4 +1,5 @@
 """Real pipe and child lifecycle checks for the streamed benchmark."""
+import os
 import subprocess
 import sys
 import unittest
@@ -11,7 +12,7 @@ import qwen4_perf as perf
 
 class StreamTimingTests(unittest.TestCase):
     def measure(self, code, sample=None):
-        run = SimpleNamespace(binary=Path(sys.executable), env=None, id="test",
+        run = SimpleNamespace(binary=Path(sys.executable), env=dict(os.environ), id="test",
                               daemon=SimpleNamespace(pid=1))
         spawn = subprocess.Popen
 
@@ -41,7 +42,10 @@ class StreamTimingTests(unittest.TestCase):
         self.assertTrue(self.proc.stdout.closed)
 
     def test_success_and_empty_output(self):
-        first, total, metrics = self.measure("print('ok')")
+        first, total, metrics, counts = self.measure(
+            "import os,sys; print('ok'); print('gg-core-stream:' + os.environ['GG_CORE_STREAM_RECEIPT']"
+            """ + ':{"prompt_tokens":5,"completion_tokens":1,"finish_reason":"length"}',file=sys.stderr)""")
+        self.assertEqual(counts, (5, 1))
         self.assertLessEqual(first, total)
         self.assertEqual(metrics, (1, 2))
         with self.assertRaisesRegex(perf.cli.JourneyError, "perf-stream-failed"):
@@ -117,10 +121,11 @@ class ConditionAndCancelTests(unittest.TestCase):
         proc = Mock()
         proc.stdout.read.return_value = b"x"
         run = Mock()
+        proc.poll.return_value = None
         states = iter([1, 1, 0])
         with patch.object(perf.subprocess, "Popen", return_value=proc), \
-                patch.object(perf, "budget", side_effect=lambda r: {"admission_slots_used": next(states)}), \
-                patch.object(perf, "stream_timing", return_value=(0.5, 1.0, None)), \
+                patch.object(perf, "budget", side_effect=lambda r, timeout: {"admission_slots_used": next(states)}), \
+                patch.object(perf, "stream_timing", return_value=(0.5, 1.0, None, (3, 1))), \
                 patch.object(perf, "process_sample", return_value=None), patch.object(perf.time, "sleep"):
             result = perf.cancel_rep(run)
         proc.kill.assert_called_once()
@@ -139,3 +144,63 @@ class ConditionAndCancelTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CancellationEvidenceTests(unittest.TestCase):
+    def simulate(self, states, exit_code=None, elapsed=0.2):
+        proc = Mock()
+        proc.poll.return_value = exit_code
+        proc.stdout.read.return_value = b"x"
+        samples = iter(states)
+        with patch.object(perf.subprocess, "Popen", return_value=proc), \
+                patch.object(perf, "budget", side_effect=lambda *a, **kw: {
+                    "admission_slots_used": next(samples)}), \
+                patch.object(perf.time, "sleep"), \
+                patch.object(perf.time, "monotonic", side_effect=[0, 0, elapsed, 31, 31]), \
+                patch.object(perf, "stream_timing", return_value=(0.1, 1, None)) as follow, \
+                patch.object(perf, "process_sample", return_value=None):
+            with self.assertRaises(perf.cli.JourneyError):
+                perf.cancel_rep(Mock())
+            follow.assert_not_called()
+            proc.stdout.close.assert_called_once()
+
+    def test_completed_before_abort(self):
+        self.simulate([1, 0], exit_code=0)
+
+    def test_no_active_request(self):
+        self.simulate([0, 0])
+
+    def test_missing_or_malformed_release(self):
+        for value in (False, 0.0, None, 1):
+            with self.subTest(value=value):
+                self.simulate([1, value, value])
+
+    def test_late_idle_sample(self):
+        self.simulate([1, 0], elapsed=31)
+
+
+class TerminalReceiptTests(unittest.TestCase):
+    def test_accept_only_tagged_complete_record(self):
+        from io import BytesIO
+        prefix = b"gg-core-stream:ours:"
+        valid = b'{"prompt_tokens":4,"completion_tokens":2,"finish_reason":"stop"}\n'
+        other = b"gg-core-stream:other:" + valid
+        self.assertEqual(perf.counts(BytesIO(other + prefix + valid), "ours", 2), (4, 2))
+        for record in (other, (prefix + valid) * 2, prefix + b"bad",
+                       prefix + valid.replace(b"stop", b"cancelled"),
+                       prefix + valid.replace(b":4", b":true"),
+                       prefix + valid.replace(b":2", b":3"),
+                       prefix + valid.replace(b":2", b":0")):
+            with self.subTest(record=record), self.assertRaises(perf.cli.JourneyError):
+                perf.counts(BytesIO(record), "ours", 2)
+
+    def test_two_streams_no_replay(self):
+        times = [(1, 3, (None, 123), (12, 11)), (2, 3, (None, 124), (600, 1))]
+        with patch.object(perf, "stream_timing", side_effect=times) as stream, \
+                patch.object(perf, "gpu_conditions"), patch.object(perf, "host_cpu_busy_pct"), \
+                patch.object(perf, "process_sample", return_value=None), \
+                patch.object(perf.cli, "invoke", side_effect=AssertionError("extra inference")):
+            row = perf.one_rep(Mock(), [])
+        self.assertEqual(stream.call_count, 2)
+        self.assertEqual(row["decode_tok_s"], 5)
+        self.assertEqual(row["prefill_tok_s"], 300)
