@@ -1,6 +1,6 @@
 # Passive OpenMP wait after stop: plan (#184 D2)
 
-**Status:** PROPOSED, NOT IMPLEMENTED. Risk L2 (runtime behaviour on the inference path). Needs the
+**Status:** PROPOSED (Revision 2), NOT IMPLEMENTED. Submitted for formal L2 plan audit. Risk L2 (runtime behaviour on the inference path). Needs the
 project's plan audit and an independent review before any source change. Grants no release,
 merge or qualification authority. D2 thresholds and the confirmed-quiet definition are unchanged.
 
@@ -45,20 +45,52 @@ threshold, so with ~108 ms intervals and two confirmation intervals, values belo
 cannot occur and ~330 ms is typical. Passive waiting is necessary but not sufficient: D2
 decode/stream also depends on the revised measurement harness.
 
-## Proposed change
+## Revision 2 (2026-12-21): response to the advisory L2 review on #184
 
-1. `core-runtime/src/main.rs`: replace `#[tokio::main]` with a synchronous `main` that, before
-   any thread or Tokio runtime exists, sets `OMP_WAIT_POLICY=PASSIVE` **only if the variable is
-   absent**, then builds the multi-threaded runtime and calls the current async body. An explicit
-   operator value (`ACTIVE` or `PASSIVE`) is respected unchanged. Setting the variable before
-   threads exist avoids the `set_var` data race.
-2. Log the effective policy once at serve startup (`openmp_wait_policy=passive|active|operator`),
-   and report it in `version --json` diagnostics or status so receipts record it.
-3. No change to thread counts, worker policy, scheduling, cancellation or memory admission.
-4. Embedders (Rust, C FFI, Python) inherit their host process environment. The default applies
-   only to the `gg-core-cli` daemon; document that embedders choose their own policy.
+Revision 1 proposed setting `OMP_WAIT_POLICY` inside `main`. The advisory review found that this
+does not establish initialisation order. That is correct, and Revision 1 is withdrawn:
+`vcomp140.dll` is a load-time import of `gg-core-cli.exe`, and `libgomp` reads its environment in
+a library constructor. Both can initialise before `main` runs, so an in-process write cannot be
+shown equivalent to a value inherited at process creation. Revision 2 makes no
+process-global environment mutation in the daemon or in any embedder.
 
-## Tests and acceptance (pre-stated)
+| Advisory finding | Revision 2 response |
+|---|---|
+| 1. Initialisation order | The policy is set only **before spawn**, by the launcher or supervisor that starts the daemon. Safe boundary: the child's environment block at `CreateProcess`/`execve`. No in-process write. |
+| 2. Daemon scope and logging | No change to `main`, command dispatch, Tokio settings, sandbox order, shutdown or exit handling. The `serve` path reads `OMP_WAIT_POLICY` once and reports a closed enum: `absent`, `passive`, `active`, `other`, or `non_unicode`, plus `origin=inherited` or `absent`. The raw value is never logged. The report comes from the serving process (startup log line and status), not from `version`. |
+| 3. Throughput ratios | The 8K 1-thread (1.049) and 16K 1-thread (1.304) results are kept and **no speed-up is claimed**. The policy comparison is separate from R6 (trace on/off). It uses paired ABBA trials, at least 5 pairs per cell, with identical fixtures and host load recorded. CPU is compared over a common fixed window after the stop (0-300 ms from the stop, summed from the rolling-v2 raw samples), not the first poll of different samplers. |
+| 4. Native proof and rollback | Required native controls are listed below. Any failed control reverts the launcher default and rebuilds from the pinned baseline. No automatic retry, inherited acceptance, signing decision or release authority. |
+
+## Proposed change (Revision 2)
+
+1. `packaging/qwen4-dev/scripts/Start-GgCore.ps1`, and the documented supervisor contract
+   (`docs/operations`): when the operator has not set `OMP_WAIT_POLICY`, the launcher sets
+   `PASSIVE` in the child environment it spawns. An explicit operator value, including an empty
+   value, is passed through unchanged. The launcher records `requested=passive origin=launcher`
+   or `origin=operator` in its own log without echoing other values.
+2. `core-runtime` serve path (L2 source change, a few lines plus tests): report the observed
+   policy enum and origin as described above. Read-only; no behaviour change.
+3. Embedders (Rust, C FFI, Python) own their process environment. Document the recommendation;
+   GG-CORE mutates nothing in a host process.
+4. Follow-up investigation, not part of this change: building ggml with its own threadpool
+   (no OpenMP, `poll = 0`) would make the policy a source-level parameter instead of
+   environment-dependent. It needs a separate plan, throughput study and D4 dependency review.
+
+## Native controls (pre-stated, per context x worker cell, on Windows and Linux)
+
+- C1 launcher default (variable absent): post-stop CPU over 0-300 ms matches explicit PASSIVE
+  within the pairwise variation of the ABBA trials, and the daemon reports `passive/inherited`.
+- C2 explicit `ACTIVE` is preserved: the daemon reports `active/inherited` and post-stop CPU matches
+  the default runtime behaviour.
+- C3 clean idle (no CPU above the 15 ms per 100 ms quiet rule over 5 s idle) and recovery
+  requests succeed after every stop.
+- C4 uncancelled throughput: median ratio vs ACTIVE within 0.97-1.03 per cell over >= 5 ABBA
+  pairs; outside that band is REVIEW, not a pass, and is never reported as a speed-up.
+- C5 non-OpenMP builds (macOS Metal, any build without the `openmp` feature) behave identically
+  with and without the variable.
+- R1-R8 unchanged; D2 thresholds and the two 100 ms confirmation windows unchanged.
+
+## Revision 1 tests and acceptance (superseded by the native controls above)
 
 - Unit: the policy resolver returns `PASSIVE` when absent and leaves `ACTIVE`/`PASSIVE`/other
   explicit values untouched; runs without mutating the test process environment.
