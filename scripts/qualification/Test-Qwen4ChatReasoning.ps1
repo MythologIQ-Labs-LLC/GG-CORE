@@ -13,10 +13,11 @@ try {
         if ($parts[0] -ne 'plan' -or $parts[1] -ne 'ready') { throw 'Split failed' }
         if ((Split-GgReasoning 'plain')[1] -ne 'plain') { throw 'Plain reply changed' }
         if ((Split-GgReasoning 'a</think><think>b')[1] -ne '') { throw 'Open think accepted' }
-        $replies = @('plan</think>ready', 'only reasoning</think>', 'fine')
+        if ((Split-GgReasoning '<think>unfinished')[1] -ne '') { throw 'Unclosed reasoning accepted' }
+        $replies = @('plan</think>ready', 'only reasoning</think>', '<think>unfinished', 'fine')
         foreach ($stream in $false, $true) {
             $script:lines = [Collections.Queue]::new()
-            foreach ($s in 'one', 'two', 'three', '/exit') { $script:lines.Enqueue($s) }
+            foreach ($s in 'one', 'two', 'three', 'four', '/exit') { $script:lines.Enqueue($s) }
             $script:calls = 0
             function Read-Host { $script:lines.Dequeue() }
             function Mock-GgCli {
@@ -29,17 +30,17 @@ try {
                 try { $raw = $reader.ReadToEnd() } finally { $reader.Dispose() }
                 if ($raw.Contains('think>')) { throw 'Think marker entered history' }
                 $history = ConvertFrom-Json -InputObject $raw
-                if ($history.Count -ne @(1, 3, 3)[$script:calls - 1]) { throw "Wrong turn count on call $script:calls" }
+                if ($history.Count -ne @(1, 3, 3, 3)[$script:calls - 1]) { throw "Wrong turn count on call $script:calls" }
                 if ($script:calls -gt 1 -and $history[1].content -ne 'ready') { throw 'Answer not kept' }
                 $out = $replies[$script:calls - 1]
-                return (@{ output = $out; completion_tokens = 4; finish_reason = 'stop' } | ConvertTo-Json -Compress)
+                return (@{ output = $out; completion_tokens = 4; finish_reason = $(if ($script:calls -eq 3) { 'length' } else { 'stop' }) } | ConvertTo-Json -Compress)
             }
             function Invoke-GgStream {
                 param($Cli, $Path)
                 return (Mock-GgCli infer --messages $Path | ConvertFrom-Json).output
             }
             if ($stream) { Invoke-GgChat 'Mock-GgCli' -Stream } else { Invoke-GgChat 'Mock-GgCli' }
-            if ($script:calls -ne 3) { throw "Chat ended early (stream=$stream)" }
+            if ($script:calls -ne 4) { throw "Chat ended early (stream=$stream)" }
         }
     } $dir
     if (@(Get-ChildItem -Force -LiteralPath $dir).Count) { throw 'Leaked message file' }
