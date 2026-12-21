@@ -78,7 +78,8 @@ fn pinned_split_files_pass_and_are_rechecked() {
     let custody = verify_companions(&first, Some(&pinned)).expect("pinned");
     assert_eq!(custody.len(), 1);
     custody.recheck().expect("unchanged");
-    std::fs::remove_file(&second).expect("remove");
+    // Keep the original alive so the replacement must have a distinct file ID.
+    std::fs::rename(&second, dir.path().join("original.gguf")).expect("move original");
     std::fs::write(&second, split_file(1, None, "per_layer_token_embd.weight")).expect("replace");
     assert!(
         custody.recheck().is_err(),
