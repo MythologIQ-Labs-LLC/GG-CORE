@@ -7,12 +7,35 @@ from collections import Counter
 from pathlib import Path
 
 
+def unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate field")
+    return obj
+
+
+def invalid_number(_):
+    raise ValueError("invalid number")
+
+
+def parse(raw):
+    return json.loads(raw, object_pairs_hook=unique, parse_constant=invalid_number)
+
+
 def samples(out, tag):
     path = Path(out) / f"memory-{tag}.jsonl"
+    return parse_samples(path.read_bytes())
+
+
+def parse_samples(raw):
     rows = []
-    for line in path.read_text(encoding="utf-8-sig").splitlines():
+    for line in raw.decode("utf-8-sig").splitlines():
         if line.strip():
-            rows.append(json.loads(line))
+            r = parse(line)
+            if (type(r["t_ms"]) is not int or type(r["private_bytes"]) is not int
+                    or r["private_bytes"] <= 0 or (rows and r["t_ms"] <= rows[-1]["t_ms"])):
+                raise ValueError("invalid memory series")
+            rows.append(r)
     return rows
 
 
@@ -40,13 +63,80 @@ def reclamation(rows, at_ms, window_ms=30000):
             "series_mib": [[r["t_ms"] - at_ms, round(r["private_bytes"] / 2**20)] for r in after[::4]]}
 
 
+def positive_bytes(value):
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        value = int(value)
+    return value if type(value) is int and value > 0 else None
+
+
 def job(rows):
-    peaks = [int(r["job_peak_bytes"]) for r in rows if r.get("job_peak_bytes")]
-    limits = {r["job_limit_bytes"] for r in rows if r.get("job_limit_bytes")}
-    peak = max(peaks) if peaks else None
-    limit = int(next(iter(limits))) if len(limits) == 1 else None
-    return {"job_found": any(r.get("job_found") for r in rows), "limit_bytes": limit, "peak_bytes": peak,
-            "peak_within_limit": None if peak is None or limit is None else peak <= limit}
+    peaks, limits = [], set()
+    found = invalid = over = False
+    for r in rows:
+        if r.get("job_found") is not True:
+            # The daemon creates its Job after preload. A later gap is material.
+            invalid |= found or bool(r.get("job_peak_bytes") or r.get("job_limit_bytes"))
+            continue
+        found = True
+        peak = positive_bytes(r.get("job_peak_bytes"))
+        limit = positive_bytes(r.get("job_limit_bytes"))
+        if peak is None or limit is None:
+            invalid = True
+            continue
+        over |= peak > limit
+        invalid |= bool(peaks and peak < peaks[-1])
+        peaks.append(peak)
+        limits.add(limit)
+    limit = next(iter(limits)) if len(limits) == 1 else None
+    complete = bool(peaks) and not invalid and limit is not None
+    return {"job_found": found, "limit_bytes": limit, "peak_bytes": max(peaks, default=None),
+            "peak_within_limit": False if over else (True if complete else None)}
+
+
+def attributed(answer, tier, measurements):
+    low, high = (measurements[t] for t in ("low", "high"))
+    for model in (low, high):
+        value = model.get("fingerprint")
+        if model.get("fingerprint_stable") is not True or not isinstance(value, str) or not value.strip():
+            return False
+    return (low["fingerprint"] != high["fingerprint"] and answer.get("ok") is True
+            and answer.get("output") == measurements[tier]["fingerprint"])
+
+
+def observed(snapshot, seen, current, target, outcome, after):
+    if not snapshot or snapshot.get("enabled") is not True or snapshot.get("current_tier") != current:
+        return None
+    last = snapshot.get("last_switch") or {}
+    at = last.get("at_unix_ms")
+    if (type(at) is int and after is not None and at > after and last in seen
+            and last.get("to_tier") == target and last.get("outcome") == outcome):
+        return at
+    return None
+
+
+def transition_checks(run, seen, measurements):
+    tamper = run["tamper"]
+    up = observed(run["upshift"], seen, "high", "high", "loaded_unverified", 0)
+    down = observed(run["downshift"], seen, "low", "low", "loaded_unverified", up)
+    rollback = observed(tamper["status"], seen, "low", "high", "rolled_back_unverified", down)
+    # A reported tier alone does not establish that the intended model served a request.
+    high_ok = bool(up) and attributed(run["high_answers"], "high", measurements)
+    low_ok = high_ok and bool(down) and attributed(run["low_answers"], "low", measurements)
+    return {"upshift_low_to_high": high_ok, "downshift_high_to_low": low_ok,
+            "tampered_target_not_adopted": low_ok and bool(rollback),
+            "low_serves_after_tamper": low_ok and bool(rollback)
+            and attributed(tamper["low_answers_after"], "low", measurements)}
+
+
+def series(rows, seen):
+    results = []
+    for i, switch in enumerate(seen):
+        start = switch["at_unix_ms"]
+        window = 30000
+        if i + 1 < len(seen):
+            window = min(window, seen[i+1]["at_unix_ms"] - start - 1)
+        results.append(dict(switch, **reclamation(rows, start, window)))
+    return results
 
 
 def requests(log):
@@ -57,27 +147,23 @@ def requests(log):
             "by_tier": dict(Counter(r["tier"] for r in log)), "errors": dict(errors)}
 
 
-def summarise_run(out, result):
+def summarise_run(out, result, rows=None):
     run = result["run"]
-    rows = samples(out, "adaptive")
+    if rows is None:
+        rows = samples(out, "adaptive")
     seen = switches(run["status_events"])
     tamper, empty = run["tamper"], run["no_resident"]
     checks = {
-        "upshift_low_to_high": bool(run["upshift"]),
-        # A downshift only counts after an observed upshift; "low" from the start is no evidence.
-        "downshift_high_to_low": bool(run["upshift"]) and bool(run["downshift"])
-        and any(x.get("to_tier") == "low" for x in seen),
-        "tampered_target_not_adopted": bool(tamper["status"]) and tamper["status"].get("current_tier") == "low",
-        "low_serves_after_tamper": tamper["low_answers_after"]["ok"],
+        **transition_checks(run, seen, result["measurements"]),
         "tamper_file_restored": tamper["restored_sha_ok"],
-        "no_resident_refuses": not empty["infer_low"]["ok"] and not empty["infer_high"]["ok"],
+        "no_resident_refuses": empty["infer_low"]["ok"] is False and empty["infer_high"]["ok"] is False,
         "job_peak_within_limit": job(rows)["peak_within_limit"],
         "graceful_stop": run["stop"]["exit"] == 0,
     }
     if not run["upshift"]:
         checks["held_reason"] = (run.get("held") or {}).get("last_decision")
     return {"checks": checks, "switches": seen, "job": job(rows),
-            "reclamation": [dict(s, **reclamation(rows, s["at_unix_ms"])) for s in seen if s.get("at_unix_ms")],
+            "reclamation": series(rows, seen),
             "requests": requests(run["requests"]),
             "tiers": {k: {x: v.get(x) for x in ("quality_bps", "p95_inference_ms", "cold_load_ms", "runtime_sha256",
                                                  "environment_sha256", "fingerprint_stable", "repeat_identical")}
