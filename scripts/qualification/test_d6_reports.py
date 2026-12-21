@@ -1,0 +1,147 @@
+"""Synthetic controls for the read-only D6 evidence checks."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import adaptive_native_report as adaptive
+import cold_switch_report as cold
+
+
+def status(tier, at, outcome="loaded_unverified", target=None):
+    return {"enabled": True, "current_tier": tier,
+            "last_switch": {"to_tier": target or tier, "at_unix_ms": at, "outcome": outcome}}
+
+
+def reply(tier):
+    return {"ok": True, "output": tier + "-private"}
+
+
+def sample(t):
+    return dict(t_ms=t, working_set_bytes=2 << 20, private_bytes=1024, job_found=True,
+                job_peak_bytes="1024", job_limit_bytes=str(4 << 30))
+
+
+class Reports(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name)
+        self.up, self.down = status("high", 5000), status("low", 10000)
+        self.rollback = status("low", 15000, "rolled_back_unverified", "high")
+        self.run = dict(upshift=self.up, downshift=self.down, high_answers=reply("high"),
+                        low_answers=reply("low"), stop={"exit": 0},
+                        status_events=[dict(status=s) for s in (self.up, self.down, self.rollback)],
+                        tamper=dict(status=self.rollback, low_answers_after=reply("low"), restored_sha_ok=True),
+                        no_resident=dict(infer_low={"ok": False}, infer_high={"ok": False}),
+                        requests=[])
+        self.models = {t: dict(fingerprint=reply(t)["output"], fingerprint_stable=True)
+                       for t in ("low", "high")}
+        (self.out / "memory-adaptive.jsonl").write_text(
+            "".join(json.dumps(sample(t))+"\n" for t in range(0, 22000, 250)), encoding="utf-8")
+
+    def report(self):
+        return adaptive.summarise_run(self.out, dict(run=self.run, measurements=self.models))
+
+    def test_ordered_recovery(self):
+        checks = self.report()["checks"]
+        self.assertTrue(checks["upshift_low_to_high"])
+        self.assertTrue(checks["downshift_high_to_low"])
+        self.assertTrue(checks["tampered_target_not_adopted"])
+        self.assertTrue(checks["low_serves_after_tamper"])
+
+    def test_stale_or_failed_rollback_is_not_recovery(self):
+        for value in (self.down, status("low", 500, "rolled_back_unverified", "high"),
+                      status("low", 15000, "rollback_failed", "high")):
+            self.run["tamper"]["status"] = value
+            self.assertFalse(self.report()["checks"]["tampered_target_not_adopted"])
+
+    def test_failed_downshift_is_not_a_transition(self):
+        self.down["last_switch"]["outcome"] = "refused"
+        self.assertFalse(self.report()["checks"]["downshift_high_to_low"])
+
+    def test_wrong_or_indistinguishable_tier(self):
+        self.run["tamper"]["low_answers_after"] = reply("high")
+        self.assertFalse(self.report()["checks"]["low_serves_after_tamper"])
+        self.models["low"]["fingerprint"] = self.models["high"]["fingerprint"]
+        self.assertFalse(self.report()["checks"]["upshift_low_to_high"])
+
+    def test_next_attempt_excluded_from_reclamation(self):
+        self.assertLess(self.report()["reclamation"][0]["series_mib"][-1][0], 5000)
+
+    def test_inconsistent_job_samples_are_unknown(self):
+        for change in (dict(job_found=False), dict(job_peak_bytes=""), dict(job_limit_bytes="0"),
+                       dict(job_peak_bytes="-1"), dict(job_peak_bytes=True)):
+            with self.subTest(change=change):
+                self.assertIsNone(adaptive.job([sample(1), dict(sample(2), **change)])["peak_within_limit"])
+
+    def test_over_limit_is_still_a_failure(self):
+        rows = [dict(sample(1), job_peak_bytes=str(5 << 30))]
+        self.assertFalse(adaptive.job(rows)["peak_within_limit"])
+
+    def test_empty_or_partial_round_trip_rejected(self):
+        for switches in ([], [{"from": "low", "to": "high"}]):
+            with self.assertRaisesRegex(ValueError, "round trip"):
+                cold.summarise(self.out, {"switches": switches})
+
+    def test_no_empty_fingerprint(self):
+        self.assertIsNone(cold.served_by("", {"low": {"short": "", "long": "ok"}}))
+
+    def recheck(self, extra=""):
+        import subprocess
+        import sys
+        receipt = self.out / "adaptive-native.json"
+        receipt.write_text(json.dumps(dict(run=self.run, measurements=self.models))[:-1]+extra+"}", encoding="utf-8")
+        before = {p: p.read_bytes() for p in self.out.iterdir()}
+        proc = subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("d6_recheck.py")), str(self.out)],
+                              capture_output=True, text=True)
+        self.assertEqual(before, {p: p.read_bytes() for p in self.out.iterdir()})
+        self.assertEqual(proc.stderr, "")
+        self.assertNotIn("private", proc.stdout)
+        result = json.loads(proc.stdout)
+        self.assertEqual(proc.returncode, int(result["screen"] != "CONSISTENT"))
+        return result["screen"]
+
+    def test_redacted_read_only_recheck(self):
+        self.run["no_resident"]["unload"] = {"exit": 0}
+        self.assertEqual(self.recheck(), "REVIEW")
+        self.run["requests"].append(dict(tier="high", ok=True, served_by_requested=True, error=None))
+        self.assertEqual(self.recheck(), "CONSISTENT")
+        self.assertEqual(self.recheck(',"run":{}'), "INVALID")
+        (self.out / "memory-adaptive.jsonl").write_bytes(b"")
+        self.assertEqual(self.recheck(), "REVIEW")
+
+    def test_malformed_samples(self):
+        for raw in (b'{"x":1,"x":2}', b'NaN', (json.dumps(sample(5))+"\n"+json.dumps(sample(4))).encode()):
+            with self.assertRaises(ValueError):
+                adaptive.parse_samples(raw)
+
+    def test_complete_cold_trip_and_failed_target_probe(self):
+        self.out.joinpath("memory-switch.jsonl").write_bytes(self.out.joinpath("memory-adaptive.jsonl").read_bytes())
+        def step(src, dst, t):
+            return {"from": src, "to": dst, "began_ms": t, "ms": 55, "exit": 0,
+                    "fields": {"phase": "loaded_unverified"}, "in_flight": reply(src),
+                    "after": {"to": reply(dst), "from": {"ok": False, "error": "unloaded"}}}
+        result = dict(switches=[step("low", "high", 5000), step("high", "low", 10000)],
+                      refs={t: {"short": reply(t)["output"], "long": t} for t in self.models},
+                      drain_refusal=dict(began_ms=15000, fields=dict(phase="refused", operation_id="x"),
+                                         low_after=reply("low"), in_flight=reply("low")),
+                      failed_target={"from": "low", "began_ms": 18000, "fields": dict(phase="rolled_back_unverified"),
+                                     "after": {"from": reply("low"), "to": {"ok": False}}},
+                      no_resident={t: dict(ok=False) for t in self.models}, models=["a"], models_after=["a"],
+                      stop=dict(exit=0), readiness=[])
+        self.assertTrue(all(cold.summarise(self.out, result)["checks"].values()))
+        result["switches"][0]["after"]["to"]["ok"] = False
+        result["no_resident"] = {}
+        checks = cold.summarise(self.out, result)["checks"]
+        self.assertFalse(checks["target_serves_after_switch"])
+        self.assertFalse(checks["no_resident_refuses"])
+
+    def test_resident_series_uses_working_set_only(self):
+        from d6_recheck import working_set
+        rows = [sample(t) for t in range(0, 22000, 250)]
+        result = working_set(rows, [5000, 10000])
+        self.assertEqual(result[0]["settled_mib"], 2)
+        self.assertLess(result[0]["series_mib"][-1][0], 5000)
+        del rows[0]["working_set_bytes"]
+        self.assertEqual(working_set(rows, [5000]), [])

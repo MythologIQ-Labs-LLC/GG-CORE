@@ -8,6 +8,8 @@ from adaptive_native_report import job, reclamation, samples
 
 
 def served_by(output, refs):
+    if not isinstance(output, str) or not output.strip():
+        return None
     hits = [t for t, r in refs.items() if output is not None and output in (r["short"], r["long"])]
     return hits[0] if len(hits) == 1 else None
 
@@ -18,8 +20,8 @@ def per_switch(s, refs, rows, next_ms=None):
     # readiness claim until a real inference proves it. This run's "after" inference is that proof.
     ok = s["exit"] == 0 and s["fields"].get("phase") == "loaded_unverified"
     return {"from": s["from"], "to": s["to"], "ok": ok, "client_ms": s["ms"], "phase": s["fields"].get("phase"),
-            "in_flight_ok": flight.get("ok"), "in_flight_served_by": served_by(flight.get("output"), refs),
-            "target_answers_as": served_by(after["to"]["output"], refs),
+            "in_flight_ok": flight.get("ok"), "in_flight_served_by": served_by(flight.get("output"), refs) if flight.get("ok") is True else None,
+            "target_answers_as": served_by(after["to"]["output"], refs) if after["to"]["ok"] is True else None,
             "source_refused": not after["from"]["ok"], "source_error": after["from"]["error"],
             # The window ends before the next switch so its load is never counted as this one's residue.
             **reclamation(rows, s["began_ms"], min(45000, (next_ms or 1 << 62) - s["began_ms"] - 500))}
@@ -46,6 +48,11 @@ def readiness_gaps(events, switches):
 
 
 def summarise(out, result):
+    steps = result["switches"]
+    order = [("low", "high"), ("high", "low")]
+    if (not steps or len(steps) % 2 or
+            any((s["from"], s["to"]) != order[i % 2] for i, s in enumerate(steps))):
+        raise ValueError("expected complete low-high-low round trips")
     rows = samples(out, "switch")
     refs, switches = result["refs"], result["switches"]
     starts = [s["began_ms"] for s in switches] + [result["drain_refusal"].get("began_ms")]
@@ -61,7 +68,7 @@ def summarise(out, result):
         and served_by(drain["in_flight"].get("output"), refs) == "low",
         "failed_target_restores_source": failed["fields"].get("phase") == "rolled_back_unverified"
         and served_by(failed["after"]["from"]["output"], refs) == "low" and not failed["after"]["to"]["ok"],
-        "no_resident_refuses": not any(v["ok"] for v in empty.values()),
+        "no_resident_refuses": set(empty) == {"low", "high"} and all(v["ok"] is False for v in empty.values()),
         "job_peak_within_limit": job(rows)["peak_within_limit"],
         "models_unchanged": result["models"] == result["models_after"],
         "graceful_stop": result["stop"]["exit"] == 0,
