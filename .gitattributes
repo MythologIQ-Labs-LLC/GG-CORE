@@ -1,1 +1,6 @@
 *.gguf filter=lfs diff=lfs merge=lfs -text
+# Qortara Logic governance files: pin LF so digests match on every host
+.qortara/** text eol=lf
+AGENTS.md text eol=lf
+CLAUDE.md text eol=lf
+GOVERNANCE.md text eol=lf

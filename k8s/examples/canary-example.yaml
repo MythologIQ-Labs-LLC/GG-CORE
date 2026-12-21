@@ -1,4 +1,4 @@
-# Example: VeritasCanary deployment
+# Example: GgCoreCanary deployment
 # This demonstrates a progressive canary rollout with metrics-based analysis
 #
 # Usage:
@@ -9,11 +9,11 @@
 # 2. Gradually shift traffic according to promotion steps
 # 3. Monitor metrics and auto-promote or rollback based on thresholds
 
-apiVersion: veritas.hearthlink.ai/v1alpha1
-kind: VeritasCanary
+apiVersion: gg-core.io/v1alpha1
+kind: GgCoreCanary
 metadata:
   name: GG-CORE-canary
-  namespace: veritas-system
+  namespace: gg-core-system
   labels:
     app.kubernetes.io/name: GG-CORE
     app.kubernetes.io/component: canary
@@ -86,11 +86,11 @@ spec:
 ---
 # Example: Manual canary with no auto-promotion
 # Use this when you want manual control over promotion
-apiVersion: veritas.hearthlink.ai/v1alpha1
-kind: VeritasCanary
+apiVersion: gg-core.io/v1alpha1
+kind: GgCoreCanary
 metadata:
   name: GG-CORE-canary-manual
-  namespace: veritas-system
+  namespace: gg-core-system
 spec:
   stableVersion: "0.5.0"
   canaryVersion: "0.6.0"

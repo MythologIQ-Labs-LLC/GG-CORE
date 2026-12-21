@@ -1,18 +1,18 @@
-# Example: VeritasEnvironment blue-green deployment
+# Example: GgCoreEnvironment blue-green deployment
 # This demonstrates atomic traffic switching between blue and green environments
 #
 # Usage:
 #   kubectl apply -f bluegreen-example.yaml
 #
 # To switch traffic:
-#   kubectl patch veritasenvironment GG-CORE-bluegreen \
+#   kubectl patch ggcoreenvironment GG-CORE-bluegreen \
 #     --type=merge -p '{"spec":{"active":"green"}}'
 
-apiVersion: veritas.hearthlink.ai/v1alpha1
-kind: VeritasEnvironment
+apiVersion: gg-core.io/v1alpha1
+kind: GgCoreEnvironment
 metadata:
   name: GG-CORE-bluegreen
-  namespace: veritas-system
+  namespace: gg-core-system
   labels:
     app.kubernetes.io/name: GG-CORE
     app.kubernetes.io/component: bluegreen
@@ -68,11 +68,11 @@ spec:
 ---
 # Example: Gradual blue-green switch
 # Use this when you want gradual traffic migration instead of instant
-apiVersion: veritas.hearthlink.ai/v1alpha1
-kind: VeritasEnvironment
+apiVersion: gg-core.io/v1alpha1
+kind: GgCoreEnvironment
 metadata:
   name: GG-CORE-bluegreen-gradual
-  namespace: veritas-system
+  namespace: gg-core-system
 spec:
   blue:
     version: "0.5.0"
@@ -115,11 +115,11 @@ spec:
 ---
 # Example: Minimal blue-green configuration
 # Use this for simple deployments with default settings
-apiVersion: veritas.hearthlink.ai/v1alpha1
-kind: VeritasEnvironment
+apiVersion: gg-core.io/v1alpha1
+kind: GgCoreEnvironment
 metadata:
   name: GG-CORE-bluegreen-minimal
-  namespace: veritas-system
+  namespace: gg-core-system
 spec:
   blue:
     version: "0.5.0"

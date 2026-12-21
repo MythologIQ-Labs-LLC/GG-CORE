@@ -7,13 +7,13 @@ metadata:
   name: {{ include "gg-core.fullname" . }}-stable
   labels:
     {{- include "gg-core.labels" . | nindent 4 }}
-    gg-core.hearthlink.ai/deployment-type: stable
+    gg-core.io/deployment-type: stable
 spec:
   replicas: {{ .Values.canary.stable.replicas | default .Values.replicaCount }}
   selector:
     matchLabels:
       {{- include "gg-core.selectorLabels" . | nindent 6 }}
-      gg-core.hearthlink.ai/deployment-type: stable
+      gg-core.io/deployment-type: stable
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -23,8 +23,8 @@ spec:
     metadata:
       labels:
         {{- include "gg-core.selectorLabels" . | nindent 8 }}
-        gg-core.hearthlink.ai/deployment-type: stable
-        gg-core.hearthlink.ai/version: {{ .Values.canary.stable.version | default .Values.image.tag | quote }}
+        gg-core.io/deployment-type: stable
+        gg-core.io/version: {{ .Values.canary.stable.version | default .Values.image.tag | quote }}
     spec:
       # No Kubernetes API credentials inside the isolated inference Pod.
       # Required even when serviceAccount.create=false or an external SA is set.
@@ -122,13 +122,13 @@ metadata:
   name: {{ include "gg-core.fullname" . }}-canary
   labels:
     {{- include "gg-core.labels" . | nindent 4 }}
-    gg-core.hearthlink.ai/deployment-type: canary
+    gg-core.io/deployment-type: canary
 spec:
   replicas: {{ .Values.canary.canary.replicas | default 1 }}
   selector:
     matchLabels:
       {{- include "gg-core.selectorLabels" . | nindent 6 }}
-      gg-core.hearthlink.ai/deployment-type: canary
+      gg-core.io/deployment-type: canary
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -138,8 +138,8 @@ spec:
     metadata:
       labels:
         {{- include "gg-core.selectorLabels" . | nindent 8 }}
-        gg-core.hearthlink.ai/deployment-type: canary
-        gg-core.hearthlink.ai/version: {{ .Values.canary.canary.version | quote }}
+        gg-core.io/deployment-type: canary
+        gg-core.io/version: {{ .Values.canary.canary.version | quote }}
     spec:
       # No Kubernetes API credentials inside the isolated inference Pod.
       # Required even when serviceAccount.create=false or an external SA is set.
@@ -237,12 +237,12 @@ metadata:
   name: {{ include "gg-core.fullname" . }}-canary
   labels:
     {{- include "gg-core.labels" . | nindent 4 }}
-    gg-core.hearthlink.ai/service-type: canary
+    gg-core.io/service-type: canary
 spec:
   type: ClusterIP
   selector:
     {{- include "gg-core.selectorLabels" . | nindent 4 }}
-    gg-core.hearthlink.ai/deployment-type: canary
+    gg-core.io/deployment-type: canary
   ports: []
 ---
 # Stable Service
@@ -252,12 +252,12 @@ metadata:
   name: {{ include "gg-core.fullname" . }}-stable
   labels:
     {{- include "gg-core.labels" . | nindent 4 }}
-    gg-core.hearthlink.ai/service-type: stable
+    gg-core.io/service-type: stable
 spec:
   type: ClusterIP
   selector:
     {{- include "gg-core.selectorLabels" . | nindent 4 }}
-    gg-core.hearthlink.ai/deployment-type: stable
+    gg-core.io/deployment-type: stable
   ports: []
 ---
 # Pod Disruption Budget for Stable
@@ -272,5 +272,5 @@ spec:
   selector:
     matchLabels:
       {{- include "gg-core.selectorLabels" . | nindent 6 }}
-      gg-core.hearthlink.ai/deployment-type: stable
+      gg-core.io/deployment-type: stable
 {{- end }}

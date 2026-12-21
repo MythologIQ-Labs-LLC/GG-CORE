@@ -2,8 +2,7 @@
 
 > **CURRENT SECURITY STATUS (2026-11-22): THE HISTORICAL AUDIT IS SUPERSEDED.**
 >
-> This February 2026 inventory was originally titled COREFORGE CORE Runtime.
-> GG-CORE is the standalone upstream runtime; CoreForge is a downstream consumer.
+> This inventory dates from February 2026.
 > Its historical `High: 0` count and claim of no high-risk findings do not
 > describe the current source or establish present-day memory safety.
 >
@@ -19,7 +18,7 @@
 > is not integrated or native-Windows qualified. The historical statistics below
 > remain an audit trail only. Do not cite them as clearance for release,
 > memory ownership, cancellation, or current security posture.
-**Project:** COREFORGE CORE Runtime
+**Project:** GG-CORE runtime
 **Version:** 1.0.0
 **Last Updated:** 2026-02-18
 **Risk Grade:** L3 (Security-Critical)
@@ -29,7 +28,7 @@
 
 ## 1. Executive Summary
 
-This document provides a comprehensive audit of all `unsafe` blocks in the COREFORGE CORE Runtime codebase. Each unsafe block is documented with its safety invariants, justification, and risk assessment.
+This document provides a comprehensive audit of all `unsafe` blocks in the GG-CORE runtime codebase. Each unsafe block is documented with its safety invariants, justification, and risk assessment.
 
 ### 1.1 Unsafe Code Statistics
 

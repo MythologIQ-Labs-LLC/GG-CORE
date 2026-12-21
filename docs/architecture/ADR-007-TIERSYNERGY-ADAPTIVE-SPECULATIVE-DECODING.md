@@ -610,4 +610,4 @@ operator-confirmed, dependency-sound sequence (each a governed cycle):
 - **B-21d** — loose ends: audit follow-ups F2/F3; add the `t1_draft_model_path_enforces_allowlist`
   security test that `docs/security/THREAT_MODEL.md` §12.2 cites but which is currently absent.
 
-Grounding for this section: `docs/research-brief-b21-adr007-scoping-2026-07-31.md` (ledger #180).
+Grounding for this section: `docs/archive/governance-legacy/research/research-brief-b21-adr007-scoping-2026-07-31.md` (ledger #180).

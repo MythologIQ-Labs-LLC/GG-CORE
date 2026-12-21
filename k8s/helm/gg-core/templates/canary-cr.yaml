@@ -1,8 +1,8 @@
 {{- if .Values.canary.enabled }}
-# GGCORECanary Custom Resource
+# GgCoreCanary Custom Resource
 # This CR is managed by the GG-CORE Canary Controller
-apiVersion: gg-core.hearthlink.ai/v1alpha1
-kind: GGCORECanary
+apiVersion: gg-core.io/v1alpha1
+kind: GgCoreCanary
 metadata:
   name: {{ include "gg-core.fullname" . }}
   labels:
