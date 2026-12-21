@@ -15,6 +15,50 @@ def row(kind="decodeCancel"):
 
 
 class D2(unittest.TestCase):
+    def rolling(self, ticks):
+        return dict(row(), sampler="rolling-v2", sampleStartUs=20000,
+                    requestedIntervalMs=10, confirmedQuietMs=21 + 11*len(ticks),
+                    samples=len(ticks), cpuIntervals=[dict(us=11000, cpuTicks=t) for t in ticks])
+
+    def test_busy_then_two_disjoint_confirmations(self):
+        r = self.rolling([200000, 200000] + [0]*20)
+        self.assertEqual(d.observe(r)[0], 263)
+        # Two overlapping 110 ms spans must not suffice.
+        with self.assertRaises(ValueError):
+            d.observe(self.rolling([0]*19))
+
+    def test_cpu_is_accumulated_over_each_whole_window(self):
+        for k in (0, 10):
+            r = self.rolling([0]*20)
+            for i in range(k, k+10):
+                r["cpuIntervals"][i]["cpuTicks"] = 15000
+            with self.assertRaises(ValueError):
+                d.observe(r)
+            r["cpuIntervals"][k]["cpuTicks"] -= 1
+            self.assertEqual(d.observe(r)[0], 241)
+
+    def test_malformed_rolling_receipts(self):
+        for fields in (dict(confirmedQuietMs=201), dict(samples=True),
+                       dict(sampleStartUs=0), dict(sampler="unknown")):
+            with self.assertRaises(ValueError):
+                d.observe(dict(self.rolling([0]*20), **fields))
+        for fields in (dict(cpuTicks=True), dict(cpuTicks=-1), dict(us=0)):
+            r = self.rolling([0]*20)
+            r["cpuIntervals"][0].update(fields)
+            with self.assertRaises(ValueError):
+                d.observe(r)
+
+    def test_short_pilot_reports_resolution_without_pass(self):
+        args = SimpleNamespace(labels=["on"], contexts=["8192", "16384"], threads=["0"], reps=1)
+        sample = dict(self.rolling([156250] + [0]*20), rep=0, tag="on-ctx8192-t0")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertFalse(d.screen([sample], args))
+        self.assertIn("min positive CPU ticks 156250", output.getvalue())
+        self.assertIn("observed max ms 252", output.getvalue())
+        with self.assertRaisesRegex(ValueError, "mixed"):
+            d.screen([sample, row()], args)
+
     def test_confirmed_not_last_busy(self):
         self.assertEqual(d.observe(row())[0], 220)
 
@@ -81,6 +125,6 @@ class D2(unittest.TestCase):
         self.assertEqual(script.count("500 * ($r % 3)"), 3)
         self.assertEqual(script.count("$reply = Read-StopFrames "), 3)
         self.assertEqual(script.count(".postTerminalRead = Probe-Late-Bytes"), 4)
-        for field in ("cpuIntervals", "sampleStartMs", "confirmedQuietMs",
+        for field in ("cpuIntervals", "sampleStartUs", "confirmedQuietMs",
                       "deadlineToQuietUpperMs", "ackMs", "terminalMs"):
             self.assertIn(field + " =", script)

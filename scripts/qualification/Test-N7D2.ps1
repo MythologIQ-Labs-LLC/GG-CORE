@@ -1,11 +1,11 @@
-# Model-free. Parse the entire file and execute only the two measurement helpers.
+# Model-free. Parse the entire file and execute only the measurement helpers.
 $ErrorActionPreference = 'Stop'
 $path = Join-Path $PSScriptRoot 'n7_packaged_stop_tail.ps1'
 $tokens = $null
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw ($errors.Message -join '; ') }
-foreach ($name in @('Read-StopFrames', 'Quiesce')) {
+foreach ($name in @('Read-StopFrames', 'Test-QuietPair', 'Quiesce')) {
     $definitions = @($ast.FindAll({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -28,13 +28,18 @@ if (-not $reply.ack -or $reply.terminalMs -le $reply.ackMs -or $reply.errorCode 
 $framesIn.Enqueue(@{ request_id = 11; type = 'cancel_response'; cancelled = $true })
 $wrong = Read-StopFrames 'fixture' 10 $timer
 if ($wrong.ack -or $wrong.frames -ne 'wrong_request') { throw 'Request identity mismatch accepted' }
-$cpuIn = [Collections.Generic.Queue[int]]::new()
-foreach ($value in @(0, 20, 21, 22)) { $cpuIn.Enqueue($value) }
-function Cpu { $cpuIn.Dequeue() }
+$window = @{ us = 100001; cpuTicks = 0 }
+$busy = @{ us = 100001; cpuTicks = 150000 }
+$short = @{ us = 99999; cpuTicks = 0 }
+if (Test-QuietPair @($window, $short)) { throw 'Short confirmation' }
+if (Test-QuietPair @($window, $busy)) { throw '15 ms counted as quiet' }
+if (-not (Test-QuietPair @($busy, $window, $window))) { throw 'Missed quiet pair' }
+function Cpu { 0 }
 $q = Quiesce $timer 0
 $record = ($q + $reply) | ConvertTo-Json -Depth 5 -Compress | ConvertFrom-Json
-if (-not $record.quiesced -or $record.samples -ne 3 -or $record.cpuIntervals.Count -ne 3 -or
-    $record.confirmedQuietMs -le $record.tailWallMs -or $record.cpuIntervals[0].cpuMs -ne 20) {
-    throw 'Confirmation did not include the two quiet intervals'
+if (-not $record.quiesced -or $record.cpuIntervals.Count -ne $record.samples -or
+    $record.confirmedQuietMs -lt (200 + $record.sampleStartUs / 1000.0) -or
+    -not (Test-QuietPair $record.cpuIntervals)) {
+    throw 'Confirmation did not include two complete quiet windows'
 }
 'PASS model-free D2 helpers only'

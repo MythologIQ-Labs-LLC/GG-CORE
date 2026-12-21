@@ -75,6 +75,26 @@ def failed_rules(text):
     return {line.split()[1] for line in text.splitlines() if line.startswith("FAIL ")}
 
 
+class ClockAlignment(unittest.TestCase):
+    def test_activity_can_precede_release_without_early_confirmation(self):
+        stages = dict(s4_unix_ms=1014.2)
+        gate.stage_offsets(dict(tailClockOriginUnixMs=1000, tailWallMs=10, confirmedQuietMs=225,
+                                quiesced=True, cpuObservationStartMs=4, cpuObservationStartUnixMs=1006), stages)
+        self.assertEqual(stages["s4_to_last_activity_ms"], -4.2)
+        self.assertEqual(stages["s4_to_quiet_ms"], 210.8)
+        self.assertEqual(stages["origin_residual_ms"], 2)
+
+    def test_no_confirmation_by_substitution_or_clamping(self):
+        stages = dict(s4_unix_ms=1250)
+        row = dict(tailClockOriginUnixMs=1000, tailWallMs=10, quiesced=True)
+        gate.stage_offsets(row, stages)
+        self.assertNotIn("s4_to_quiet_ms", stages)
+        gate.stage_offsets(dict(row, confirmedQuietMs=220, quiesced=False), stages)
+        self.assertNotIn("s4_to_quiet_ms", stages)
+        gate.stage_offsets(dict(row, confirmedQuietMs=220), stages)
+        self.assertEqual(stages["s4_to_quiet_ms"], -30)
+
+
 class Gate(unittest.TestCase):
     def assert_fails(self, rule, rows, events):
         code, text = run(rows, events)
