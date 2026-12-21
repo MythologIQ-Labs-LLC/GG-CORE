@@ -56,6 +56,8 @@ def require_text(reply, code):
     tokens = reply.get("completion_tokens")
     if not isinstance(output, str) or not output.strip() or type(tokens) is not int or tokens < 1:
         raise JourneyError(code)
+    if reply.get("finish_reason") not in ("stop", "length"):
+        raise JourneyError("incomplete-answer")
     return reply
 
 
@@ -126,15 +128,21 @@ class Run:
         # command-line limit (32,767 characters) as a --prompt argument.
         path = Path(self.env["GGQ_TEMP"]) / "long_prompt.json"
         path.write_text(json.dumps([{"role": "user", "content": text + ask}]), encoding="utf-8")
-        reply = self.ask(["--messages", str(path)], 4096 if capped else 64)
-        used = (reply.get("prompt_tokens") or 0) + (reply.get("completion_tokens") or 0)
+        limit = 4096 if capped else 64
+        reply = require_text(self.ask(["--messages", str(path)], limit), "empty-long-answer")
+        prompt = reply.get("prompt_tokens")
+        if type(prompt) is not int or prompt <= 0 or reply["completion_tokens"] > limit:
+            raise JourneyError("invalid-long-token-count")
+        used = prompt + reply["completion_tokens"]
+        if used > n_ctx:
+            raise JourneyError("long-context-overflow")
         self.r["long_prompt"] = dict({k: reply.get(k) for k in ("prompt_tokens", "completion_tokens",
                                                                  "finish_reason", "seconds")},
                                      output=reply.get("output", "")[:600], text_capped=capped,
                                      text_bytes=len(text.encode()), context_tokens_used=used)
         # Uncapped: the prompt alone fills 60% of the context. Capped by the
         # input-size limit: the prompt plus a long answer must pass 16K tokens.
-        if used < (16384 if capped else n_ctx * 0.6):
+        if (capped and used < 16384) or (not capped and prompt * 5 < n_ctx * 3):
             raise JourneyError("long-prompt-too-short")
 
     def stream(self):
