@@ -89,7 +89,9 @@ if ($Mode -eq 'error') { exit 1 }
                 continue
             }
             $answer = Read-GgStream $info 10000
-            if ($mode -in 'ok','length') {
+            if ($mode -eq 'length') {
+                if ($answer -isnot [string] -or $answer.Length -ne 0) { throw 'Truncated stream entered history' }
+            } elseif ($mode -eq 'ok') {
                 if ($answer -cne [string][char]233) { throw 'UTF-8 or control filtering failed' }
             } elseif ($null -ne $answer) { throw 'Incomplete stream accepted' }
         }

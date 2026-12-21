@@ -45,6 +45,8 @@ function Complete-GgStream {
         ($meta.completion_tokens -isnot [int] -and $meta.completion_tokens -isnot [long]) -or
         $meta.completion_tokens -lt 1 -or $meta.completion_tokens -gt 512) { return $null }
     Write-Host (" [{0}, {1} generated tokens]" -f $meta.finish_reason, $meta.completion_tokens)
+    # Empty string distinguishes displayed truncation from an interrupted stream.
+    if ($meta.finish_reason -ceq 'length') { return '' }
     return $Text
 }
 
@@ -136,6 +138,10 @@ function Send-GgStreamTurn {
     param([string]$Cli, [string]$Path)
     try { $baseline = Get-GgIdleBudget $Cli } catch { $baseline = $null }
     try { $answer = Invoke-GgStream $Cli $Path } catch { $answer = $null }
+    if ($answer -is [string] -and $answer.Length -eq 0) {
+        Write-Warning 'Token limit reached. Partial reply displayed. History unchanged.'
+        return $null
+    }
     if (-not [string]::IsNullOrWhiteSpace($answer)) { return $answer }
     Write-Warning 'Stream incomplete. History unchanged.'
     try { $idle = Wait-GgRecovery $Cli $baseline } catch { $idle = $false }
@@ -174,10 +180,13 @@ function Send-GgJsonTurn {
         Write-Warning 'No completed answer. History unchanged.'
         return $null
     }
-    if ($reply.finish_reason -eq 'length') { Write-Warning 'Answer reached the 512-token limit.' }
     $reasoning, $answer = Split-GgReasoning $reply.output
     if ($reasoning) { Write-Host ('(reasoning) ' + ($reasoning -replace $GgControlChars, '')) -ForegroundColor DarkGray }
     if ($answer) { Write-Host ('Qwen4> ' + ($answer -replace $GgControlChars, '')) }
+    if ($reply.finish_reason -eq 'length') {
+        Write-Warning 'Token limit reached. Partial reply displayed. History unchanged.'
+        return $null
+    }
     return $reply.output
 }
 
