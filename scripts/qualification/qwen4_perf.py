@@ -78,8 +78,8 @@ def tokens(run, extra, max_tokens):
     return reply["prompt_tokens"], reply["completion_tokens"]
 
 
-def budget(run):
-    out = cli.invoke(run.binary, run.env, ["status", "--json"], timeout=60)
+def budget(run, timeout=60):
+    out = cli.invoke(run.binary, run.env, ["status", "--json"], timeout=timeout)
     r = json.loads(out.stdout)["resources"] if out.returncode == 0 else {}
     return {k: r.get(k) for k in ("memory_limit_bytes", "memory_utilization_percent",
                                   "admission_slots_used", "admission_slots_limit")}
@@ -138,18 +138,24 @@ def cancel_rep(run):
         if not proc.stdout.read(1):
             raise cli.JourneyError("perf-cancel-no-output")
         time.sleep(1)
+        active = budget(run, timeout=5).get("admission_slots_used")
+        if type(active) is not int or active != 1 or proc.poll() is not None:
+            raise cli.JourneyError("perf-cancel-not-active")
     finally:
         timer.cancel()
+        start = time.monotonic()
         proc.kill()
         proc.wait(timeout=60)
         proc.stdout.close()
-    start = time.monotonic()
-    free = None
-    while time.monotonic() - start < 30:
-        if budget(run).get("admission_slots_used") == 0:
-            free = round(time.monotonic() - start, 3)
+    while (remaining := 30 - (time.monotonic() - start)) > 0:
+        used = budget(run, timeout=remaining).get("admission_slots_used")
+        elapsed = time.monotonic() - start
+        if type(used) is int and used == 0 and elapsed <= 30:
+            free = round(elapsed, 3)
             break
         time.sleep(0.05)
+    else:
+        raise cli.JourneyError("perf-cancel-release-unconfirmed")
     ttft, _, _ = stream_timing(run, ["--prompt", "Say ready."], 8)
     return {"slot_free_s": free, "next_ttft_s": round(ttft, 3),
             "after_cancel": process_metrics(None, process_sample(run.daemon.pid))}
@@ -203,7 +209,9 @@ def main(argv=None):
                 TypeError, ArithmeticError) as exc:
             result["runner_error"] = type(exc).__name__
             if isinstance(exc, cli.JourneyError) and str(exc) in ("perf-stream-timeout", "perf-stream-failed",
-                                                        "perf-json-failed", "perf-cancel-no-output"):
+                                                        "perf-json-failed", "perf-cancel-no-output",
+                                                        "perf-cancel-not-active", "perf-cancel-release-unconfirmed",
+                                                        "command-timeout-status"):
                 result["runner_error"] = str(exc)
         finally:
             json.dump(result, output, indent=2, allow_nan=False)

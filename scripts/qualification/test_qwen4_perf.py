@@ -117,9 +117,10 @@ class ConditionAndCancelTests(unittest.TestCase):
         proc = Mock()
         proc.stdout.read.return_value = b"x"
         run = Mock()
+        proc.poll.return_value = None
         states = iter([1, 1, 0])
         with patch.object(perf.subprocess, "Popen", return_value=proc), \
-                patch.object(perf, "budget", side_effect=lambda r: {"admission_slots_used": next(states)}), \
+                patch.object(perf, "budget", side_effect=lambda r, timeout: {"admission_slots_used": next(states)}), \
                 patch.object(perf, "stream_timing", return_value=(0.5, 1.0, None)), \
                 patch.object(perf, "process_sample", return_value=None), patch.object(perf.time, "sleep"):
             result = perf.cancel_rep(run)
@@ -139,3 +140,36 @@ class ConditionAndCancelTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CancellationEvidenceTests(unittest.TestCase):
+    def simulate(self, states, exit_code=None, elapsed=0.2):
+        proc = Mock()
+        proc.poll.return_value = exit_code
+        proc.stdout.read.return_value = b"x"
+        samples = iter(states)
+        with patch.object(perf.subprocess, "Popen", return_value=proc), \
+                patch.object(perf, "budget", side_effect=lambda *a, **kw: {
+                    "admission_slots_used": next(samples)}), \
+                patch.object(perf.time, "sleep"), \
+                patch.object(perf.time, "monotonic", side_effect=[0, 0, elapsed, 31, 31]), \
+                patch.object(perf, "stream_timing", return_value=(0.1, 1, None)) as follow, \
+                patch.object(perf, "process_sample", return_value=None):
+            with self.assertRaises(perf.cli.JourneyError):
+                perf.cancel_rep(Mock())
+            follow.assert_not_called()
+            proc.stdout.close.assert_called_once()
+
+    def test_completed_before_abort(self):
+        self.simulate([1, 0], exit_code=0)
+
+    def test_no_active_request(self):
+        self.simulate([0, 0])
+
+    def test_missing_or_malformed_release(self):
+        for value in (False, 0.0, None, 1):
+            with self.subTest(value=value):
+                self.simulate([1, value, value])
+
+    def test_late_idle_sample(self):
+        self.simulate([1, 0], elapsed=31)
