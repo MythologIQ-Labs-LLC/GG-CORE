@@ -144,6 +144,18 @@ function Send-GgStreamTurn {
     return $null
 }
 
+# Qwen4 sometimes reasons even with reasoning off and closes it with a literal </think>.
+# The template refuses think markers inside history, so only the answer after the last
+# marker is kept. Returns @(reasoning, answer); the answer is '' when none follows.
+function Split-GgReasoning {
+    param([string]$Text)
+    $at = $Text.LastIndexOf('</think>')
+    if ($at -lt 0) { return @('', $Text) }
+    $answer = $Text.Substring($at + 8).Trim()
+    if ($answer.Contains('<think>')) { $answer = '' }
+    return @($Text.Substring(0, $at).Trim(), $answer)
+}
+
 # One ordinary turn. Returns the printed answer, or $null with a warning.
 function Send-GgJsonTurn {
     param([string]$Cli, [string]$Path)
@@ -159,7 +171,9 @@ function Send-GgJsonTurn {
         return $null
     }
     if ($reply.finish_reason -eq 'length') { Write-Warning 'Answer reached the 512-token limit.' }
-    Write-Host ('Qwen4> ' + ($reply.output -replace $GgControlChars, ''))
+    $reasoning, $answer = Split-GgReasoning $reply.output
+    if ($reasoning) { Write-Host ('(reasoning) ' + ($reasoning -replace $GgControlChars, '')) -ForegroundColor DarkGray }
+    if ($answer) { Write-Host ('Qwen4> ' + ($answer -replace $GgControlChars, '')) }
     return $reply.output
 }
 
@@ -206,8 +220,9 @@ function Invoke-GgChat {
         $turns = $history + @(@{ role = 'user'; content = $line })
         $answer = Send-GgTurn $Cli $turns -Stream:$Stream
         # Only a completed answer enters history; failures leave it unchanged.
-        if (-not [string]::IsNullOrWhiteSpace($answer)) {
-            $history = $turns + @(@{ role = 'assistant'; content = $answer })
-        }
+        if ([string]::IsNullOrWhiteSpace($answer)) { continue }
+        $answer = (Split-GgReasoning $answer)[1]
+        if ($answer) { $history = $turns + @(@{ role = 'assistant'; content = $answer }) }
+        else { Write-Warning 'The reply held only reasoning, no answer. History unchanged.' }
     }
 }
