@@ -10,6 +10,15 @@ $oldEncoding = [Console]::OutputEncoding
 try {
     $ErrorActionPreference = 'Stop'
     if (-not [IO.File]::Exists($cli)) { throw 'Package CLI missing. Verify the package.' }
+    if ($args.Count -in 2, 3 -and $args[0] -eq 'ready' -and $args[1] -eq '--wait') {
+        $limit = 600
+        if ($args.Count -eq 3 -and -not [int]::TryParse([string]$args[2], [ref]$limit)) {
+            throw 'Usage: gg.ps1 ready --wait [seconds]'
+        }
+        if ($limit -le 0) { throw 'Wait seconds must be positive.' }
+        $ErrorActionPreference = 'Continue'
+        if (Wait-GgReady $cli $limit -InitializeClient) { exit 0 } else { exit 1 }
+    }
     if (-not [IO.File]::Exists($TokenFile)) { throw 'Start-GgCore.ps1 must initialize the daemon first.' }
     Set-GgClientEnv
     $ErrorActionPreference = 'Continue'
@@ -18,18 +27,11 @@ try {
         Invoke-GgChat $cli -Stream
         exit 0
     }
-    if ($args.Count -in 2, 3 -and $args[0] -eq 'ready' -and $args[1] -eq '--wait') {
-        $limit = 600
-        if ($args.Count -eq 3 -and -not [int]::TryParse([string]$args[2], [ref]$limit)) {
-            throw 'Usage: gg.ps1 ready --wait [seconds]'
-        }
-        if (Wait-GgReady $cli $limit) { exit 0 } else { exit 1 }
-    }
     if ($args.Count -eq 1 -and $args[0] -in 'chat','ready') {
         [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
         if ($args[0] -eq 'chat') { Invoke-GgChat $cli; exit 0 }
         if (Test-GgReady $cli) { Write-Host 'Qwen4 ready'; exit 0 }
-        if (Test-GgLauncherActive) { Write-Warning 'Qwen4 is still loading. Run .\scripts\gg.ps1 ready --wait to wait for it.' }
+        if (Test-GgLauncherActive) { Write-Warning 'Launcher active, Qwen4 not ready. Check gg.ps1 models list. If unloaded, restart the launcher. During startup use gg.ps1 ready --wait.' }
         else { Write-Warning 'No daemon is running. Start it in another window: .\scripts\Start-GgCore.ps1 -LogFile .\daemon.log' }
         exit 1
     }

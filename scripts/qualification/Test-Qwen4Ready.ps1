@@ -19,8 +19,15 @@ try {
     $module = Import-Module (Join-Path $root 'scripts\GgCoreDev.psm1') -Force -PassThru
     Initialize-GgToken
     & $module {
+        function Test-GgLauncherActive { return $true }
         function Test-GgReady { Start-Sleep -Milliseconds 1100; return $true }
         if (Wait-GgReady 'mock' 1) { throw 'Late readiness accepted' }
+    }
+    & $module {
+        $script:checks = 0
+        function Test-GgLauncherActive { $script:checks++; return ($script:checks -gt 1) }
+        function Test-GgReady { return ($script:checks -gt 1) }
+        if (-not (Wait-GgReady 'mock' 3)) { throw 'Missed delayed launcher' }
     }
     Remove-Module -ModuleInfo $module
 
@@ -31,14 +38,14 @@ try {
     if ($r.code -ne 1 -or $r.text -notmatch 'No daemon is running' -or $clock.Elapsed.TotalSeconds -gt 20) {
         throw "ready --wait without daemon: $($r.text)"
     }
-    # A held launcher mutex means a daemon is starting: report loading, then time out.
+    # A held mutex proves launcher activity only.
     $guard = [Threading.Mutex]::new($false, 'Local\GG-Core-Qwen4-Dev-Serve')
     $held = $guard.WaitOne(0)
     if (-not $held) { throw 'Another package launcher is running; stop it before this test.' }
     $r = Invoke-Gg @('ready')
-    if ($r.code -ne 1 -or $r.text -notmatch 'still loading') { throw "ready while loading: $($r.text)" }
+    if ($r.code -ne 1 -or $r.text -notmatch 'Launcher active, Qwen4 not ready') { throw "ready while loading: $($r.text)" }
     $r = Invoke-Gg @('ready', '--wait', '3')
-    if ($r.code -ne 1 -or $r.text -notmatch 'Loading Qwen4' -or $r.text -notmatch 'Not ready after 3 s') {
+    if ($r.code -ne 1 -or $r.text -notmatch 'Waiting for Qwen4' -or $r.text -notmatch 'Not ready after 3 s') {
         throw "ready --wait while loading: $($r.text)"
     }
     $r = Invoke-Gg @('ready', '--wait', 'soon')
