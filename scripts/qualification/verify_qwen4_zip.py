@@ -43,6 +43,14 @@ def unique(pairs):
 
 
 def check_recovery(receipt):
+    require("shutdown_error" not in receipt and "runner_error" not in receipt,
+            "development run recorded an error")
+    # These are the next ordinary requests, not the cancelled or refused request.
+    for key in ("after_cancel", "after_refusal", "after_restart"):
+        reply = receipt.get(key)
+        require(isinstance(reply, dict) and type(reply.get("completion_tokens")) is int
+                and reply["completion_tokens"] > 0 and reply.get("finish_reason") in ("stop", "length"),
+                f"missing or incomplete recovery inference: {key}")
     stops = receipt.get("shutdowns")
     require(isinstance(stops, list) and len(stops) == 2 and all(
         isinstance(s, dict) and s.get("forced_kill") is False

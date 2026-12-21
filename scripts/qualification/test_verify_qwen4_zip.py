@@ -33,6 +33,22 @@ class ZipTests(unittest.TestCase):
                        unload_exit=0, listed_after_unload=[],
                        daemon_gpu_mib=dict(loaded=3146, after_unload=250),
                        gpu_held_after_unload_mib=1859, memory={"before_serve": {"gpu_used_mib": 600}})
+        for key in ("after_cancel", "after_refusal", "after_restart"):
+            receipt[key] = dict(completion_tokens=3, finish_reason="stop")
+        if mode == "valid":
+            receipt["after_restart"].update(completion_tokens=16, finish_reason="length")
+        if mode == "missing-recovery":
+            del receipt["after_cancel"]
+        if mode == "empty-recovery":
+            receipt["after_restart"]["completion_tokens"] = 0
+        if mode == "boolean-count":
+            receipt["after_refusal"]["completion_tokens"] = True
+        if mode == "aborted-recovery":
+            receipt["after_cancel"]["finish_reason"] = "cancelled"
+        if mode == "runner-error":
+            receipt["runner_error"] = "ValueError"
+        if mode == "shutdown-error":
+            receipt["shutdown_error"] = "TimeoutExpired"
         if mode == "forced":
             receipt["shutdowns"][0]["forced_kill"] = True
         if mode == "missing-stop":
@@ -141,6 +157,12 @@ class ZipTests(unittest.TestCase):
         script = PACKAGE / "scripts/Test-Package.ps1"
         body = script.read_text().split("$required = @(", 1)[1].split(")", 1)[0]
         self.assertCountEqual([line.strip().strip("'") for line in body.splitlines() if line.strip()], gate.FILES)
+
+    def test_recovery_requires_completed_followup(self):
+        for mode in ("missing-recovery", "empty-recovery", "boolean-count",
+                     "aborted-recovery", "shutdown-error", "runner-error"):
+            with self.subTest(mode=mode), self.assertRaises(ValueError):
+                self.check(mode)
 
     def test_contradictory_evidence(self):
         for mode in "forced missing-stop exit registered held blind fallback-held".split():
