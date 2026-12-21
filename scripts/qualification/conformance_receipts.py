@@ -160,15 +160,41 @@ def report(manifest, submitted, source_sha):
     }
 
 
+def platform_matrix(manifest):
+    """Expand the bundled inventory for #112. Platform coverage alone cannot
+    attest OS version, architecture, accelerator, ABI or the #160 model cells.
+    """
+    rows = []
+    platforms = ("windows", "linux", "macos")
+    for case in validate_manifest(manifest).values():
+        if case["platform"] != "any":
+            rows.append(case)
+            continue
+        for platform in platforms:
+            rows.append(dict(case, id=case["id"] + "_" + platform, platform=platform))
+    for platform in platforms:
+        for interface in ("embedded_rust", "ipc"):
+            rows.append(dict(id=interface + "_external_installed_" + platform,
+                             platform=platform, interface=interface, tier="installed",
+                             features=[], model_required=False))
+    expanded = dict(manifest, cases=rows)
+    validate_manifest(expanded)
+    return expanded
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, default=Path(__file__).with_name("conformance_inventory.json"))
+    parser.add_argument("--platform-matrix", action="store_true",
+                        help="expand generic cases by OS and require installed Rust and IPC cases")
     parser.add_argument("--evidence", type=Path, help="JSON list of caller-provided evidence assertions")
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--fail-on-incomplete", action="store_true")
     args = parser.parse_args(argv)
     try:
         manifest = read_json(args.manifest)
+        if args.platform_matrix:
+            manifest = platform_matrix(manifest)
         evidence = read_json(args.evidence) if args.evidence else []
         output = report(manifest, evidence, args.source_sha)
     except (ValueError, OSError, RecursionError) as exc:

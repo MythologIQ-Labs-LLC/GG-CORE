@@ -26,6 +26,35 @@ def assertion(case, status="PASS", **kwargs):
 
 
 class ConformanceReceiptTests(unittest.TestCase):
+    def test_v1_platform_inventory(self):
+        expanded = mod.platform_matrix(MANIFEST)
+        cases = mod.validate_manifest(expanded)
+        self.assertFalse(any(r["platform"] == "any" for r in cases.values()))
+        for os_name in ("windows", "linux", "macos"):
+            installed = {r["interface"] for r in cases.values()
+                         if r["platform"] == os_name and r["tier"] == "installed"}
+            self.assertEqual(installed, {"embedded_rust", "ffi", "python", "cli", "ipc"})
+        self.assertIn("rust_external_v1", mod.validate_manifest(MANIFEST))
+        row = assertion(cases["rust_external_v1_windows"], evidence_ref="synthetic")
+        result = mod.report(expanded, [row], SOURCE)
+        states = {r["id"]: r["status"] for r in result["cases"]}
+        self.assertEqual(states["rust_external_v1_windows"], "RECORDED_PASS")
+        self.assertEqual(states["rust_external_v1_linux"], "NOT_RUN")
+        self.assertEqual(states["rust_external_v1_macos"], "NOT_RUN")
+        with self.assertRaisesRegex(ValueError, "wrong platform"):
+            mod.report(expanded, [dict(row, platform="linux")], SOURCE)
+        with self.assertRaisesRegex(ValueError, "unknown case"):
+            mod.report(expanded, [dict(row, id="rust_external_v1")], SOURCE)
+
+    def test_v1_matrix_cli(self):
+        args = [sys.executable, "-I", str(PATH), "--source-sha", SOURCE,
+                "--platform-matrix", "--fail-on-incomplete"]
+        run = subprocess.run(args, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        report = json.loads(run.stdout)
+        self.assertEqual(report["status"], "HOLD")
+        self.assertEqual(report["counts"]["NOT_RUN"], len(report["cases"]))
+
     def test_inventory_has_no_implicit_pass_or_duplicate(self):
         cases = mod.validate_manifest(MANIFEST)
         self.assertGreaterEqual(len(cases), 7)
