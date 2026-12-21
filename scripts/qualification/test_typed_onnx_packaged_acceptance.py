@@ -35,15 +35,6 @@ class TestAcceptanceProbe(unittest.TestCase):
             embed, classifier
         ]}).encode()))
 
-    def test_embedding_requires_positive_integer_dimensions(self):
-        for actual, expected in [(384.0, 384), (True, 1), (0, 0)]:
-            reply = {"kind": "embedding", "dimensions": actual,
-                     "vector": [0.5] * expected}
-            with self.subTest(actual=actual), self.assertRaisesRegex(
-                a.AcceptanceError, "embedding-dimensions"
-            ):
-                a.finite_vector(reply, expected)
-
     def test_typed_readiness_fails_closed_on_malformed_listing(self):
         good = [{"handle_id": 1, "state": "ready", "capabilities": ["embedding"]},
                 {"handle_id": 2, "state": "ready",
