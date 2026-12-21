@@ -90,6 +90,16 @@ GPU (CUDA, Metal, multi-GPU), model hot-swap and adaptive speculative decoding e
 - `docs/ARCHITECTURE_PLAN.md` - Workspace interface contract
 - `docs/REPO_HYGIENE_AUDIT.md` - What was archived or removed, and why
 
+## Windows code signing
+
+GG-CORE is in the MythologIQ Labs Windows code-signing scope. Follow the canonical standard, `MythologIQ-Labs-LLC/Myth-Tech-Forge` at `docs/WINDOWS_CODE_SIGNING_STANDARD.md`; don't improvise a different signing path.
+
+- Sign **release builds** (a release tag or a manual release): `gg-core-cli.exe`, `gg_core.dll` and any GG-CORE installer (inner binaries first, then the installer). Leave bundled third-party DLLs, such as the MSVC runtime and NVIDIA CUDA runtime, with their vendor signatures. PR and CI builds are never signed.
+- Service: Azure Artifact Signing, endpoint `https://eus.codesigning.azure.net/`, account `MythologIQ-Labs-Signing`, certificate profile `mythologiq-labs-public-release`. Publisher: `MythologIQ Labs, LLC`. Always timestamp.
+- Never call a binary or release signed until `signtool verify /pa` passes and the signer is `MythologIQ Labs, LLC`. Record that output, with pre- and post-signing hashes, in the evidence.
+- Only the owner account can sign, locally. Do not add CI signing or touch `.github/workflows` for it. Do not create service principals, secrets, role assignments or federated credentials for signing without owner approval, and never commit credentials.
+- Owner-approved development exception (2026-12-17, [#289](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/289)): VM-built GPU qualification test executables, the standalone llama.cpp reference binaries and the candidate `gg-core-cli.exe` for local #289 development packages may be signed locally by the owner so Smart App Control runs them. They are never published. A development signature is not a release and not official qualification evidence; see [Myth-Tech-Forge#511](https://github.com/MythologIQ-Labs-LLC/Myth-Tech-Forge/pull/511).
+
 <!-- BEGIN QORTARA GOVERNANCE: managed by qortara repository init -->
 ## Qortara governance for Claude
 
