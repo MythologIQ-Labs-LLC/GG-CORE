@@ -14,3 +14,15 @@ Choose fresh external storage for both target directories and four logs. The dri
 For a dedicated experimental binary only, set GG_CORE_GLIMMER_SWA=reduced **before compilation** with a separate target directory. Unset or full builds retain native defaults. A reduced build refuses incompatible context shapes. The shape check is not an artifact identity check. Only run against the pinned model. Keep full admission estimates and prefix reuse off. Discard the experimental build after evaluation.
 
 Before considering rollout, verify real chat templates and stop IDs, cancellation and cold restart, refill, 16K and 32K, peak private bytes and GPU placement, and compare matched full-cache outputs. Any mismatch blocks rollout. No release or default change.
+
+## Status and development evidence
+
+CPU development evidence (DEV-CPU, not qualification) is in [GLIMMER_SWA_335_CPU_DEV_EVIDENCE.md](../../docs/integration/GLIMMER_SWA_335_CPU_DEV_EVIDENCE.md):
+- At `df94208`, both builds matched 112/112 greedy IDs with the expected 8192/8192 and 8192/2560 cache cells.
+- Native KV drops by 214.5 MiB per 8K context; resident private memory drops by 207–216 MiB.
+
+Glimmer compatibility fixes (`f2d044b`, `muse-glimmer` only):
+- `<|eom|>` stays visible, so Meta's response parser separates `to=self` reasoning from the `to=user` answer.
+- A BOS written by the official template is collapsed to one.
+
+Ignored dev probes `glimmer_swa_vocab`, `glimmer_swa_measure` and `glimmer_swa_functional` are described in the evidence record, as are the reference checks in `glimmer_reference.py`. Run one model process at a time. Never publish the functional probe's private transcripts.
