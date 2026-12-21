@@ -34,6 +34,7 @@ pub mod status_format;
 mod stream_receipt;
 pub mod structured_cmd;
 pub mod typed_cmd;
+mod typed_reply_shape;
 pub mod verify_cmd;
 
 pub use health::{run_health, run_liveness, run_readiness};
