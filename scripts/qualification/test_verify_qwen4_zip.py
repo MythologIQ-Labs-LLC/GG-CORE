@@ -36,6 +36,22 @@ class ZipTests(unittest.TestCase):
         receipt.update(stream=dict(exit=0, bytes=12),
                        daemon_env={"GG_CORE_MAX_CONCURRENT": "1"},
                        status=dict(resources=dict(admission_slots_used=0, admission_slots_limit=1)))
+        receipt["greedy"] = dict(outputs=["same", "same"])
+        receipt["multi_turn"] = dict(output="Teal.", completion_tokens=2, finish_reason="stop")
+        if mode == "different":
+            receipt["greedy"]["outputs"][1] = "other"
+        if mode == "blank":
+            receipt["greedy"]["outputs"] = [" ", " "]
+        if mode == "single":
+            receipt["greedy"]["outputs"].pop()
+        if mode == "lost-history":
+            receipt["multi_turn"]["output"] = "Blue."
+        if mode == "missing-turn":
+            del receipt["multi_turn"]
+        if mode == "cancelled-turn":
+            receipt["multi_turn"]["finish_reason"] = "cancelled"
+        if mode == "zero-turn":
+            receipt["multi_turn"]["completion_tokens"] = 0
         if mode == "absent-stream":
             del receipt["stream"]
         if mode == "empty-stream":
@@ -180,6 +196,12 @@ class ZipTests(unittest.TestCase):
     def test_recovery_requires_completed_followup(self):
         for mode in ("missing-recovery", "empty-recovery", "boolean-count",
                      "aborted-recovery", "shutdown-error", "runner-error"):
+            with self.subTest(mode=mode), self.assertRaises(ValueError):
+                self.check(mode)
+
+    def test_conversation_evidence(self):
+        for mode in ("different", "blank", "single", "lost-history", "missing-turn",
+                     "cancelled-turn", "zero-turn"):
             with self.subTest(mode=mode), self.assertRaises(ValueError):
                 self.check(mode)
 

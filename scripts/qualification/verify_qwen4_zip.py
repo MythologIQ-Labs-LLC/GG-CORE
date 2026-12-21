@@ -43,6 +43,19 @@ def unique(pairs):
     return result
 
 
+def check_conversation(receipt):
+    """Mirror the v2 journey's repeated greedy reply and favourite-colour fixture."""
+    greedy = receipt.get("greedy")
+    outputs = greedy.get("outputs") if isinstance(greedy, dict) else None
+    require(isinstance(outputs, list) and len(outputs) == 2 and isinstance(outputs[0], str)
+            and outputs[0].strip() and outputs[0] == outputs[1], "unconfirmed greedy repeat")
+    turn = receipt.get("multi_turn")
+    require(isinstance(turn, dict) and isinstance(turn.get("output"), str)
+            and "teal" in turn["output"].lower() and type(turn.get("completion_tokens")) is int
+            and 0 < turn["completion_tokens"] <= 64 and turn.get("finish_reason") in ("stop", "length"),
+            "unconfirmed multi-turn recovery of favourite colour")
+
+
 def check_stream_and_idle(receipt):
     """Mirror the signed journey's stream and post-recovery status observations."""
     stream = receipt.get("stream")
@@ -190,6 +203,7 @@ def verify(path, expected, unpacked=None, checkout=None):
                     and receipt["gpu_reclamation"].get("failures") == [], "GPU reclamation unconfirmed")
             check_recovery(receipt)
             check_stream_and_idle(receipt)
+            check_conversation(receipt)
             build = prov["source"]["build_commit"]
             require(re.fullmatch("[0-9a-f]{40}", build) and root.endswith(build[:7]), "build identity")
             require(prov["schema"] == "gg-core-dev-package-provenance-v1", "provenance schema")
