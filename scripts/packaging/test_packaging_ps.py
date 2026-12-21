@@ -23,8 +23,8 @@ class PowerShellPackagingTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.prefix, self.data = self.tmp / "pf", self.tmp / "data"
 
-    def build(self, version, label="dev", features=("gguf",), out="out"):
-        rel, vjson = s.make_release(self.tmp / "rel" / out, version, features)
+    def build(self, version, label="dev", features=("gguf",), out="out", commit=s.COMMIT):
+        rel, vjson = s.make_release(self.tmp / "rel" / out, version, features, commit)
         res = s.run_ps("build-release-package.ps1", "-ReleaseDir", rel, "-OutDir", self.tmp / out,
                        "-Label", label, "-VersionJson", vjson, "-SourceDateEpoch", "1700000000")
         return res, s.package_dir(self.tmp / out, version)
@@ -58,6 +58,14 @@ class PowerShellPackagingTests(unittest.TestCase):
         first, second = self.built("1.0.0", out="a"), self.built("1.0.0", out="b")
         archive = first.name + ".tar.gz"
         self.assertEqual(s.sha256(first.parent / archive), s.sha256(second.parent / archive))
+
+    def test_release_requires_full_source_commit(self):
+        for length in (7, 39, 41):
+            with self.subTest(length=length):
+                res, pkg = self.build("1.0.0", label="release", commit="a" * length,
+                                      out=f"short-{length}")
+                self.assert_refused(res, "commit")
+                self.assertFalse(pkg.exists())
 
     def test_release_label_refusals(self):
         res, pkg = self.build("1.0.0", label="release", features=("ffi",), out="nogguf")

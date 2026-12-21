@@ -61,7 +61,7 @@ scripts/packaging/build-release-package.sh \
   -OutDir dist -Label release -SourceDateEpoch <commit-unix-time>
 ```
 
-A `release` label requires the `gguf` feature and a real commit hash. On
+A `release` label requires the `gguf` feature and the full 40-character lowercase Git commit hash. On
 Windows it also requires the verified app-local runtime
 (`scripts/verify-windows-msvc-runtime.ps1`) and a valid Authenticode
 signature with signer `MythologIQ Labs, LLC` on `gg-core-cli.exe` and
