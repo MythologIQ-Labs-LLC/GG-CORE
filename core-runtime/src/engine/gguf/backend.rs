@@ -6,6 +6,15 @@
 
 #[path = "glimmer_swa.rs"]
 mod glimmer_swa;
+#[cfg(test)]
+#[path = "glimmer_swa_functional.rs"]
+mod glimmer_swa_functional;
+#[cfg(test)]
+#[path = "glimmer_swa_measure.rs"]
+mod glimmer_swa_measure;
+#[cfg(test)]
+#[path = "glimmer_swa_vocab.rs"]
+mod glimmer_swa_vocab;
 
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
@@ -99,13 +108,19 @@ impl LlamaBackendInner {
 
     /// Tokenize a prompt string (adds BOS; parses special tokens, matching
     /// the pre-0.1.158 `str_to_token(_, AddBos::Always)` behavior).
+    /// Muse Glimmer collapses a template-written duplicate BOS (#335).
     pub fn tokenize(&self, text: &str) -> Result<Vec<LlamaToken>, InferenceError> {
-        Ok(self.model.vocab().tokenize(text.as_bytes(), true, true))
+        let mut ids = self.model.vocab().tokenize(text.as_bytes(), true, true);
+        let arch = super::glimmer_tokens::arch(&self.model);
+        super::glimmer_tokens::collapse_leading_bos(&arch, self.model.vocab().bos(), &mut ids);
+        Ok(ids)
     }
 
     /// Convert token IDs back to a string (`detokenize.rs`).
     pub fn detokenize(&self, tokens: &[LlamaToken]) -> Result<String, InferenceError> {
-        Ok(super::detokenize::text(&self.model.vocab(), tokens))
+        let arch = super::glimmer_tokens::arch(&self.model);
+        let reveal = super::detokenize::Reveal::for_arch(&arch);
+        Ok(super::detokenize::text(&self.model.vocab(), tokens, reveal))
     }
 
     /// Plain prompt prefill on the deterministic schedule, stop or no stop

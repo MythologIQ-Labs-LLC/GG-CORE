@@ -26,6 +26,8 @@ mod generator_speculative;
 #[cfg(all(feature = "gguf", feature = "advanced"))]
 mod generator_speculative_run;
 #[cfg(feature = "gguf")]
+mod glimmer_tokens;
+#[cfg(feature = "gguf")]
 mod offload;
 mod offload_moe_policy;
 pub(crate) mod offload_projection;
