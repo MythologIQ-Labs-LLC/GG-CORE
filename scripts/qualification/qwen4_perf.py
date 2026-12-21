@@ -3,21 +3,21 @@
 
 Starts one daemon, then for each repetition measures, with greedy sampling:
 time to first output and decode rate for a short prompt, and prefill time
-for a long prompt (one output token). Token counts come from an identical
-`--json` request (greedy output is repeatable). Samples daemon CPU, working
-set, threads, GPU memory and the admission budget. Reports every repetition
-and the median. Not qualification evidence.
+for a long prompt (one output token). Counts come from that stream's tagged
+terminal receipt. Rates include CLI overhead. Development evidence only.
 """
 import argparse
 import json
 import statistics
 import subprocess
 import tempfile
+import uuid
 import threading
 import time
 from pathlib import Path
 
 import journey_cli as cli
+from qwen4_perf_receipt import counts
 from qwen4_functional import daemon_env
 from qwen4_process import gpu_used_mib, process_metrics, process_sample
 from qwen4_steps import FILLER, Run
@@ -29,11 +29,19 @@ SHORT = "Write a 150-word story about a lighthouse keeper."
 
 def stream_timing(run, extra, max_tokens):
     """Seconds to the first stdout byte and to the end of a streamed request."""
+    tag = uuid.uuid4().hex
+    with tempfile.TemporaryFile() as stderr:
+        env = dict(run.env, GG_CORE_STREAM_RECEIPT=tag)
+        timing = timed_client(run, extra, max_tokens, env, stderr)
+        return (*timing, counts(stderr, tag, max_tokens))
+
+
+def timed_client(run, extra, max_tokens, env, stderr):
     args = [str(run.binary), "infer", "--model", run.id, "--max-tokens", str(max_tokens),
             "--temperature", "0", "--chat-template", "qwen4-nothink", "--stream"] + extra
     start = time.monotonic()
-    proc = subprocess.Popen(args, env=run.env, cwd=str(run.binary.parent),
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen(args, env=env, cwd=str(run.binary.parent),
+                            stdout=subprocess.PIPE, stderr=stderr)
     # A wait timeout alone cannot interrupt a blocked pipe read.
     expired = threading.Event()
 
@@ -68,16 +76,6 @@ def stream_timing(run, extra, max_tokens):
     return ttft, total, mid
 
 
-def tokens(run, extra, max_tokens):
-    out = cli.invoke(run.binary, run.env, ["infer", "--model", run.id, "--max-tokens", str(max_tokens),
-                                           "--temperature", "0", "--chat-template", "qwen4-nothink",
-                                           "--json"] + extra, timeout=1800)
-    if out.returncode:
-        raise cli.JourneyError("perf-json-failed")
-    reply = json.loads(out.stdout)
-    return reply["prompt_tokens"], reply["completion_tokens"]
-
-
 def budget(run, timeout=60):
     out = cli.invoke(run.binary, run.env, ["status", "--json"], timeout=timeout)
     r = json.loads(out.stdout)["resources"] if out.returncode == 0 else {}
@@ -89,10 +87,8 @@ def one_rep(run, long_args):
     conditions = gpu_conditions()
     host_cpu = host_cpu_busy_pct()
     before = process_sample(run.daemon.pid)
-    ttft, total, (mid, gpu_mid) = stream_timing(run, ["--prompt", SHORT], 256)
-    p_short, c_short = tokens(run, ["--prompt", SHORT], 256)
-    prefill_s, _, _ = stream_timing(run, long_args, 1)
-    p_long, _ = tokens(run, long_args, 1)
+    ttft, total, (mid, gpu_mid), (p_short, c_short) = stream_timing(run, ["--prompt", SHORT], 256)
+    prefill_s, _, _, (p_long, _) = stream_timing(run, long_args, 1)
     return {"ttft_s": round(ttft, 3), "short_total_s": round(total, 3),
             "short_prompt_tokens": p_short, "completion_tokens": c_short,
             "decode_tok_s": round((c_short - 1) / (total - ttft), 2) if c_short > 1 else None,
@@ -156,7 +152,7 @@ def cancel_rep(run):
         time.sleep(0.05)
     else:
         raise cli.JourneyError("perf-cancel-release-unconfirmed")
-    ttft, _, _ = stream_timing(run, ["--prompt", "Say ready."], 8)
+    ttft, _, _, _ = stream_timing(run, ["--prompt", "Say ready."], 8)
     return {"slot_free_s": free, "next_ttft_s": round(ttft, 3),
             "after_cancel": process_metrics(None, process_sample(run.daemon.pid))}
 
@@ -180,7 +176,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     if min(a.reps, a.n_ctx, a.max_total_memory) < 1:
         p.error("repetitions, context and memory must be positive")
-    a.long_target = a.long_tokens or min(a.n_ctx * 0.5, 6000)
+    a.long_target = a.long_tokens if a.long_tokens is not None else min(a.n_ctx * 0.5, 6000)
     if not 0 < a.long_target < a.n_ctx - 64:
         p.error("--long-tokens must leave room in the context")
     if a.out.resolve() == a.daemon_log.resolve():
@@ -193,7 +189,7 @@ def main(argv=None):
         p.error(f"cannot create fresh result: {exc}")
     env_d = daemon_env(a)
     result = {"schema": "gg-core-qwen4-perf-dev-v1", "classification": "DEV-RUN", "n_ctx": a.n_ctx,
-              "daemon_env": env_d, "planned_reps": a.reps, "reps": [], "verdict": "FAIL"}
+              "daemon_env": env_d, "long_target": a.long_target, "planned_reps": a.reps, "reps": [], "verdict": "FAIL"}
     with output:
         try:
             a.daemon_log.touch(exist_ok=False)
@@ -209,7 +205,7 @@ def main(argv=None):
                 TypeError, ArithmeticError) as exc:
             result["runner_error"] = type(exc).__name__
             if isinstance(exc, cli.JourneyError) and str(exc) in ("perf-stream-timeout", "perf-stream-failed",
-                                                        "perf-json-failed", "perf-cancel-no-output",
+                                                        "perf-stream-receipt", "perf-cancel-no-output",
                                                         "perf-cancel-not-active", "perf-cancel-release-unconfirmed",
                                                         "command-timeout-status"):
                 result["runner_error"] = str(exc)
