@@ -125,7 +125,8 @@ def adaptive_run(exe, run, out, tiers, receipts, policy_path):
     R["downshift"] = poller.wait_for(lambda s: s.get("current_tier") == "low", 120)
     R["low_answers"] = infer(d, "low", "qwen2.5", m.FINGERPRINT, 48)
     time.sleep(30)
-    R["tamper"] = tampered_upshift(d, poller, run, tiers[1])
+    R["tamper"] = tampered_upshift(d, poller, run, tiers[1], Path(out) / "daemon-adaptive.log")
+    time.sleep(5)  # Separate rollback sampling from the unload request.
     R["no_resident"] = no_resident(d, poller)
     poller.halt.set()
     R["stop"] = d.stop()
@@ -133,25 +134,47 @@ def adaptive_run(exe, run, out, tiers, receipts, policy_path):
     return R
 
 
-def tampered_upshift(d, poller, run, high):
+def rollback_diagnostic(log, offset, status, expected, actual):
+    last = (status or {}).get("last_switch") or {}
+    if last.get("outcome") != "rolled_back_unverified" or last.get("to_tier") != "high":
+        return "unknown"
+    try:
+        with log.open("rb") as stream:
+            stream.seek(offset)
+            chunk = stream.read(1048577)
+    except OSError:
+        return "unknown"
+    marker = f"manifest declares sha256 {expected} but the file hashes to {actual}".encode()
+    if len(chunk) <= 1048576 and expected != actual and marker in chunk:
+        return "model hash mismatch (daemon log)"
+    return "unknown"
+
+
+def tampered_upshift(d, poller, run, high, log):
     target, held = run / high["path"], run / (high["path"] + ".held")
+    offset = log.stat().st_size
     os.replace(target, held)
-    with open(held, "rb") as src, open(target, "wb") as dst:
-        dst.write(src.read(32 << 20))
-    before = len(poller.events)
-    seen = poller.wait_for(lambda s: (s.get("last_switch") or {}).get("to_tier") == "high"
-                           and s.get("current_tier") == "low" and len(poller.events) > before, 120)
-    out = {"status": seen, "low_answers_after": infer(d, "low", "qwen2.5", m.FINGERPRINT, 48)}
-    os.remove(target)
-    os.replace(held, target)
+    try:
+        with open(held, "rb") as src, open(target, "xb") as dst:
+            dst.write(src.read(32 << 20))
+        actual = sha256_file(target)
+        before = len(poller.events)
+        seen = poller.wait_for(lambda s: (s.get("last_switch") or {}).get("to_tier") == "high"
+                               and s.get("current_tier") == "low" and len(poller.events) > before, 120)
+        out = {"status": seen, "low_answers_after": infer(d, "low", "qwen2.5", m.FINGERPRINT, 48)}
+        out["cause_diagnostic"] = rollback_diagnostic(log, offset, seen, high["sha256"], actual)
+    finally:
+        os.replace(held, target)
     out["restored_sha_ok"] = sha256_file(target) == high["sha256"]
     return out
 
 
 def no_resident(d, poller):
+    start = time.time_ns() // 1000000
     unload = d.cli("models", "unload", "low")
-    time.sleep(3)
-    return {"unload": unload, "status": poller.latest(), "list": d.json("models", "list"),
+    end = time.time_ns() // 1000000
+    time.sleep(31 if unload["exit"] == 0 else 3)
+    return {"requested_ms": start, "completed_ms": end, "unload": unload, "status": poller.latest(), "list": d.json("models", "list"),
             "infer_low": infer(d, "low", "qwen2.5", m.FINGERPRINT, 8),
             "infer_high": infer(d, "high", HIGH_TEMPLATE, m.FINGERPRINT, 8)}
 

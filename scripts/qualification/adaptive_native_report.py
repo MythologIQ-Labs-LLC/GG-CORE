@@ -128,7 +128,9 @@ def transition_checks(run, seen, measurements):
             and attributed(tamper["low_answers_after"], "low", measurements)}
 
 
-def series(rows, seen):
+def series(rows, seen, cutoff=None):
+    if cutoff is not None:
+        rows = [r for r in rows if r["t_ms"] < cutoff]
     results = []
     for i, switch in enumerate(seen):
         start = switch["at_unix_ms"]
@@ -163,7 +165,7 @@ def summarise_run(out, result, rows=None):
     if not run["upshift"]:
         checks["held_reason"] = (run.get("held") or {}).get("last_decision")
     return {"checks": checks, "switches": seen, "job": job(rows),
-            "reclamation": series(rows, seen),
+            "reclamation": series(rows, seen, empty.get("requested_ms")),
             "requests": requests(run["requests"]),
             "tiers": {k: {x: v.get(x) for x in ("quality_bps", "p95_inference_ms", "cold_load_ms", "runtime_sha256",
                                                  "environment_sha256", "fingerprint_stable", "repeat_identical")}
