@@ -225,3 +225,14 @@ class TerminalReceiptTests(unittest.TestCase):
         a = dict(zip(perf.PHASES_FOR_TEST, (5, 5, 5, 5)))
         self.assertIsNone(perf.native_rates(a, dict(a, decode_ns_total=1)))
         self.assertIsNone(perf.native_rates(None, a))
+
+    def test_invalid_phase_snapshots_are_unavailable(self):
+        def snapshot(value):
+            return perf.phases(json.dumps({"gguf_phase_totals": value}))
+
+        valid = dict.fromkeys(perf.PHASES_FOR_TEST, 0)
+        self.assertEqual(snapshot(valid), valid)
+        for value in ([1], "bad", True, 1, dict(valid, decode_ns_total=-1),
+                      dict(valid, decode_ns_total=2**64), dict(valid, decode_ns_total=True)):
+            with self.subTest(value=value):
+                self.assertIsNone(snapshot(value))

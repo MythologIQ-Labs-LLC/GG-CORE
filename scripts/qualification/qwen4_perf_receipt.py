@@ -35,8 +35,10 @@ def phases(status_stdout):
         totals = json.loads(status_stdout).get("gguf_phase_totals") or {}
     except (ValueError, AttributeError):
         return None
+    if not isinstance(totals, dict):
+        return None
     values = [totals.get(k) for k in PHASES]
-    return dict(zip(PHASES, values)) if all(type(v) is int for v in values) else None
+    return dict(zip(PHASES, values)) if all(type(v) is int and 0 <= v < 2**64 for v in values) else None
 
 
 def native_rates(before, after):
