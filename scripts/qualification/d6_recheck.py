@@ -8,7 +8,20 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from adaptive_native_report import parse, parse_samples, summarise_run
+from adaptive_native_report import parse, parse_samples, reclamation, summarise_run
+
+
+def working_set(rows, times):
+    if not times or any(type(r.get("working_set_bytes")) is not int or r["working_set_bytes"] <= 0
+                        for r in rows):
+        return []
+    rss = [dict(t_ms=r["t_ms"], private_bytes=r["working_set_bytes"]) for r in rows]
+    result = []
+    for start, end in zip(times, times[1:] + [times[-1] + 30001]):
+        window = min(30000, end - start - 1)
+        values = reclamation(rss, start, window)
+        result.append({k.removeprefix("private_"): v for k, v in values.items()})
+    return result
 
 
 def screen(out):
@@ -30,7 +43,9 @@ def screen(out):
                                       and any(r["job_found"] is True and r["t_ms"] <= times[0] for r in rows))
     settle = [s.get("settle_ms") for s in report["reclamation"]]
     checks["settle_observed"] = bool(settle) and None not in settle
-    return dict(classification="DEV-RUN", screen="CONSISTENT" if all(checks.values()) else "REVIEW",
+    resident = working_set(rows, times)
+    checks["working_set_observed"] = bool(resident) and all(r.get("settle_ms") is not None for r in resident)
+    return dict(working_set_mib=resident, classification="DEV-RUN", screen="CONSISTENT" if all(checks.values()) else "REVIEW",
                 checks=checks, job=report["job"], settle_ms=settle, requests=len(run["requests"]),
                 receipt_sha256=sha256(receipt).hexdigest(), memory_sha256=sha256(memory).hexdigest())
 

@@ -18,7 +18,7 @@ def reply(tier):
 
 
 def sample(t):
-    return dict(t_ms=t, private_bytes=1024, job_found=True,
+    return dict(t_ms=t, working_set_bytes=2 << 20, private_bytes=1024, job_found=True,
                 job_peak_bytes="1024", job_limit_bytes=str(4 << 30))
 
 
@@ -136,3 +136,12 @@ class Reports(unittest.TestCase):
         checks = cold.summarise(self.out, result)["checks"]
         self.assertFalse(checks["target_serves_after_switch"])
         self.assertFalse(checks["no_resident_refuses"])
+
+    def test_resident_series_uses_working_set_only(self):
+        from d6_recheck import working_set
+        rows = [sample(t) for t in range(0, 22000, 250)]
+        result = working_set(rows, [5000, 10000])
+        self.assertEqual(result[0]["settled_mib"], 2)
+        self.assertLess(result[0]["series_mib"][-1][0], 5000)
+        del rows[0]["working_set_bytes"]
+        self.assertEqual(working_set(rows, [5000]), [])
