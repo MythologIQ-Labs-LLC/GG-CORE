@@ -51,7 +51,7 @@ def assert_case(result, name, refused):
 def exercise(binary, env, run=invoke):
     cases = [('clean', CLEAN, False), ('benign-history', BENIGN, False),
              ('quoted-history', QUOTED, True), ('quoted-recovery', BENIGN, False),
-             ('spoofed-role', SPOOFED, True),
+             ('spoofed-role', SPOOFED, True), ('spoofed-recovery', BENIGN, False),
              ('recovery', CLEAN, False)]
     checks = {}
     for stream in (False, True):
