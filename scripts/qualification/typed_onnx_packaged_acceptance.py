@@ -1,12 +1,7 @@
 #!/usr/bin/env python3
-"""Offline, read-only packaged ONNX functional acceptance (#171).
-
-Runs ONLY against already staged, operator-approved GG-CORE binaries/models.
-Does not download, configure a sandbox, or assert cross-platform acceptance.
-All model text, vectors, labels, secrets, local paths and process logs stay
-out of the redacted receipt. Auth is supplied to children in the environment.
-"""
-
+"""Offline packaged ONNX probe for operator-approved staged inputs only (#171).
+No downloads or sandbox setup. Child auth uses the environment.
+Receipts exclude model I/O, secrets, local paths and process logs."""
 import argparse
 from installed_runtime_pin import add_runtime_args, runtime_receipt
 from onnx_fixture_pin import require_sibling_tokenizer
@@ -60,7 +55,8 @@ def finite_vector(reply, dimension=384):
     if not isinstance(reply, dict) or reply.get("kind") != "embedding":
         raise AcceptanceError("embedding-shape")
     values = reply.get("vector")
-    if reply.get("dimensions") != dimension or not isinstance(values, list):
+    size = reply.get("dimensions")
+    if type(size) is not int or size <= 0 or size != dimension or not isinstance(values, list):
         raise AcceptanceError("embedding-dimensions")
     if len(values) != dimension or any(
         not isinstance(x, (int, float)) or isinstance(x, bool) or not math.isfinite(x)
@@ -218,9 +214,8 @@ def run_checks(binary, spec, stage, timeout, stress=False):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", type=Path, required=True)
-    parser.add_argument("--spec", type=Path, required=True)
-    parser.add_argument("--receipt", type=Path, required=True)
+    for flag in ("--stage", "--spec", "--receipt"):
+        parser.add_argument(flag, type=Path, required=True)
     parser.add_argument("--startup-timeout", type=int, default=180)
     parser.add_argument("--stress", action="store_true")
     add_runtime_args(parser)
@@ -241,11 +236,10 @@ def main(argv=None):
             receipt["scope"] = "hosted_or_local_packaged_typed_onnx_bounded_stress"
         receipt["checks"] = run_checks(binary, spec, args.stage.resolve(), args.startup_timeout, args.stress)
         receipt["status"] = "PASS"
-    except (AcceptanceError, JourneyError, ValueError, KeyError, OSError, TypeError) as exc:
+    except (AcceptanceError, JourneyError, OverflowError, ValueError, KeyError, OSError, TypeError) as exc:
         receipt["error_code"] = (str(exc) if isinstance(exc, (AcceptanceError, JourneyError))
                                  else "invalid-input-or-environment")
-    # Operator chooses a protected receipt directory. No local paths, prompts,
-    # model output, classification text, auth tokens, or raw stderr are emitted.
+    # Operator chooses a protected receipt directory.
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
     args.receipt.write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print(f"{receipt['status']}: typed ONNX packaged functional acceptance")
