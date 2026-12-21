@@ -5,6 +5,7 @@ No network or tool execution. Receipts contain outcomes, never prompts or
 generated documents. A missing or failed cell cannot pass.
 """
 import argparse
+from daemon_json_contract import strict_document
 from installed_runtime_pin import add_runtime_args, runtime_receipt
 import json
 from pathlib import Path
@@ -40,15 +41,32 @@ def require_complete(result, expected):
         raise cli.JourneyError("structured-output-size")
     try:
         value = json.loads(result.stdout.decode("utf-8"), object_pairs_hook=unique_pairs)
-    except (ValueError, UnicodeError) as exc:
+    except (ValueError, UnicodeError, RecursionError) as exc:
         raise cli.JourneyError("structured-invalid-json") from exc
     if value != expected:
         raise cli.JourneyError("structured-unexpected-value")
 
 
-def require_refusal(result):
-    if result.returncode != 1 or result.stdout or not result.stderr.strip():
+AUTH_ERROR = b"daemon refused authentication or the handshake"
+REFUSALS = {
+    "wrong_auth": AUTH_ERROR,
+    "missing_auth": AUTH_ERROR,
+    "missing_model": b"structured request refused (ModelNotLoaded)",
+    "unsupported_schema": b"invalid or unsupported structured schema",
+    "token_exhaustion": b"structured request refused (TokenLimit)",
+}
+
+
+def require_refusal(result, case):
+    expected = b"structured: Protocol error: " + REFUSALS[case]
+    if result.returncode != 1 or result.stdout:
         raise cli.JourneyError("structured-refusal-not-clean")
+    legacy = b"structured: Protocol error: structured request refused (ExecutionFailed)"
+    if case == "token_exhaustion" and result.stderr in (legacy, legacy + b"\n", legacy + b"\r\n"):
+        return "REVIEW:generic-execution-failure"
+    if result.stderr not in (expected, expected + b"\n", expected + b"\r\n"):
+        raise cli.JourneyError("structured-refusal-not-clean")
+    return "PASS"
 
 
 class Gate:
@@ -90,12 +108,12 @@ class Gate:
                 {"tool": "lookup", "arguments": positive}),
             "no_tool": lambda: require_complete(
                 self.call(b'Return {"tool":"none"}.', tools=True), {"tool": "none"}),
-            "wrong_auth": lambda: require_refusal(self.call(env=wrong)),
-            "missing_auth": lambda: require_refusal(self.call(env=missing)),
+            "wrong_auth": lambda: require_refusal(self.call(env=wrong), "wrong_auth"),
+            "missing_auth": lambda: require_refusal(self.call(env=missing), "missing_auth"),
             "missing_model": lambda: require_refusal(
-                self.call(model="absent-" + secrets.token_hex(8))),
-            "unsupported_schema": lambda: require_refusal(self.call(schema=self.bad)),
-            "token_exhaustion": lambda: require_refusal(self.call(max_tokens=1)),
+                self.call(model="absent-" + secrets.token_hex(8)), "missing_model"),
+            "unsupported_schema": lambda: require_refusal(self.call(schema=self.bad), "unsupported_schema"),
+            "token_exhaustion": lambda: require_refusal(self.call(max_tokens=1), "token_exhaustion"),
             "recovery": lambda: require_complete(self.call(), positive),
         }
 
@@ -132,7 +150,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     receipt = {"schema": "gg-core-structured-cli-gate-v1"}
     try:
-        spec = json.loads(args.spec.read_text(encoding="utf-8"))
+        spec = strict_document(args.spec.read_text(encoding="utf-8"), require_object=True)
         stage = args.spec.parent.resolve()
         binary = verify_spec(spec, stage)
         receipt["runtime_custody"] = runtime_receipt(args, binary, spec["source_commit"])

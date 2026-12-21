@@ -128,6 +128,8 @@ def probe(manifest, case_id, stage, name, claimed_digest, source_sha, runner=Non
     except (ValueError, UnicodeError) as exc:
         raise ProbeError("cli-version-invalid-json") from exc
     target = validate_version(doc, source_sha, case["features"], platform)
+    if "required_cli_target" in case and target != case["required_cli_target"]:
+        raise ProbeError("target-architecture-mismatch")
     # This observation is locally checked, but the resulting JSON is not a
     # cryptographically attested statement about independent installation.
     return {

@@ -13,6 +13,11 @@ def listing(*entries):
 
 
 class ParseModels(unittest.TestCase):
+    def test_conflicting_model_states_rejected(self):
+        raw = b'{"models":[{"name":"qa","handle_id":1,"state":"loading","state":"ready"}]}'
+        with self.assertRaises(cli.JourneyError):
+            cli.parse_models(raw)
+
     def test_accepts_ready_listing(self):
         self.assertEqual(cli.parse_models(listing(("qa", 1, "ready"))), {"qa": (1, "ready")})
 
@@ -91,15 +96,21 @@ class Verdict(unittest.TestCase):
 class Identity(unittest.TestCase):
     def test_malformed_or_mismatched_identity_fails(self):
         j = sj.Journey.__new__(sj.Journey)
-        j.binary, j.env, j.spec = None, {}, {"source_commit": "expected"}
-        for rc, payload in ((0, b"[]"), (0, b"null"), (0, b'{"commit":"wrong"}'),
-                            (1, b'{"commit":"expected"}'), (0, b"not json")):
+        sha = "a" * 40
+        j.binary, j.env, j.spec = None, {}, {"source_commit": sha}
+        good = {"name": "GG-CORE", "commit": sha, "features": ["gguf", "ffi"]}
+        valid = json.dumps(good).encode()
+        invalid = [b"[]", b"null", b"not json", b'{"commit":"wrong",' + valid[1:]]
+        for change in ({"name": "other"}, {"commit": "b"*40}, {"features": ["onnx"]},
+                       {"features": "no-gguf"}, {"features": ["gguf", False]}):
+            invalid.append(json.dumps(dict(good, **change)).encode())
+        for rc, payload in [(0, raw) for raw in invalid] + [(1, valid)]:
             with self.subTest(rc=rc, payload=payload):
                 j.results = {}
                 with patch.object(cli, "invoke", return_value=subprocess.CompletedProcess([], rc, payload, b"")):
                     j.run("identity", j.identity)
                 self.assertTrue(j.results["identity"].startswith("FAIL:"))
-        with patch.object(cli, "invoke", return_value=subprocess.CompletedProcess([], 0, b'{"commit":"expected"}', b"")):
+        with patch.object(cli, "invoke", return_value=subprocess.CompletedProcess([], 0, valid, b"")):
             j.run("identity", j.identity)
         self.assertEqual(j.results["identity"], "PASS")
 

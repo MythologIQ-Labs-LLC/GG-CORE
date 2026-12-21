@@ -18,6 +18,8 @@ pub const MAX_OUTPUT_BYTES: usize = 65_536;
 /// The single output-token ceiling for structured generation (wire, queue,
 /// engine admission and native decode all read this constant).
 pub const MAX_STRUCTURED_OUTPUT_TOKENS: usize = 4096;
+// Reserved refusal marker. Never substitute worker, prompt or model text.
+pub(crate) const TOKEN_LIMIT: &str = "structured_output_token_limit";
 const MAX_SCHEMA_DEPTH: usize = 6;
 const MAX_SCHEMA_NODES: usize = 64;
 const MAX_PROPERTIES: usize = 16;

@@ -12,6 +12,8 @@ import json
 import os
 from pathlib import Path
 import secrets
+import re
+from daemon_json_contract import strict_document, version_has_feature
 import subprocess
 import sys
 import tempfile
@@ -56,9 +58,12 @@ class Journey:
 
     def identity(self):
         out = cli.invoke(self.binary, self.env, ["version", "--json"], timeout=15)
-        report = json.loads(out.stdout) if out.returncode == 0 else {}
-        if not isinstance(report, dict) or report.get("commit") != self.spec["source_commit"]:
+        report = strict_document(out.stdout, require_object=True) if out.returncode == 0 else {}
+        sha = self.spec["source_commit"]
+        if not isinstance(sha, str) or not re.fullmatch("[0-9a-f]{40}", sha) or report.get("commit") != sha:
             raise JourneyError("producer-commit-mismatch")
+        if report.get("name") != "GG-CORE" or not version_has_feature(report, sha, "gguf"):
+            raise JourneyError("producer-gguf-identity-mismatch")
 
     def probes(self):
         for probe in ("health", "live", "ready"):
@@ -211,10 +216,11 @@ def main(argv=None):
     parser.add_argument("--daemon-log", type=Path, help="local daemon output (not in receipt)")
     add_runtime_args(parser)
     args = parser.parse_args(argv)
-    spec = json.loads(args.spec.read_text(encoding="utf-8"))
     stage = args.spec.parent.resolve()
-    receipt = {"schema": "gg-core-standalone-journey-v1", "source_commit": spec.get("source_commit")}
+    receipt = {"schema": "gg-core-standalone-journey-v1"}
     try:
+        spec = strict_document(args.spec.read_text(encoding="utf-8"), require_object=True)
+        receipt["source_commit"] = spec.get("source_commit")
         binary = verify_spec(spec, stage)
         receipt["runtime_custody"] = runtime_receipt(args, binary, spec["source_commit"])
         receipt["binary_sha256"] = spec["binary_sha256"]
