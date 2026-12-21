@@ -19,7 +19,13 @@ try {
         $ErrorActionPreference = 'Continue'
         if (Wait-GgReady $cli $limit -InitializeClient) { exit 0 } else { exit 1 }
     }
-    if (-not [IO.File]::Exists($TokenFile)) { throw 'Start-GgCore.ps1 must initialize the daemon first.' }
+    if (-not [IO.File]::Exists($TokenFile)) {
+        if ($args.Count -eq 1 -and $args[0] -eq 'ready') {
+            Write-Warning 'Qwen4 not ready. Start .\scripts\Start-GgCore.ps1 in another window, then run .\scripts\gg.ps1 ready --wait.'
+            exit 1
+        }
+        throw 'Start-GgCore.ps1 must initialize the daemon first.'
+    }
     Set-GgClientEnv
     $ErrorActionPreference = 'Continue'
     if ($args.Count -eq 2 -and $args[0] -eq 'chat' -and $args[1] -eq '--stream') {

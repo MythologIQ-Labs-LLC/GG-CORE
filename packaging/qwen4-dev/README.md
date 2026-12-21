@@ -85,8 +85,9 @@ the client is interrupted or exits with an error; the wrapper then waits for the
 daemon's admission slot and budget to return to idle (this does not measure GPU
 frees). Keys typed while a reply streams are consumed, so wait for the next
 prompt. Streaming needs the CLI build that reports terminal receipts; older
-builds can still use ordinary chat. Only a `stop` or `length` finish with
-positive token usage saves a turn.
+builds can still use ordinary chat. Only a completed `stop` reply with positive token usage can save a turn.
+If the token limit cuts a reply short, the partial text remains visible. Neither
+the question nor its partial reply enters history. Ask again for a shorter answer.
 
 Chat sends each line with conversation history using qwen4-nothink. Answers appear
 after generation, with a limit of 512 tokens and a 120-second request timeout.

@@ -164,7 +164,7 @@ function Wait-GgReady {
             return $false
         }
         if ($clock.Elapsed.TotalSeconds -ge $next) {
-            Write-Host "Waiting for Qwen4 ($([int]$clock.Elapsed.TotalSeconds) s; model verification takes about 30 s from NVMe)..."
+            Write-Host "Waiting for Qwen4 ($([int]$clock.Elapsed.TotalSeconds) s elapsed). Check gg.ps1 models list if the model was unloaded."
             $next += 10
         }
         $remaining = $budgetMs - $clock.ElapsedMilliseconds
