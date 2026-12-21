@@ -106,10 +106,35 @@ class Reports(unittest.TestCase):
         self.run["no_resident"]["unload"] = {"exit": 0}
         self.assertEqual(self.recheck(), "REVIEW")
         self.run["requests"].append(dict(tier="high", ok=True, served_by_requested=True, error=None))
+        self.assertEqual(self.recheck(), "REVIEW")
+        self.run["no_resident"].update(requested_ms=20000, completed_ms=21000)
+        self.assertEqual(self.recheck(), "REVIEW")
+        with (self.out / "memory-adaptive.jsonl").open("a") as log:
+            for t in range(22000, 52000, 250):
+                print(json.dumps(sample(t)), file=log)
         self.assertEqual(self.recheck(), "CONSISTENT")
         self.assertEqual(self.recheck(',"run":{}'), "INVALID")
         (self.out / "memory-adaptive.jsonl").write_bytes(b"")
         self.assertEqual(self.recheck(), "REVIEW")
+
+    def test_missing_middle_or_reversed_window(self):
+        from d6_recheck import unload_window
+        rows = [sample(t) for t in range(21000, 51250, 250)]
+        empty = dict(unload={"exit": 0}, requested_ms=20000, completed_ms=21000)
+        self.assertTrue(unload_window(rows, empty, [15000]))
+        self.assertFalse(unload_window(rows[:30]+rows[40:], empty, [15000]))
+        self.assertFalse(unload_window(rows, empty, [21000]))
+        empty["unload"]["exit"] = 1
+        self.assertFalse(unload_window(rows, empty, [15000]))
+
+    def test_cause_requires_matching_pair_inside_log_slice(self):
+        from adaptive_native import rollback_diagnostic
+        log = self.out / "daemon.log"
+        log.write_bytes(b"private manifest declares sha256 aaa but the file hashes to bbb")
+        self.assertEqual(rollback_diagnostic(log, 0, self.rollback, "aaa", "bbb"),
+                         "model hash mismatch (daemon log)")
+        for start, state, digest in [(10, self.rollback, "bbb"), (0, self.up, "bbb"), (0, self.rollback, "ccc")]:
+            self.assertEqual(rollback_diagnostic(log, start, state, "aaa", digest), "unknown")
 
     def test_malformed_samples(self):
         for raw in (b'{"x":1,"x":2}', b'NaN', (json.dumps(sample(5))+"\n"+json.dumps(sample(4))).encode()):

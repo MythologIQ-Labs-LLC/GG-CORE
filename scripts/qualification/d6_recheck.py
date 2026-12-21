@@ -1,6 +1,6 @@
 """Recompute D6 diagnostic checks from an archived adaptive run. No model or daemon required.
 
-Run python -B scripts/qualification/d6_recheck.py DIRECTORY and compare both digests
+Run python -B scripts/qualification/d6_recheck.py DIRECTORY (adaptive-26e9f90a/out1 for the original run) and compare both digests
 with the archived manifest. Refusal causes, custody and acceptance require separate review.
 """
 import argparse
@@ -24,6 +24,22 @@ def working_set(rows, times):
     return result
 
 
+def unload_window(rows, empty, times):
+    start, end = empty.get("requested_ms"), empty.get("completed_ms")
+    if (not times or type(start) is not int or type(end) is not int
+            or not times[-1] < start <= end or empty["unload"]["exit"] != 0):
+        return {}
+    after = [r for r in rows if end <= r["t_ms"] <= end + 30000]
+    stamps = [end] + [r["t_ms"] for r in after] + [end + 30000]
+    if max(b - a for a, b in zip(stamps, stamps[1:])) > 1000:
+        return {}
+    if any(type(r.get("working_set_bytes")) is not int or r["working_set_bytes"] <= 0 for r in after):
+        return {}
+    return {"samples": len(after), "span_ms": stamps[-2] - stamps[1],
+            "final_commit_bytes": after[-1]["private_bytes"],
+            "last_working_set_bytes": after[-1]["working_set_bytes"]}
+
+
 def screen(out):
     receipt = (out / "adaptive-native.json").read_bytes()
     memory = (out / "memory-adaptive.jsonl").read_bytes()
@@ -43,9 +59,13 @@ def screen(out):
                                       and any(r["job_found"] is True and r["t_ms"] <= times[0] for r in rows))
     settle = [s.get("settle_ms") for s in report["reclamation"]]
     checks["settle_observed"] = bool(settle) and None not in settle
-    resident = working_set(rows, times)
+    empty = run["no_resident"]
+    window = unload_window(rows, empty, times)
+    checks["unload_coverage"] = bool(window)
+    cutoff = empty.get("requested_ms")
+    resident = working_set([r for r in rows if cutoff is None or r["t_ms"] < cutoff], times)
     checks["working_set_observed"] = bool(resident) and all(r.get("settle_ms") is not None for r in resident)
-    return dict(working_set_mib=resident, classification="DEV-RUN", screen="CONSISTENT" if all(checks.values()) else "REVIEW",
+    return dict(post_unload=window, working_set_mib=resident, classification="DEV-RUN", screen="CONSISTENT" if all(checks.values()) else "REVIEW",
                 checks=checks, job=report["job"], settle_ms=settle, requests=len(run["requests"]),
                 receipt_sha256=sha256(receipt).hexdigest(), memory_sha256=sha256(memory).hexdigest())
 
