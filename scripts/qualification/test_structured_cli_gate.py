@@ -1,5 +1,8 @@
 """Negative controls for the structured CLI acceptance harness."""
 import subprocess
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 import unittest
 
 import journey_cli as cli
@@ -40,12 +43,62 @@ class ReceiptControls(unittest.TestCase):
         with self.assertRaises(cli.JourneyError):
             gate.require_complete(result(1, b'{"color":"blue"}'), {"color": "blue"})
 
-    def test_refusal_requires_explicit_failure_and_empty_output(self):
-        gate.require_refusal(result(1, stderr=b"refused"))
-        for bad in (result(), result(1), result(1, b" ", b"refused"),
-                    result(2, stderr=b"usage"), result(-9, stderr=b"terminated")):
-            with self.assertRaises(cli.JourneyError):
-                gate.require_refusal(bad)
+    def test_transport_failure_is_not_a_refusal(self):
+        with self.assertRaises(cli.JourneyError):
+            gate.require_refusal(result(1, stderr=b"connection failed"), "wrong_auth")
+
+    def test_case_specific_refusals(self):
+        diagnostics = {
+            "wrong_auth": b"daemon refused authentication or the handshake",
+            "missing_auth": b"daemon refused authentication or the handshake",
+            "unsupported_schema": b"invalid or unsupported structured schema",
+            "missing_model": b"structured request refused (ModelNotLoaded)",
+            "token_exhaustion": b"structured request refused (ExecutionFailed)",
+        }
+        for case, reason in diagnostics.items():
+            line = b"structured: Protocol error: " + reason
+            for suffix in (b"", b"\n", b"\r\n"):
+                status = gate.require_refusal(result(1, stderr=line + suffix), case)
+                self.assertEqual(status, "REVIEW:generic-execution-failure"
+                                 if case == "token_exhaustion" else "PASS")
+            for bad in (result(), result(1), result(1, b" ", line), result(2, stderr=line),
+                        result(-9, stderr=line), result(1, stderr=line + b"\nother"),
+                        result(1, stderr=b"connection failed")):
+                with self.subTest(case=case), self.assertRaises(cli.JourneyError):
+                    gate.require_refusal(bad, case)
+            for other, message in diagnostics.items():
+                if message != reason:
+                    with self.assertRaises(cli.JourneyError):
+                        gate.require_refusal(result(1, stderr=line), other)
+
+    def test_execution_failed_does_not_certify_token_limit(self):
+        cells = dict.fromkeys(gate.STEPS, "PASS")
+        cells["token_exhaustion"] = gate.require_refusal(
+            result(1, stderr=b"structured: Protocol error: structured request refused (ExecutionFailed)"),
+            "token_exhaustion")
+        self.assertEqual(gate.gate_verdict(cells), "INCOMPLETE")
+
+    def test_recovery_runs_after_ambiguous_refusal(self):
+        journey = gate.Journey(None, {"model_a": {"id": "fixture"}, "model_b": {}}, None, {})
+        journey.identity = journey.serve = lambda: None
+        ok = result(stdout=b'{"color":"blue"}')
+        handshake = result(1, stderr=b"structured: Protocol error: daemon refused authentication or the handshake")
+        replies = [ok, ok, result(stdout=b'{"tool":"lookup","arguments":{"color":"blue"}}'),
+                   result(stdout=b'{"tool":"none"}'), handshake, handshake,
+                   result(1, stderr=b"structured: Protocol error: structured request refused (ModelNotLoaded)"),
+                   result(1, stderr=b"structured: Protocol error: invalid or unsupported structured schema"),
+                   result(1, stderr=b"structured: Protocol error: structured request refused (ExecutionFailed)"),
+                   ok]
+        with tempfile.TemporaryDirectory() as temp, patch.object(cli, "invoke", side_effect=replies):
+            cells = gate.Gate(journey, Path(temp)).run()
+        self.assertEqual(cells["recovery"], "PASS")
+        self.assertEqual(cells["token_exhaustion"], "REVIEW:generic-execution-failure")
+        self.assertEqual(gate.gate_verdict(cells), "INCOMPLETE")
+        self.assertEqual(list(cells.values()).count("PASS"), len(gate.STEPS) - 1)
+
+    def test_deep_json_is_a_controlled_failure(self):
+        with self.assertRaises(cli.JourneyError):
+            gate.require_complete(result(stdout=b"[" * 3000 + b"]" * 3000), {})
 
 
 if __name__ == "__main__":
