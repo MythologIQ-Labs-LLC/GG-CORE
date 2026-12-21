@@ -4,7 +4,7 @@ Each step drives the packaged CLI only and raises ``JourneyError`` with a
 stable code. ``journey`` is a ``standalone_journey.Journey``. A missing
 optional fixture is ``NOT_RUN``, never a pass.
 """
-import json
+from daemon_json_contract import strict_document
 import math
 import secrets
 
@@ -16,7 +16,7 @@ def decode_reply(out, verb):
     if out.returncode != 0:
         raise JourneyError(verb + "-refused")
     try:
-        reply = json.loads(out.stdout)
+        reply = strict_document(out.stdout)
     except (ValueError, UnicodeError) as exc:
         raise JourneyError(verb + "-invalid-json") from exc
     if not isinstance(reply, dict):
