@@ -38,7 +38,16 @@ pub(super) async fn execute(ctx: &WorkerCtx, mut work: StructuredQueuedRequest) 
     super::worker::trace_stop_release(&result, &control, queue_id, latency_ms);
     let (lifecycle, registry) = (ctx.lifecycle.as_deref(), ctx.registry.as_deref());
     super::worker::record_result(&result, &model_id, latency_ms, lifecycle, registry).await;
-    let _ = tx.send(result.map_err(|error| error.to_string()));
+    let _ = tx.send(result.map_err(queue_error));
+}
+
+// Preserve the reserved reason across the existing string-only queue.
+fn queue_error(error: InferenceError) -> String {
+    use crate::engine::structured::TOKEN_LIMIT;
+    match error {
+        InferenceError::ExecutionFailed(reason) if reason == TOKEN_LIMIT => reason,
+        other => other.to_string(),
+    }
 }
 
 /// Refuse unless both the security pipeline and resource limits are
@@ -108,11 +117,21 @@ async fn run(
     stop_check(&control)?;
     let generated = native::generate(model.as_ref(), &request, &work.contract, &control, bytes);
     stop_check(&control)?;
-    let generated = generated
-        .map_err(|_| InferenceError::ExecutionFailed("structured generation failed".into()))?;
+    let generated = generated.map_err(generation_error)?;
     let output = egress::validate(security, &request.model_id, &work.contract, generated)?;
     stop_check(&control)?;
     Ok(output)
+}
+
+#[cfg(feature = "gguf")]
+fn generation_error(error: crate::engine::InferenceError) -> InferenceError {
+    use crate::engine::structured::TOKEN_LIMIT;
+    match error {
+        crate::engine::InferenceError::OutputFiltered { reason } if reason == TOKEN_LIMIT => {
+            InferenceError::ExecutionFailed(reason)
+        }
+        _ => InferenceError::ExecutionFailed("structured generation failed".into()),
+    }
 }
 
 #[cfg(feature = "gguf")]

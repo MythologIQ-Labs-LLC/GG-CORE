@@ -169,9 +169,8 @@ impl LlamaBackendInner {
         if !self.prefill(ctx, &tokens, stop)? {
             return Err(incomplete());
         }
-        let limit =
-            (config.max_tokens.unwrap_or(0) as usize).min(ctx.n_ctx() as usize - tokens.len());
-        let bytes = self.decode_structured(ctx, tokens.len(), limit, &mut samplers, stop)?;
+        let requested = config.max_tokens.unwrap_or(0) as usize;
+        let bytes = self.decode_structured(ctx, tokens.len(), requested, &mut samplers, stop)?;
         if stopped(stop, Phase::Decode, bytes.1, 0) {
             return Err(incomplete());
         }
@@ -194,10 +193,12 @@ impl LlamaBackendInner {
         &self,
         ctx: &mut LlamaContext<'_>,
         start: usize,
-        limit: usize,
+        requested: usize,
         samplers: &mut Samplers,
         stop: StopCheck<'_>,
     ) -> Result<(Vec<u8>, usize), InferenceError> {
+        let room = (ctx.n_ctx() as usize).saturating_sub(start);
+        let limit = requested.min(room);
         let mut bytes = Vec::new();
         let mut batch = LlamaBatch::new(1, 1);
         let vocab = self.model.vocab();
@@ -222,8 +223,21 @@ impl LlamaBackendInner {
         }
         // Even a syntactically valid prefix is not a completed native result
         // if generation stopped on its token/context budget rather than EOG.
-        Err(incomplete())
+        if stopped(stop, Phase::Decode, limit, 0) {
+            return Err(incomplete());
+        }
+        Err(budget_refusal(requested, room))
     }
+}
+
+fn budget_refusal(requested: usize, room: usize) -> InferenceError {
+    // A tie cannot distinguish the configured budget from context exhaustion.
+    if requested > 0 && requested < room {
+        return InferenceError::OutputFiltered {
+            reason: crate::engine::structured::TOKEN_LIMIT.into(),
+        };
+    }
+    incomplete()
 }
 
 #[cfg(test)]

@@ -94,3 +94,22 @@ fn handshake_refusals_never_echo_daemon_text() {
         CliError::Timeout
     ));
 }
+
+#[test]
+fn only_canonical_budget_refusal_is_rendered_as_token_limit() {
+    use crate::engine::structured::TOKEN_LIMIT;
+    use crate::ipc::protocol::InferenceErrorCode::{Cancelled, ExecutionFailed};
+    let contract = StructuredContract::compile(SCHEMA).unwrap();
+    for (code, reason, limit) in [
+        (ExecutionFailed, TOKEN_LIMIT, true),
+        (Cancelled, TOKEN_LIMIT, false),
+        (ExecutionFailed, "private-worker-message", false),
+    ] {
+        let reply = StructuredInferenceResponse::error(RequestId(1), reason, code);
+        let bytes = encode_message(&IpcMessage::StructuredInferenceResponse(reply)).unwrap();
+        let error = decode_reply(&bytes, RequestId(1), 1, &contract).unwrap_err();
+        let message = error.to_string();
+        assert_eq!(message.contains("(TokenLimit)"), limit);
+        assert!(!message.contains(reason));
+    }
+}

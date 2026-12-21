@@ -17,12 +17,17 @@ the requested case. Connection failure, timeout and unrelated refusals fail.
 The CLI redacts handshake errors, so those cases demonstrate handshake
 refusal with the supplied inputs without attributing an internal cause.
 
-The one-token request may return generic `ExecutionFailed`. Several worker
-failures share that code. The cell records `REVIEW:generic-execution-failure`
-and the overall result stays INCOMPLETE unless another failure takes priority.
-The current CLI cannot independently prove token exhaustion. Do not rerun
-the same binary to clear this condition. Require a distinct typed outcome
-or independently correlated finish evidence before qualifying that cell.
+The one-token cell requires an explicit `TokenLimit` CLI refusal and empty
+stdout. The native decoder emits the reserved `structured_output_token_limit`
+reason only after consuming the requested output budget without EOG and
+with strictly more context space available. Equal limits are ambiguous.
+The wire keeps its existing `ExecutionFailed` code and refusal shape. Only
+the exact reserved reason paired with that code selects the fixed CLI diagnostic.
+Cancellation and deadline checks take precedence. Partial output is discarded.
+
+A generic `ExecutionFailed` result still records `REVIEW:generic-execution-failure`
+and makes the gate INCOMPLETE unless a failure takes priority. Earlier binaries
+cannot establish the new reason. Pin a fresh build before native acceptance.
 
 The final positive cell checks that refusals have not broken service.
 Source and binary identities and the model hash are recorded; output text

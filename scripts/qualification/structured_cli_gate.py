@@ -52,19 +52,19 @@ REFUSALS = {
     "missing_auth": AUTH_ERROR,
     "missing_model": b"structured request refused (ModelNotLoaded)",
     "unsupported_schema": b"invalid or unsupported structured schema",
-    "token_exhaustion": b"structured request refused (ExecutionFailed)",
+    "token_exhaustion": b"structured request refused (TokenLimit)",
 }
 
 
 def require_refusal(result, case):
     expected = b"structured: Protocol error: " + REFUSALS[case]
-    if (result.returncode != 1 or result.stdout or
-            result.stderr not in (expected, expected + b"\n", expected + b"\r\n")):
+    if result.returncode != 1 or result.stdout:
         raise cli.JourneyError("structured-refusal-not-clean")
-    # The worker maps multiple causes to ExecutionFailed. Never infer a
-    # particular finish reason from the request budget alone.
-    if case == "token_exhaustion":
+    legacy = b"structured: Protocol error: structured request refused (ExecutionFailed)"
+    if case == "token_exhaustion" and result.stderr in (legacy, legacy + b"\n", legacy + b"\r\n"):
         return "REVIEW:generic-execution-failure"
+    if result.stderr not in (expected, expected + b"\n", expected + b"\r\n"):
+        raise cli.JourneyError("structured-refusal-not-clean")
     return "PASS"
 
 

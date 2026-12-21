@@ -53,14 +53,13 @@ class ReceiptControls(unittest.TestCase):
             "missing_auth": b"daemon refused authentication or the handshake",
             "unsupported_schema": b"invalid or unsupported structured schema",
             "missing_model": b"structured request refused (ModelNotLoaded)",
-            "token_exhaustion": b"structured request refused (ExecutionFailed)",
+            "token_exhaustion": b"structured request refused (TokenLimit)",
         }
         for case, reason in diagnostics.items():
             line = b"structured: Protocol error: " + reason
             for suffix in (b"", b"\n", b"\r\n"):
                 status = gate.require_refusal(result(1, stderr=line + suffix), case)
-                self.assertEqual(status, "REVIEW:generic-execution-failure"
-                                 if case == "token_exhaustion" else "PASS")
+                self.assertEqual(status, "PASS")
             for bad in (result(), result(1), result(1, b" ", line), result(2, stderr=line),
                         result(-9, stderr=line), result(1, stderr=line + b"\nother"),
                         result(1, stderr=b"connection failed")):
@@ -70,6 +69,16 @@ class ReceiptControls(unittest.TestCase):
                 if message != reason:
                     with self.assertRaises(cli.JourneyError):
                         gate.require_refusal(result(1, stderr=line), other)
+
+    def test_only_one_token_case_accepts_the_budget_diagnostic(self):
+        limit = b"structured: Protocol error: structured request refused (TokenLimit)"
+        for case in gate.REFUSALS:
+            if case != "token_exhaustion":
+                with self.assertRaises(cli.JourneyError):
+                    gate.require_refusal(result(1, stderr=limit), case)
+        for invalid in (limit + b" extra", limit + b"\nprivate", limit.lower()):
+            with self.assertRaises(cli.JourneyError):
+                gate.require_refusal(result(1, stderr=invalid), "token_exhaustion")
 
     def test_execution_failed_does_not_certify_token_limit(self):
         cells = dict.fromkeys(gate.STEPS, "PASS")
@@ -95,6 +104,16 @@ class ReceiptControls(unittest.TestCase):
         self.assertEqual(cells["token_exhaustion"], "REVIEW:generic-execution-failure")
         self.assertEqual(gate.gate_verdict(cells), "INCOMPLETE")
         self.assertEqual(list(cells.values()).count("PASS"), len(gate.STEPS) - 1)
+
+        replies[-2] = result(1, stderr=b"structured: Protocol error: structured request refused (TokenLimit)")
+        fresh = gate.Journey(None, journey.spec, None, {})
+        fresh.identity = fresh.serve = lambda: None
+        with tempfile.TemporaryDirectory() as temp, patch.object(cli, "invoke", side_effect=replies) as invoke:
+            passed = gate.Gate(fresh, Path(temp)).run()
+        self.assertEqual(gate.gate_verdict(passed), "PASS")
+        for request, budget in zip(invoke.call_args_list[-2:], ["1", "128"]):
+            args = request.args[2]
+            self.assertEqual(args[args.index("--max-tokens") + 1], budget)
 
     def test_deep_json_is_a_controlled_failure(self):
         with self.assertRaises(cli.JourneyError):
