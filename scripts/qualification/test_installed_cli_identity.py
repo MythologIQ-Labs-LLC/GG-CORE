@@ -47,6 +47,20 @@ class InstalledCliIdentityTests(unittest.TestCase):
         self.assertFalse(output["release_authorized"])
         self.assertEqual(output["counts"]["RECORDED_PASS"], 1)
 
+    def test_matrix_cli_receipt_round_trip(self):
+        dest = self.root / "matrix.json"
+        args = ["--platform-matrix", "--case-id", CASE + "_" + self.platform,
+                "--stage", str(self.root), "--binary", self.name,
+                "--binary-sha256", self.digest, "--source-sha", SHA,
+                "--receipt", str(dest)]
+        with patch.object(subprocess, "run", return_value=self.version()):
+            self.assertEqual(identity.main(args), 0)
+        matrix = receipts.platform_matrix(MANIFEST)
+        report = receipts.report(matrix, json.loads(dest.read_text()), SHA)
+        self.assertEqual(report["counts"]["RECORDED_PASS"], 1)
+        self.assertEqual(report["counts"]["NOT_RUN"], 30)
+        self.assertEqual(report["status"], "HOLD")
+
     def test_mismatch_sha_and_symlink_fail_before_execution(self):
         self.binary.write_bytes(b"changed")
         with self.assertRaisesRegex(identity.ProbeError, "binary-sha256-mismatch"):

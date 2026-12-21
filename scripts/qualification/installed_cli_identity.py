@@ -17,7 +17,7 @@ import subprocess
 import tempfile
 import sys
 
-from conformance_receipts import SHA40, SHA64, validate_manifest
+from conformance_receipts import SHA40, SHA64, platform_matrix, validate_manifest
 from daemon_json_contract import reject_non_json_constant, unique_json_pairs
 
 TARGET_PLATFORMS = {"linux": "linux", "win32": "windows", "darwin": "macos"}
@@ -153,6 +153,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path,
                         default=Path(__file__).with_name("conformance_inventory.json"))
+    parser.add_argument("--platform-matrix", action="store_true",
+                        help="use the OS-specific case IDs from conformance_receipts")
     parser.add_argument("--case-id", required=True)
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--binary", default="gg-core-cli.exe" if os.name == "nt"
@@ -165,6 +167,8 @@ def main(argv=None):
         manifest = json.loads(args.manifest.read_text(encoding="utf-8"),
                               object_pairs_hook=unique_json_pairs,
                               parse_constant=reject_non_json_constant)
+        if args.platform_matrix:
+            manifest = platform_matrix(manifest)
         evidence = probe(manifest, args.case_id, args.stage, args.binary,
                          args.binary_sha256, args.source_sha)
         exclusive_receipt(args.receipt, [evidence])
