@@ -211,6 +211,10 @@ mod rebind_tests;
 #[path = "adaptive_executor_tests.rs"]
 mod adaptive_tests;
 
+#[cfg(test)]
+#[path = "adaptive_prebound_tests.rs"]
+mod adaptive_prebound_tests;
+
 #[cfg(all(test, feature = "gguf", feature = "onnx"))]
 #[path = "transition_real_fixtures.rs"]
 pub(crate) mod real_fixtures;

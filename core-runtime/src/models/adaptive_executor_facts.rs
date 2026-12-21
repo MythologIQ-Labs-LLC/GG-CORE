@@ -4,6 +4,8 @@
 
 use std::sync::Arc;
 
+use crate::models::lifecycle::ArtifactSetBinding;
+
 use super::{
     AdaptiveContext, BackendKind, EvidenceRecord, ExecutionTarget, ExecutorState, HardwareProfile,
     LiveIdentity, ModelHandle, ModelLifecycle, ModelSource,
@@ -12,6 +14,9 @@ use super::{
 /// Bind the resident's source to its tier's boot-verified inventory once,
 /// through the preparer's re-verification (the daemon's loader), and record
 /// it for exactly that handle. Any refusal leaves it unbound (no evidence).
+/// A source that arrives already bound counts only if it is exactly this
+/// tier's path, digest and inventory; otherwise it is evaluated unbound
+/// (the record is unchanged unless the tier's own re-binding succeeds).
 pub(super) async fn ensure_bound(
     ctx: &AdaptiveContext,
     state: &mut ExecutorState,
@@ -19,20 +24,23 @@ pub(super) async fn ensure_bound(
     handle: ModelHandle,
     source: Option<ModelSource>,
 ) -> Option<ModelSource> {
-    let source = source?;
-    if source.artifact_set.is_some() || !state.begin_binding(handle) {
-        return Some(source);
+    let mut source = source?;
+    let tier = tier_of(ctx, id, &source);
+    let prebound = source.artifact_set.is_some();
+    if prebound {
+        let tier_set = tier.as_ref().and_then(Option::as_ref);
+        if tier_set.map(|b| b.sha256.as_str()) == source.artifact_set_sha256() {
+            return Some(source);
+        }
+        source.artifact_set = None;
     }
-    let tiers = &ctx.loaded.policy.tiers;
-    let Some(index) = tiers.iter().position(|tier| tier.id == id) else {
+    let first = state.begin_binding(handle);
+    let Some(Some(binding)) = tier.filter(|_| first) else {
+        if first && prebound {
+            unbound_warning(id);
+        }
         return Some(source);
     };
-    let Some(binding) = ctx.loaded.tier_sets[index].clone() else {
-        return Some(source);
-    };
-    if source.relative_path != tiers[index].path || source.sha256 != tiers[index].sha256 {
-        return Some(source);
-    }
     let (prep, mut candidate) = (Arc::clone(&ctx.preparer), source.clone());
     let verified = tokio::task::spawn_blocking(move || {
         prep.rebind_artifact_set(&mut candidate, &binding)
@@ -44,12 +52,32 @@ pub(super) async fn ensure_bound(
             return Some(bound);
         }
     }
+    unbound_warning(id);
+    Some(source)
+}
+
+/// The boot-verified inventory (if any) of the policy tier named `id`;
+/// `None` unless `source` is that tier's exact path and digest.
+fn tier_of(
+    ctx: &AdaptiveContext,
+    id: &str,
+    source: &ModelSource,
+) -> Option<Option<ArtifactSetBinding>> {
+    let tiers = &ctx.loaded.policy.tiers;
+    let index = tiers.iter().position(|tier| tier.id == id)?;
+    let tier = &tiers[index];
+    if source.relative_path != tier.path || source.sha256 != tier.sha256 {
+        return None;
+    }
+    Some(ctx.loaded.tier_sets[index].clone())
+}
+
+fn unbound_warning(id: &str) {
     tracing::warn!(
         target: "gg_core::adaptive",
         model = %id,
-        "resident tier is not bound to its pinned artifact set; no evidence applies"
+        "resident is not bound to its tier's pinned artifact set; no evidence applies"
     );
-    Some(source)
 }
 
 /// Evidence per tier (aligned with the policy): the resident by its own

@@ -18,35 +18,46 @@ use crate::models::adaptive_policy::LoadedAdaptivePolicy;
 use crate::models::adaptive_test_fixtures::{binding, gguf_catalog, policy, policy_value, tier};
 use crate::models::evidence_test_fixtures::{catalog, fill, text_workload, RecordSpec};
 
-const LOW: &str = "models/low.gguf";
-const HIGH: &str = "models/high.gguf";
+pub(super) const LOW: &str = "models/low.gguf";
+pub(super) const HIGH: &str = "models/high.gguf";
 
-fn two_tiers() -> Value {
+pub(super) fn two_tiers() -> Value {
     policy_value(vec![tier("low", '1'), tier("high", '2')])
 }
 
-struct Rig {
-    lc: Arc<ModelLifecycle>,
-    limits: crate::memory::ResourceLimits,
-    fake: Arc<Fake>,
-    ctx: AdaptiveContext,
+pub(super) struct Rig {
+    pub(super) lc: Arc<ModelLifecycle>,
+    pub(super) limits: crate::memory::ResourceLimits,
+    pub(super) fake: Arc<Fake>,
+    pub(super) ctx: AdaptiveContext,
 }
 
 /// low (300 B, q 6000, p95 100) and high (500 B, q 9000, p95 400), both
 /// bound to synthetic inventories; the fake re-binding accepts.
-fn make_rig(policy_json: &Value, high: Target) -> Rig {
-    let (lc, limits, engine) = lifecycle_with_engine(1_000);
-    let fake = Fake::with(&[(LOW, target(300, &fill('1'))), (HIGH, high)]);
-    let workload = text_workload();
+pub(super) fn make_rig(policy_json: &Value, high: Target) -> Rig {
     let records = [
         RecordSpec::new('a', 6_000, 100),
         RecordSpec::new('5', 9_000, 400),
     ];
+    let sets = vec![Some(binding('a')), Some(binding('5'))];
+    make_rig_with(policy_json, high, &records, sets)
+}
+
+/// [`make_rig`] with explicit evidence records and tier inventories.
+pub(super) fn make_rig_with(
+    policy_json: &Value,
+    high: Target,
+    records: &[RecordSpec],
+    tier_sets: Vec<Option<crate::models::lifecycle::ArtifactSetBinding>>,
+) -> Rig {
+    let (lc, limits, engine) = lifecycle_with_engine(1_000);
+    let fake = Fake::with(&[(LOW, target(300, &fill('1'))), (HIGH, high)]);
+    let workload = text_workload();
     let loaded = LoadedAdaptivePolicy {
         policy: policy(policy_json),
-        catalog: catalog(&records, &workload),
+        catalog: catalog(records, &workload),
         workload,
-        tier_sets: vec![Some(binding('a')), Some(binding('5'))],
+        tier_sets,
     };
     let ctx = context(&lc, &engine, &fake, loaded);
     Rig {
@@ -57,7 +68,7 @@ fn make_rig(policy_json: &Value, high: Target) -> Rig {
     }
 }
 
-fn context(
+pub(super) fn context(
     lc: &Arc<ModelLifecycle>,
     engine: &Arc<InferenceEngine>,
     fake: &Arc<Fake>,
@@ -77,11 +88,11 @@ fn context(
     }
 }
 
-async fn step(rig: &Rig, state: &mut ExecutorState, depth: usize) -> StepOutcome {
+pub(super) async fn step(rig: &Rig, state: &mut ExecutorState, depth: usize) -> StepOutcome {
     adaptive_step(&rig.ctx, state, depth, Instant::now()).await
 }
 
-fn switched(outcome: StepOutcome) -> u64 {
+pub(super) fn switched(outcome: StepOutcome) -> u64 {
     match outcome {
         StepOutcome::Attempted {
             outcome: SwitchOutcome::Switched { to_handle, .. },
