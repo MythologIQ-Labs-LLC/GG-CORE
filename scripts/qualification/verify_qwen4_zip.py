@@ -44,7 +44,14 @@ def unique(pairs):
 
 
 def check_conversation(receipt):
-    """Mirror the v2 journey's repeated greedy reply and favourite-colour fixture."""
+    """Check v2 context coverage, greedy repeat and favourite-colour recall."""
+    # The capped journey needs >=16K tokens, so only uncapped prompts qualify at 8K.
+    long = receipt.get("long_prompt")
+    require(isinstance(long, dict) and long.get("text_capped") is False, "missing uncapped 8K run")
+    prompt, count, used = (long.get(k) for k in ("prompt_tokens", "completion_tokens", "context_tokens_used"))
+    require(all(type(n) is int for n in (prompt, count, used))
+            and prompt * 5 >= 8192 * 3 and 0 < count <= 64 and prompt + count == used <= 8192
+            and long.get("finish_reason") in ("stop", "length"), "invalid 8K prompt coverage")
     greedy = receipt.get("greedy")
     outputs = greedy.get("outputs") if isinstance(greedy, dict) else None
     require(isinstance(outputs, list) and len(outputs) == 2 and isinstance(outputs[0], str)

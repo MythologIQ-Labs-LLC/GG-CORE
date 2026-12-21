@@ -38,6 +38,12 @@ class ZipTests(unittest.TestCase):
                        status=dict(resources=dict(admission_slots_used=0, admission_slots_limit=1)))
         receipt["greedy"] = dict(outputs=["same", "same"])
         receipt["multi_turn"] = dict(output="Teal.", completion_tokens=2, finish_reason="stop")
+        long = dict(prompt_tokens=4916, completion_tokens=64, context_tokens_used=4980,
+                    text_capped=False, finish_reason="length")
+        if isinstance(mode, dict):
+            long.update(mode)
+            mode = "long"
+        receipt["long_prompt"] = long
         if mode == "different":
             receipt["greedy"]["outputs"][1] = "other"
         if mode == "blank":
@@ -198,6 +204,17 @@ class ZipTests(unittest.TestCase):
                      "aborted-recovery", "shutdown-error", "runner-error"):
             with self.subTest(mode=mode), self.assertRaises(ValueError):
                 self.check(mode)
+
+    def test_long_prompt(self):
+        self.check(dict(prompt_tokens=8128, context_tokens_used=8192))
+        for change in (dict(prompt_tokens=4915, context_tokens_used=4979),
+                       dict(prompt_tokens=8129, context_tokens_used=8193),
+                       dict(context_tokens_used=4979), dict(text_capped=True),
+                       dict(completion_tokens=65, context_tokens_used=4981),
+                       dict(completion_tokens=True, context_tokens_used=4917),
+                       dict(finish_reason="cancelled")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.check(change)
 
     def test_conversation_evidence(self):
         for mode in ("different", "blank", "single", "lost-history", "missing-turn",
