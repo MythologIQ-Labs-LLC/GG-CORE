@@ -43,6 +43,23 @@ def unique(pairs):
     return result
 
 
+def check_stream_and_idle(receipt):
+    """Mirror the signed journey's stream and post-recovery status observations."""
+    stream = receipt.get("stream")
+    require(isinstance(stream, dict) and type(stream.get("exit")) is int and stream["exit"] == 0
+            and type(stream.get("bytes")) is int and stream["bytes"] > 0,
+            "missing or unsuccessful stream")
+    status = receipt.get("status")
+    resources = status.get("resources") if isinstance(status, dict) else None
+    require(isinstance(resources, dict), "missing daemon resource counters")
+    used = resources.get("admission_slots_used")
+    limit = resources.get("admission_slots_limit")
+    env = receipt.get("daemon_env")
+    require(type(used) is int and used == 0 and type(limit) is int and limit > 0
+            and isinstance(env, dict) and str(limit) == env.get("GG_CORE_MAX_CONCURRENT"),
+            "admission slots busy or inconsistent after recovery")
+
+
 def check_recovery(receipt):
     require("shutdown_error" not in receipt and "runner_error" not in receipt,
             "development run recorded an error")
@@ -50,7 +67,7 @@ def check_recovery(receipt):
     for key in ("after_cancel", "after_refusal", "after_restart"):
         reply = receipt.get(key)
         require(isinstance(reply, dict) and type(reply.get("completion_tokens")) is int
-                and reply["completion_tokens"] > 0 and reply.get("finish_reason") in ("stop", "length"),
+                and 0 < reply["completion_tokens"] <= 16 and reply.get("finish_reason") in ("stop", "length"),
                 f"missing or incomplete recovery inference: {key}")
     stops = receipt.get("shutdowns")
     require(isinstance(stops, list) and len(stops) == 2 and all(
@@ -172,6 +189,7 @@ def verify(path, expected, unpacked=None, checkout=None):
             require(receipt.get("gpu_reclamation", {}).get("verdict") == "PASS"
                     and receipt["gpu_reclamation"].get("failures") == [], "GPU reclamation unconfirmed")
             check_recovery(receipt)
+            check_stream_and_idle(receipt)
             build = prov["source"]["build_commit"]
             require(re.fullmatch("[0-9a-f]{40}", build) and root.endswith(build[:7]), "build identity")
             require(prov["schema"] == "gg-core-dev-package-provenance-v1", "provenance schema")

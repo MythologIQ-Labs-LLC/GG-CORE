@@ -33,8 +33,27 @@ class ZipTests(unittest.TestCase):
                        unload_exit=0, listed_after_unload=[],
                        daemon_gpu_mib=dict(loaded=3146, after_unload=250),
                        gpu_held_after_unload_mib=1859, memory={"before_serve": {"gpu_used_mib": 600}})
+        receipt.update(stream=dict(exit=0, bytes=12),
+                       daemon_env={"GG_CORE_MAX_CONCURRENT": "1"},
+                       status=dict(resources=dict(admission_slots_used=0, admission_slots_limit=1)))
+        if mode == "absent-stream":
+            del receipt["stream"]
+        if mode == "empty-stream":
+            receipt["stream"]["bytes"] = 0
+        if mode == "failed-stream":
+            receipt["stream"]["exit"] = 1
+        if mode == "missing-resources":
+            del receipt["status"]["resources"]
+        if mode == "busy":
+            receipt["status"]["resources"]["admission_slots_used"] = 1
+        if mode == "wrong-limit":
+            receipt["status"]["resources"]["admission_slots_limit"] = 2
+        if mode == "boolean-used":
+            receipt["status"]["resources"]["admission_slots_used"] = False
         for key in ("after_cancel", "after_refusal", "after_restart"):
             receipt[key] = dict(completion_tokens=3, finish_reason="stop")
+        if mode == "over-budget":
+            receipt["after_cancel"]["completion_tokens"] = 17
         if mode == "valid":
             receipt["after_restart"].update(completion_tokens=16, finish_reason="length")
         if mode == "missing-recovery":
@@ -161,6 +180,12 @@ class ZipTests(unittest.TestCase):
     def test_recovery_requires_completed_followup(self):
         for mode in ("missing-recovery", "empty-recovery", "boolean-count",
                      "aborted-recovery", "shutdown-error", "runner-error"):
+            with self.subTest(mode=mode), self.assertRaises(ValueError):
+                self.check(mode)
+
+    def test_stream_and_idle_recovery(self):
+        for mode in ("absent-stream", "empty-stream", "failed-stream", "missing-resources",
+                     "busy", "wrong-limit", "boolean-used", "over-budget"):
             with self.subTest(mode=mode), self.assertRaises(ValueError):
                 self.check(mode)
 
