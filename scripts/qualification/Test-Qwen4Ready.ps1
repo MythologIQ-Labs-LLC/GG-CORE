@@ -17,6 +17,12 @@ try {
     Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\where.exe') (Join-Path $root 'bin\gg-core-cli.exe')
     $env:USERPROFILE = Join-Path $root 'profile'
     $module = Import-Module (Join-Path $root 'scripts\GgCoreDev.psm1') -Force -PassThru
+    $r = Invoke-Gg @('ready')
+    if ($r.code -ne 1 -or $r.text -notmatch 'Qwen4 not ready' -or
+        $r.text -notmatch 'ready --wait' -or $r.text -match 'CategoryInfo|FullyQualifiedErrorId') {
+        throw "Unexpected first-start message: $($r.text)"
+    }
+    if ([IO.File]::Exists($TokenFile)) { throw 'Readiness probe created a token' }
     Initialize-GgToken
     & $module {
         function Test-GgLauncherActive { return $true }
@@ -46,7 +52,8 @@ try {
     $r = Invoke-Gg @('ready')
     if ($r.code -ne 1 -or $r.text -notmatch 'Launcher active, Qwen4 not ready') { throw "ready while loading: $($r.text)" }
     $r = Invoke-Gg @('ready', '--wait', '3')
-    if ($r.code -ne 1 -or $r.text -notmatch 'Waiting for Qwen4' -or $r.text -notmatch 'Not ready after 3 s') {
+    if ($r.code -ne 1 -or $r.text -notmatch 'Waiting for Qwen4' -or
+        $r.text -match 'model verification takes' -or $r.text -notmatch 'Not ready after 3 s') {
         throw "ready --wait while loading: $($r.text)"
     }
     $r = Invoke-Gg @('ready', '--wait', 'soon')
