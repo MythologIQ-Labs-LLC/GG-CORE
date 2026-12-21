@@ -5,6 +5,7 @@ Not an independent consumer, long-run test or quantitative memory gate.
 """
 from concurrent.futures import ThreadPoolExecutor
 import json
+from daemon_json_contract import strict_document
 import time
 
 import journey_cli as cli
@@ -26,7 +27,7 @@ def require_refusal(result, phrase):
 
 def validate_status(payload):
     try:
-        doc = json.loads(payload)
+        doc = strict_document(payload)
         stats = doc["requests"]
         scheduler = doc["scheduler"]
         if doc["health"] != "healthy" or not isinstance(stats, dict):
@@ -46,7 +47,7 @@ def invoke_json(binary, env, args):
     if result.returncode:
         raise cli.JourneyError("typed-positive-request-refused")
     try:
-        return json.loads(result.stdout)
+        return strict_document(result.stdout)
     except (ValueError, UnicodeError) as exc:
         raise cli.JourneyError("typed-invalid-json") from exc
 

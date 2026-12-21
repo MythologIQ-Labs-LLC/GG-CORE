@@ -120,6 +120,12 @@ fn decode_reply(
                     })?;
                     Ok((json, tokens_generated))
                 }
+                StructuredOutcome::Refused {
+                    error_code: crate::ipc::protocol::InferenceErrorCode::ExecutionFailed,
+                    error,
+                } if error == crate::engine::structured::TOKEN_LIMIT => {
+                    Err(protocol_error("structured request refused (TokenLimit)"))
+                }
                 StructuredOutcome::Refused { error_code, .. } => Err(CliError::Protocol(format!(
                     "structured request refused ({error_code:?})"
                 ))),

@@ -103,3 +103,26 @@ async fn shutdown_drains_queued_structured_work_and_refuses_late_work() {
     let late = enqueue(&queue).await;
     assert!(matches!(late, Err(ref m) if *m == QueueError::ShuttingDown.to_string()));
 }
+
+#[cfg(feature = "gguf")]
+#[test]
+fn native_budget_reason_survives_only_the_expected_error_variant() {
+    use crate::engine::structured::TOKEN_LIMIT;
+    use crate::engine::InferenceError as Native;
+    let refusal = Native::OutputFiltered {
+        reason: TOKEN_LIMIT.into(),
+    };
+    assert_eq!(queue_error(generation_error(refusal)), TOKEN_LIMIT);
+    for other in [
+        Native::ModelError(TOKEN_LIMIT.into()),
+        Native::OutputFiltered {
+            reason: "structured generation did not complete".into(),
+        },
+    ] {
+        assert_ne!(queue_error(generation_error(other)), TOKEN_LIMIT);
+    }
+    assert_ne!(
+        queue_error(InferenceError::InvalidParams(TOKEN_LIMIT.into())),
+        TOKEN_LIMIT
+    );
+}

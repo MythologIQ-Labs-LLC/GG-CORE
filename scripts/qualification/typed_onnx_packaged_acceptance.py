@@ -14,7 +14,7 @@ import platform
 import re
 import secrets
 import subprocess
-import sys
+from daemon_json_contract import strict_document, version_has_feature
 import tempfile
 
 from journey_cli import JourneyError
@@ -107,13 +107,13 @@ def typed(binary, env, mode, model, prompt):
     if result.returncode != 0:
         raise AcceptanceError(f"{mode}-command-refused")
     try:
-        return json.loads(result.stdout)
+        return strict_document(result.stdout, require_object=True)
     except (ValueError, UnicodeError) as exc:
         raise AcceptanceError(f"{mode}-invalid-json") from exc
 
 
 def required_refusal(result, phrase, name):
-    if result.returncode == 0 or phrase.encode() not in result.stderr.lower():
+    if result.returncode != 1 or result.stdout or phrase.encode() not in result.stderr.lower():
         raise AcceptanceError(f"{name}-refusal-not-proven")
 
 
@@ -145,10 +145,10 @@ def verify_version(binary, env, expected):
     if result.returncode:
         raise AcceptanceError("version-command-failed")
     try:
-        version = json.loads(result.stdout)
+        version = strict_document(result.stdout)
     except ValueError as exc:
         raise AcceptanceError("version-invalid-json") from exc
-    if version.get("commit") != expected or "onnx" not in version.get("features", []):
+    if not version_has_feature(version, expected, "onnx"):
         raise AcceptanceError("producer-identity-or-feature-mismatch")
 
 
@@ -226,7 +226,7 @@ def main(argv=None):
     try:
         if not 1 <= args.startup_timeout <= 900:
             raise AcceptanceError("invalid-startup-timeout")
-        spec = json.loads(args.spec.read_text(encoding="utf-8"))
+        spec = strict_document(args.spec.read_text(encoding="utf-8"))
         binary = verify_spec(spec, args.stage)
         receipt["runtime_custody"] = runtime_receipt(args, binary, spec["source_commit"])
         receipt.update(source_commit=spec["source_commit"], binary_sha256=spec["binary_sha256"],
@@ -247,4 +247,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

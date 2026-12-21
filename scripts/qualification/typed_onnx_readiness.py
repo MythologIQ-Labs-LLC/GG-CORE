@@ -3,12 +3,12 @@
 A responsive daemon may still be loading or have only one typed model ready.
 The packaged acceptance loop must not treat a zero exit code as that evidence.
 """
-import json
+from daemon_json_contract import strict_document
 
 
 def typed_models_ready(payload):
     try:
-        report = json.loads(payload)
+        report = strict_document(payload)
     except (ValueError, UnicodeError) as exc:
         raise ValueError("invalid-model-list-json") from exc
     if not isinstance(report, dict) or not isinstance(report.get("models"), list):
@@ -32,10 +32,9 @@ def typed_models_ready(payload):
         if handle in ready:
             raise ValueError("duplicate-model-handle")
         ready[handle] = set(caps)
-    if len(ready) < 2:
-        return False
-    return (any("embedding" in caps for caps in ready.values())
-            and any("text_classification" in caps for caps in ready.values()))
+    embeddings = {h for h, caps in ready.items() if "embedding" in caps}
+    classifiers = {h for h, caps in ready.items() if "text_classification" in caps}
+    return bool(embeddings and classifiers and len(embeddings | classifiers) >= 2)
 
 
 def wait_typed_ready(invoke, binary, env, daemon, timeout, sleep=None, clock=None):

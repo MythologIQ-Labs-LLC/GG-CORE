@@ -23,6 +23,26 @@ def reject_non_json_constant(value):
     raise ValueError(f"non-JSON numeric constant: {value}")
 
 
+def strict_document(payload, *, require_object=False):
+    """Parse one CLI evidence document without accepting ambiguous fields."""
+    try:
+        doc = json.loads(payload, object_pairs_hook=unique_json_pairs,
+                         parse_constant=reject_non_json_constant)
+        if require_object and not isinstance(doc, dict):
+            raise ValueError("expected an object")
+        return doc
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("invalid evidence JSON") from exc
+
+
+def version_has_feature(version, commit, feature):
+    if not isinstance(version, dict) or version.get("commit") != commit:
+        return False
+    features = version.get("features")
+    return (isinstance(features, list) and all(isinstance(item, str) for item in features)
+            and feature in features)
+
+
 def model_entries(payload):
     """Validate the whole model list, not just a convenient matching entry."""
     models = payload.get("models") if isinstance(payload, dict) else None

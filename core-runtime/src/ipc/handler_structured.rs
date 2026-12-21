@@ -197,6 +197,11 @@ fn worker_outcome(
         Ok(Ok(result)) if result.finished && result.tokens_generated <= max_tokens => {
             StructuredInferenceResponse::complete(id, result.output, result.tokens_generated)
         }
+        Ok(Err(message)) if message == crate::engine::structured::TOKEN_LIMIT => refuse(
+            id,
+            crate::engine::structured::TOKEN_LIMIT,
+            InferenceErrorCode::ExecutionFailed,
+        ),
         Ok(Err(message)) => {
             let code = match message.as_str() {
                 "Inference failed: structured working memory admission refused" => {

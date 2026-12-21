@@ -12,7 +12,7 @@
 # --version-json file with `gg-core-cli version --json` output; by default
 #                the packaged binary itself is run once to obtain it.
 # --label        "release" additionally requires the gguf feature and a real
-#                commit hash. Default: dev.
+#                full 40-character commit hash. Default: dev.
 # Output: <out>/gg-core-v<ver>-<target>-offline/ plus a deterministic
 # .tar.gz (GNU tar, sorted names, fixed mtime/owner, gzip -n) and .sha256.
 set -euo pipefail
@@ -67,7 +67,7 @@ read_identity() {
 check_release_label() {
   [ "$LABEL" = release ] || return 0
   [[ "$FEATURES" == *'"gguf"'* ]] || die "release package refused: binary lacks the gguf feature"
-  [[ "$COMMIT" =~ ^[0-9a-f]{7,40}$ ]] || die "release package refused: commit is not a hash ($COMMIT)"
+  [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "release package refused: commit must be a full 40-character lowercase Git hash ($COMMIT)"
 }
 
 copy_file() { # src dest-rel mode

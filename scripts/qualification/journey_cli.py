@@ -5,7 +5,7 @@ so the journey exercises the operator contract. Helpers return stable,
 non-sensitive codes; prompts, generated text and tokens never leave here.
 """
 import contextlib
-import json
+from daemon_json_contract import strict_document
 import subprocess
 import threading
 import time
@@ -33,7 +33,7 @@ def parse_models(payload):
     lists as name ``model``).
     """
     try:
-        report = json.loads(payload)
+        report = strict_document(payload)
     except (ValueError, UnicodeError) as exc:
         raise JourneyError("models-list-invalid-json") from exc
     models = report.get("models") if isinstance(report, dict) else None

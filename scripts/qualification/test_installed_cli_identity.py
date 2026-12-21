@@ -29,7 +29,7 @@ class InstalledCliIdentityTests(unittest.TestCase):
 
     def version(self, **changes):
         doc = {"name": "GG-CORE", "commit": SHA, "version": "0.1.0",
-               "protocol_version": "V1", "target": self.platform + "-x86_64",
+               "protocol_version": "V1", "target": self.platform + ("-aarch64" if self.platform == "macos" else "-x86_64"),
                "features": []}
         doc.update(changes)
         return subprocess.CompletedProcess([], 0, json.dumps(doc).encode(), b"")
@@ -46,6 +46,36 @@ class InstalledCliIdentityTests(unittest.TestCase):
         self.assertEqual(output["status"], "HOLD")
         self.assertFalse(output["release_authorized"])
         self.assertEqual(output["counts"]["RECORDED_PASS"], 1)
+
+    def test_matrix_rejects_missing_or_changed_required_cases(self):
+        rows = MANIFEST["cases"]
+        for cases in (rows[:-1], [dict(rows[0], tier="installed"), *rows[1:]]):
+            with self.subTest(count=len(cases)), self.assertRaises(ValueError):
+                receipts.platform_matrix(dict(MANIFEST, cases=cases))
+
+    def test_matrix_requires_exact_cli_target_at_production_and_review(self):
+        matrix = receipts.platform_matrix(MANIFEST)
+        for os_name, target, wrong in [
+            ("linux", "linux-x86_64", "linux-aarch64"),
+            ("windows", "windows-x86_64", "windows-x86"),
+            ("macos", "macos-aarch64", "macos-x86_64"),
+        ]:
+            def probe(value):
+                return identity.probe(matrix, CASE + "_" + os_name, self.root,
+                                      self.name, self.digest, SHA,
+                                      runner=lambda *a, **kw: self.version(target=value))
+
+            with self.subTest(platform=os_name), patch.dict(
+                    identity.TARGET_PLATFORMS, {sys.platform: os_name}):
+                with self.assertRaisesRegex(identity.ProbeError, "architecture"):
+                    probe(wrong)
+                item = probe(target)
+                result = receipts.report(matrix, [item], SHA)
+                case = next(x for x in result["cases"] if x["id"] == item["id"])
+                self.assertEqual(case["observed_target"], target)
+                for value in (None, wrong):
+                    with self.assertRaisesRegex(ValueError, "target"):
+                        receipts.report(matrix, [dict(item, observed_target=value)], SHA)
 
     def test_matrix_cli_receipt_round_trip(self):
         dest = self.root / "matrix.json"

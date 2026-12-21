@@ -63,6 +63,20 @@ class BashPackagingTests(unittest.TestCase):
         archive = first.name + ".tar.gz"
         self.assertEqual(s.sha256(first.parent / archive), s.sha256(second.parent / archive))
 
+    def test_release_requires_full_source_commit(self):
+        for length in (7, 39, 41):
+            with self.subTest(length=length):
+                res, pkg = self.build("1.0.0", label="release", commit="a" * length,
+                                      out=f"short-{length}")
+                self.assert_refused(res, "commit")
+                self.assertFalse(pkg.exists())
+
+    def test_release_accepts_full_commit_and_dev_retains_short_id(self):
+        for label, commit in [("release", s.COMMIT), ("dev", s.COMMIT[:7])]:
+            res, pkg = self.build("1.0.0", label=label, commit=commit, out=label)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue(pkg.is_dir())
+
     def test_release_label_refuses_missing_gguf_and_unknown_commit(self):
         res, pkg = self.build("1.0.0", label="release", features=("ffi",), out="nogguf")
         self.assert_refused(res, "gguf")

@@ -114,3 +114,34 @@ fn out_of_range_token_ids_are_blocked() {
     assert!(is_blocked(&blocked, LlamaToken::new(2)));
     assert!(is_blocked(&blocked, LlamaToken::new(-1)));
 }
+
+#[test]
+fn only_a_strictly_smaller_requested_budget_is_attributable() {
+    for (requested, room, expected) in [(1, 2, true), (1, 1, false), (2, 1, false), (0, 1, false)] {
+        let refusal = budget_refusal(requested, room);
+        assert_eq!(
+            matches!(refusal, InferenceError::OutputFiltered { reason }
+                if reason == crate::engine::structured::TOKEN_LIMIT),
+            expected
+        );
+    }
+}
+
+#[test]
+fn one_non_eog_token_refuses_without_returning_a_prefix() {
+    let _serial = super::super::test_fixture::serial();
+    let Some(backend) = load() else {
+        return;
+    };
+    let contract = StructuredContract::compile(ENUM_AND_INTEGER).unwrap();
+    let config = InferenceConfig {
+        max_tokens: Some(1),
+        temperature: 0.0,
+        ..InferenceConfig::default()
+    };
+    let mut ctx = backend.create_context().expect("fixture context");
+    let prompt = "Reply with JSON.";
+    let result = backend.generate_structured_in(&mut ctx, prompt, &config, &contract, None);
+    assert!(matches!(result, Err(InferenceError::OutputFiltered { reason })
+        if reason == crate::engine::structured::TOKEN_LIMIT));
+}

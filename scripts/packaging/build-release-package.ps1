@@ -9,7 +9,7 @@
   deterministic .tar.gz (System32 tar.exe, sorted list, fixed mtime/owner,
   ustar, no gzip timestamp) with a .sha256 file.
 
-  A release-labelled package requires the gguf feature, a commit hash, the
+  A release-labelled package requires the gguf feature, a full 40-character commit hash, the
   verified app-local MSVC runtime and a valid Authenticode signature by
   'MythologIQ Labs, LLC' on gg-core-cli.exe and gg_core.dll. Signing itself
   follows the company Windows code-signing standard and is not done here.
@@ -65,7 +65,7 @@ function Read-Identity {
 function Assert-ReleaseLabel($Identity) {
   if ($Label -ne 'release') { return }
   if (@($Identity.features) -notcontains 'gguf') { throw 'release package refused: binary lacks the gguf feature' }
-  if ($Identity.commit -cnotmatch '^[0-9a-f]{7,40}$') { throw "release package refused: commit is not a hash ($($Identity.commit))" }
+  if ($Identity.commit -isnot [string] -or $Identity.commit -cnotmatch '\A[0-9a-f]{40}\z') { throw "release package refused: commit must be a full 40-character lowercase Git hash ($($Identity.commit))" }
   foreach ($name in $RuntimeFiles) {
     if (-not (Test-Path -LiteralPath (Join-Path $Release $name) -PathType Leaf)) { throw "release package refused: $name missing" }
   }

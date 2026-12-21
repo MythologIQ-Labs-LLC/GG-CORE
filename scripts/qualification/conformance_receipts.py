@@ -111,6 +111,9 @@ def report(manifest, submitted, source_sha):
             value = item.get(key)
             require(value is None or isinstance(value, str), "invalid reference: " + key)
         if state == "PASS":
+            if "required_cli_target" in declaration:
+                require(item.get("observed_target") == declaration["required_cli_target"],
+                        "wrong or missing CLI target: " + ident)
             require(isinstance(item.get("evidence_ref"), str) and item["evidence_ref"].strip(),
                     "PASS needs evidence_ref: " + ident)
             if (declaration["tier"] == "installed" or item.get("binary_path") is not None
@@ -149,6 +152,10 @@ def report(manifest, submitted, source_sha):
             "owner_decision_ref": None if item is None else item.get("owner_decision_ref"),
             "evidence_ref": None if item is None else item.get("evidence_ref"),
         })
+        if "required_cli_target" in definition:
+            outcomes[-1]["required_cli_target"] = definition["required_cli_target"]
+            outcomes[-1]["observed_target"] = (
+                item["observed_target"] if status == "RECORDED_PASS" else None)
     return {
         "schema_version": 1,
         "source_sha": source_sha,
@@ -164,11 +171,15 @@ def platform_matrix(manifest):
     """Expand the bundled inventory for #112. Platform coverage alone cannot
     attest OS version, architecture, accelerator, ABI or the #160 model cells.
     """
+    supplied = validate_manifest(manifest)
+    baseline = read_json(Path(__file__).with_name("conformance_inventory.json"))
+    for ident, required in validate_manifest(baseline).items():
+        require(supplied.get(ident) == required, "missing or modified required case: " + ident)
     rows = []
     platforms = ("windows", "linux", "macos")
-    for case in validate_manifest(manifest).values():
+    for case in supplied.values():
         if case["platform"] != "any":
-            rows.append(case)
+            rows.append(dict(case))
             continue
         for platform in platforms:
             rows.append(dict(case, id=case["id"] + "_" + platform, platform=platform))
@@ -177,6 +188,11 @@ def platform_matrix(manifest):
             rows.append(dict(id=interface + "_external_installed_" + platform,
                              platform=platform, interface=interface, tier="installed",
                              features=[], model_required=False))
+    # Rust std::env::consts::ARCH spells Apple arm64 as aarch64.
+    for row in rows:
+        if row["interface"] == "cli" and row["tier"] == "installed":
+            arch = "aarch64" if row["platform"] == "macos" else "x86_64"
+            row["required_cli_target"] = row["platform"] + "-" + arch
     expanded = dict(manifest, cases=rows)
     validate_manifest(expanded)
     return expanded
