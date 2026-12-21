@@ -150,7 +150,11 @@ function Send-GgStreamTurn {
 function Split-GgReasoning {
     param([string]$Text)
     $at = $Text.LastIndexOf('</think>')
-    if ($at -lt 0) { return @('', $Text) }
+    if ($at -lt 0) {
+        # A truncated reasoning block must not enter the next prompt.
+        if ($Text.Contains('<think>')) { return @($Text, '') }
+        return @('', $Text)
+    }
     $answer = $Text.Substring($at + 8).Trim()
     if ($answer.Contains('<think>')) { $answer = '' }
     return @($Text.Substring(0, $at).Trim(), $answer)
