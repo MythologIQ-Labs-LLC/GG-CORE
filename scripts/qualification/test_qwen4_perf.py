@@ -1,4 +1,5 @@
 """Real pipe and child lifecycle checks for the streamed benchmark."""
+import json
 import os
 import subprocess
 import sys
@@ -196,11 +197,31 @@ class TerminalReceiptTests(unittest.TestCase):
 
     def test_two_streams_no_replay(self):
         times = [(1, 3, (None, 123), (12, 11)), (2, 3, (None, 124), (600, 1))]
+        snaps = iter([(0, 0, 0, 0), (12, 6_000_000, 10, 500_000_000), (612, 606_000_000, 10, 500_000_000)])
+
+        def status_only(binary, env, args, timeout=0):
+            # Native counters are read between the timed streams; any other request is inference.
+            if args != ["status", "--json"]:
+                raise AssertionError("extra inference")
+            totals = dict(zip(perf.PHASES_FOR_TEST, next(snaps)))
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"gguf_phase_totals": totals}))
+
         with patch.object(perf, "stream_timing", side_effect=times) as stream, \
                 patch.object(perf, "gpu_conditions"), patch.object(perf, "host_cpu_busy_pct"), \
                 patch.object(perf, "process_sample", return_value=None), \
-                patch.object(perf.cli, "invoke", side_effect=AssertionError("extra inference")):
+                patch.object(perf.cli, "invoke", side_effect=status_only) as invoke:
             row = perf.one_rep(Mock(), [])
         self.assertEqual(stream.call_count, 2)
+        self.assertEqual(invoke.call_count, 3)
         self.assertEqual(row["decode_tok_s"], 5)
         self.assertEqual(row["prefill_tok_s"], 300)
+        self.assertEqual(row["native_short"]["decode_tok_s"], 20.0)
+        self.assertEqual(row["native_long"]["prefill_tok_s"], 1000.0)
+        self.assertEqual(row["native_long"]["decode_commits"], 0)
+
+    def test_native_rates_need_complete_counters(self):
+        self.assertIsNone(perf.phases("not json"))
+        self.assertIsNone(perf.phases(json.dumps({"gguf_phase_totals": {"prefill_tokens_total": 1}})))
+        a = dict(zip(perf.PHASES_FOR_TEST, (5, 5, 5, 5)))
+        self.assertIsNone(perf.native_rates(a, dict(a, decode_ns_total=1)))
+        self.assertIsNone(perf.native_rates(None, a))

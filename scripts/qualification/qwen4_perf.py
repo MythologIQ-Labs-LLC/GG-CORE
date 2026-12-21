@@ -17,7 +17,8 @@ import time
 from pathlib import Path
 
 import journey_cli as cli
-from qwen4_perf_receipt import counts
+from qwen4_perf_host import gpu_conditions, host_cpu_busy_pct
+from qwen4_perf_receipt import PHASES as PHASES_FOR_TEST, counts, native_rates, phases  # noqa: F401
 from qwen4_functional import daemon_env
 from qwen4_process import gpu_used_mib, process_metrics, process_sample
 from qwen4_steps import FILLER, Run
@@ -83,13 +84,22 @@ def budget(run, timeout=60):
                                   "admission_slots_used", "admission_slots_limit")}
 
 
+def native(run):
+    out = cli.invoke(run.binary, run.env, ["status", "--json"], timeout=60)
+    return phases(out.stdout) if out.returncode == 0 else None
+
+
 def one_rep(run, long_args):
     conditions = gpu_conditions()
     host_cpu = host_cpu_busy_pct()
     before = process_sample(run.daemon.pid)
+    n0 = native(run)
     ttft, total, (mid, gpu_mid), (p_short, c_short) = stream_timing(run, ["--prompt", SHORT], 256)
+    n1 = native(run)
     prefill_s, _, _, (p_long, _) = stream_timing(run, long_args, 1)
-    return {"ttft_s": round(ttft, 3), "short_total_s": round(total, 3),
+    n2 = native(run)
+    return {"native_short": native_rates(n0, n1), "native_long": native_rates(n1, n2),
+            "ttft_s": round(ttft, 3), "short_total_s": round(total, 3),
             "short_prompt_tokens": p_short, "completion_tokens": c_short,
             "decode_tok_s": round((c_short - 1) / (total - ttft), 2) if c_short > 1 else None,
             "long_prompt_tokens": p_long, "long_ttft_s": round(prefill_s, 3),
@@ -97,29 +107,6 @@ def one_rep(run, long_args):
             "gpu_used_mib_during_decode": gpu_mid, "gpu_conditions_before": conditions,
             "host_cpu_busy_pct_before": host_cpu,
             "daemon_during_decode": process_metrics(before, mid)}
-
-
-def gpu_conditions():
-    """Device state before a repetition, to show whether other GPU work was competing."""
-    out = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,clocks.sm,temperature.gpu,"
-                          "power.draw,pstate,memory.used", "--format=csv,noheader,nounits"],
-                         capture_output=True, text=True, timeout=30, check=False)
-    fields = ("utilization_pct", "sm_clock_mhz", "temperature_c", "power_w", "pstate", "memory_used_mib")
-    rows = out.stdout.strip().splitlines() if out.returncode == 0 else []
-    return dict(zip(fields, (v.strip() for v in rows[0].split(",")))) if len(rows) == 1 else None
-
-
-def host_cpu_busy_pct():
-    """Whole-machine CPU use over two seconds with the daemon idle. The experts run on
-    the CPU, so other work here (a renderer, a compiler) directly lowers decode speed."""
-    command = ("(Get-Counter '\\Processor(_Total)\\% Processor Time' -SampleInterval 1 "
-               "-MaxSamples 2).CounterSamples | Select-Object -Last 1 -ExpandProperty CookedValue")
-    out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
-                         capture_output=True, text=True, timeout=60, check=False)
-    try:
-        return round(float(out.stdout.strip()), 1) if out.returncode == 0 else None
-    except ValueError:
-        return None
 
 
 def cancel_rep(run):
@@ -159,7 +146,14 @@ def cancel_rep(run):
 
 def medians(reps):
     keys = ("ttft_s", "decode_tok_s", "long_ttft_s", "prefill_tok_s")
-    return {k: statistics.median(r[k] for r in reps) for k in keys if all(r[k] is not None for r in reps)}
+    out = {k: statistics.median(r[k] for r in reps) for k in keys if all(r[k] is not None for r in reps)}
+    # Daemon-measured rates, kept apart from the CLI-derived ones above.
+    for name, part, key in (("native_decode_tok_s", "native_short", "decode_tok_s"),
+                            ("native_prefill_tok_s", "native_long", "prefill_tok_s")):
+        values = [(r.get(part) or {}).get(key) for r in reps]
+        if values and all(v is not None for v in values):
+            out[name] = statistics.median(values)
+    return out
 
 
 def main(argv=None):
