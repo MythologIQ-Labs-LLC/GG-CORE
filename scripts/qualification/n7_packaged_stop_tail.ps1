@@ -154,34 +154,49 @@ function Host-Load {
     if ($line) { [string]$line } else { $null }
 }
 $logicalCpus = [Environment]::ProcessorCount
-# Wall and CPU time from $t0 (stop sent) until two consecutive 100 ms samples add < 15 ms CPU.
+# Work backwards from a real sample boundary. No interpolation or shared deltas.
+function Test-QuietPair($samples) {
+    $us = 0L; $ticks = 0L; $windows = 0
+    for ($i = $samples.Count - 1; $i -ge 0; $i--) {
+        $us += $samples[$i].us
+        $ticks += $samples[$i].cpuTicks
+        if ($ticks -ge 150000) { return $false }
+        # One extra microsecond covers truncation of the two endpoint readings.
+        if ($us -ge 100001) {
+            $windows++
+            if ($windows -eq 2) { return $true }
+            $us = 0L; $ticks = 0L
+        }
+    }
+    return $false
+}
 function Quiesce($t0, $cpu0) {
-    # A CPU observation starting after reply/late-frame reads cannot know
-    # the precise stop instant during that gap. Keep a conservative upper
-    # bound from the original stop stopwatch, never manufacture a zero tail.
     $observedMs = $t0.ElapsedMilliseconds
     $observedUnix = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-    $prev = Cpu; $calm = 0; $n = 0; $last = $observedMs
-    $sampleStart = $t0.Elapsed.TotalMilliseconds
-    $previousMs = $sampleStart
+    $prev = [long][math]::Round((Cpu) * 10000)
+    $startUs = [long][math]::Floor($t0.Elapsed.TotalMilliseconds * 1000)
+    $previous = $startUs; $last = $observedMs; $confirmed = $null
     $samples = [Collections.Generic.List[object]]::new()
-    while ($calm -lt 2 -and $n -lt 300) {
-        Start-Sleep -Milliseconds 100
-        $now = Cpu; $at = $t0.Elapsed.TotalMilliseconds; $n++
+    while ($samples.Count -lt 3000 -and ($previous - $startUs) -lt 30000000) {
+        Start-Sleep -Milliseconds 10
+        $now = [long][math]::Round((Cpu) * 10000)
+        $at = [long][math]::Floor($t0.Elapsed.TotalMilliseconds * 1000)
         $delta = $now - $prev
-        if ($delta -lt 0) { throw 'Non-monotonic CPU observation' }
-        $samples.Add(@{ intervalMs = ($at - $previousMs); cpuMs = $delta })
-        if ($delta -lt 15) { $calm++ } else { $calm = 0; $last = $t0.ElapsedMilliseconds }
-        $prev = $now; $previousMs = $at
+        if ($delta -lt 0 -or $at -le $previous) { throw 'Non-monotonic sample' }
+        $samples.Add(@{ us = ($at - $previous); cpuTicks = $delta })
+        if ($delta -gt 0) { $last = $t0.ElapsedMilliseconds }
+        $prev = $now; $previous = $at
+        if (Test-QuietPair $samples) {
+            $confirmed = [math]::Ceiling(($at + 1) / 1000.0)
+            break
+        }
     }
-    # Retain the historical tail estimator. D2 includes both confirmation intervals.
-    $confirmed = $null
-    if ($calm -ge 2) { $confirmed = [math]::Ceiling($at) }
     @{ tailWallMs = $last; tailBound = 'conservativeUpperBound'
        cpuObservationStartMs = $observedMs; cpuObservationStartUnixMs = $observedUnix
-       tailCpuMs = [math]::Round($prev - $cpu0); quiesced = ($calm -ge 2); samples = $n
-       sampleStartMs = $sampleStart; cpuIntervals = $samples.ToArray()
-       confirmedQuietMs = $confirmed }
+       tailCpuMs = [math]::Round(($prev / 10000.0) - $cpu0)
+       quiesced = ($null -ne $confirmed); samples = $samples.Count
+       sampleStartUs = $startUs; cpuIntervals = $samples.ToArray()
+       sampler = 'rolling-v2'; requestedIntervalMs = 10; confirmedQuietMs = $confirmed }
 }
 function Read-StopFrames($c, $requestId, $timer) {
     $frames = @(); $ack = $null; $terminal = $null; $code = $null; $tokens = $null
@@ -397,6 +412,7 @@ foreach ($ctx in $Contexts) { foreach ($t in $Threads) {
         $env:CORE_AUTH_TOKEN = $token; $env:GG_CORE_SOCKET_PATH = "\\.\pipe\$pipe"
         $env:GG_CORE_N_CTX = "$ctx"; $env:GG_CORE_MAX_CONTEXT = "$ctx"; $env:GG_CORE_MAX_CONTEXT_TOKENS = "$ctx"; $env:GG_CORE_N_THREADS = "$t"; $env:GG_CORE_MAX_CONCURRENT = '2'
         if ($TraceLabels -contains $label) { $env:GG_CORE_STOP_TRACE = '1' }
+        else { Remove-Item Env:GG_CORE_STOP_TRACE -ErrorAction SilentlyContinue }
         $proc = Start-Process -FilePath "$root\gg-core-cli.exe" -ArgumentList 'serve', '--model', 'models/qwen/model.gguf', '--model-id', 'qwen' -WorkingDirectory $root -RedirectStandardError "$Out\$tag.err" -RedirectStandardOutput "$Out\$tag.out" -NoNewWindow -PassThru
         foreach ($k in 'CORE_AUTH_TOKEN', 'GG_CORE_SOCKET_PATH', 'GG_CORE_N_CTX', 'GG_CORE_MAX_CONTEXT', 'GG_CORE_MAX_CONTEXT_TOKENS', 'GG_CORE_N_THREADS', 'GG_CORE_MAX_CONCURRENT', 'GG_CORE_STOP_TRACE') { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
         $null = $proc.Handle; $ready = $false
