@@ -60,9 +60,12 @@ prefill expert backend together.
 
 ## Layer capture (7a58dfae and later)
 
-`probe336 MODEL cpu|hybrid one|split` is unchanged. Opt-in modes observe prompt chunks only:
+`probe336 MODEL cpu|hybrid one|split` is unchanged; `aligned` (12+12+13, added in the commit after 8cd93165) keeps the chunk-size multiset of `split` but leaves the only 4-row repack remainder at absolute position 36, as in `one`. Opt-in modes observe prompt chunks only:
 `... list DIR` writes every graph node to DIR/manifest.tsv; `... capture DIR REGEX` also saves
 raw bytes of nodes whose name fully matches REGEX; `probe336 selftest DIR` captures a known CPU
 graph. `capcmp.py` aligns captures by absolute position across schedules; `test_capture.py`
 holds the synthetic controls. `capture_runner.py` and `capture_summary.py` are the scripts used
 for the evidence in `capture-findings.md`.
+`capture_runner.py --exe PROBE [--env NAME=VALUE]` takes the probe path explicitly and applies
+`--env` only to the probes it starts. `routing.py` derives routed rows per expert per microbatch
+from captured `ffn_moe_topk-<layer>`.

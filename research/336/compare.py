@@ -6,7 +6,8 @@ from pathlib import Path
 import subprocess
 import sys
 
-CELLS = ("cpu-one", "cpu-split", "hybrid-one", "hybrid-split")
+CELLS = ("cpu-one", "cpu-split", "hybrid-one", "hybrid-split")  # matrix-1 cells, unchanged
+SCHEDULES = {"one": "37", "split": "13 12 12", "aligned": "12 12 13"}
 
 
 def require(ok, message):
@@ -43,8 +44,7 @@ def parse(data, cell):
     require(prompt[0] == "prompt" and len(prompt) == 38, "prompt size")
     ids = list(map(int, prompt[1:]))
     require(min(ids) >= 0, "invalid prompt")
-    expected = "schedule 37" if cell.endswith("-one") else "schedule 13 12 12"
-    require(schedule == expected.split(), "wrong schedule")
+    require(schedule == ["schedule", *SCHEDULES[cell.split("-")[1]].split()], "wrong schedule")
     require(buffers[0] == "buffers" and len(buffers) == 7, "buffers")
     placement = placement_of(list(map(int, buffers[1:])), cell)
     require(1 <= len(rows) <= 96 and (end == ["end","eog"] or

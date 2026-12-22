@@ -75,7 +75,17 @@ static void decode(llama_context *ctx, const llama_token *ids, int len, int star
     llama_batch_ext_free(batch);
 }
 
-static void run(const char *path, bool hybrid, bool split, const std::vector<std::string> &cap) {
+// Prefill schedules: one 37; split 13+12+12; aligned 12+12+13 (same chunk-size
+// multiset as split, but the only row-remainder of 4-row repack groups stays at
+// absolute position 36, as in one).
+static std::vector<int> schedule_of(const std::string &s) {
+    if (s=="one") return {37};
+    if (s=="split") return {13,12,12};
+    check(s=="aligned","bad schedule");
+    return {12,12,13};
+}
+
+static void run(const char *path, bool hybrid, const std::vector<int> &plan, const std::vector<std::string> &cap) {
     llama_backend_init();
     auto mp = llama_model_default_params();
     ggml_backend_dev_t devices[] = {hybrid ? ggml_backend_dev_by_name("CUDA0") : nullptr, nullptr};
@@ -115,7 +125,7 @@ static void run(const char *path, bool hybrid, bool split, const std::vector<std
     std::cout << "\nschedule";
     int pos=0;
     int chunk=0;
-    for(int len : split ? std::vector<int>{13,12,12} : std::vector<int>{37}) {
+    for(int len : plan) {
         capture_chunk(p.cap,chunk++,pos,len);
         decode(ctx,ids+pos,len,pos);
         p.cap.active=false;
@@ -150,12 +160,13 @@ int main(int argc,char **argv) {
     try {
         if(argc==3 && std::string(argv[1])=="selftest") return selftest(argv[2]);
         check(argc==4||argc==6||argc==7,
-              "probe model cpu|hybrid one|split [list DIR | capture DIR REGEX] | probe selftest DIR");
+              "probe model cpu|hybrid one|split|aligned [list DIR | capture DIR REGEX] | probe selftest DIR");
         std::string d=argv[2],s=argv[3];
-        check((d=="cpu"||d=="hybrid")&&(s=="one"||s=="split"),"bad cell");
+        check(d=="cpu"||d=="hybrid","bad cell");
+        auto plan=schedule_of(s);
         std::vector<std::string> cap(argv+4,argv+argc);
         check(cap.empty()||(cap[0]=="list"&&cap.size()==2)||(cap[0]=="capture"&&cap.size()==3),"bad capture");
-        run(argv[1],d=="hybrid",s=="split",cap);
+        run(argv[1],d=="hybrid",plan,cap);
         return 0;
     } catch(const std::exception &e) { std::cerr << e.what() << "\n"; return 1; }
 }

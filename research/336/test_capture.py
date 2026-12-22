@@ -96,6 +96,23 @@ class Controls(unittest.TestCase):
         self.assertEqual([(r["position"], r["equal"]) for r in rep], [("final-chunk", True)])
 
 
+class Routing(unittest.TestCase):
+    def test_counts_and_kernel_threshold_per_microbatch(self):
+        import routing
+        tmp = Path(tempfile.mkdtemp()) / "r"
+        # chunk 0: 9 tokens, slot0 always expert 3 (9 rows -> tiled), slot1 = token index
+        c0 = [v for t in range(9) for v in (3, 100 + t)]
+        # chunk 1: 2 tokens on expert 3 (2 rows -> vec)
+        c1 = [3, 200, 3, 201]
+        write_run(tmp, [(0, 0, 9, "ffn_moe_topk-0", "i32", [2, 9, 1, 1], dense([2, 9, 1, 1]), c0),
+                        (1, 9, 2, "ffn_moe_topk-0", "i32", [2, 2, 1, 1], dense([2, 2, 1, 1]), c1)])
+        _, counts = routing.routes(tmp)
+        self.assertEqual((counts[0][0][3], counts[0][1][3], counts[0][0][104]), (9, 2, 1))
+        k = routing.kernels(tmp)
+        self.assertEqual((k[0][0], k[0][10]), (["tiled", "vec"], ["vec", "vec"]))
+        self.assertEqual(routing.kernels(tmp, tiled=False)[0][0], ["vec", "vec"])
+
+
 def check_selftest(run):
     """Values the native selftest must have produced (selftest.h)."""
     x = [[float((f * 7 + t * 3) % 5) + 0.5 * t + 0.01 * f for f in range(4)] for t in range(3)]

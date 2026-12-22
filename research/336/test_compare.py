@@ -1,12 +1,12 @@
 import unittest
-from compare import CELLS, parse, summary, shards
+from compare import CELLS, SCHEDULES, parse, summary, shards
 from pathlib import Path
 
 
 def fixture(c, flip=False):
     top = [2,1,3,4,5] if flip else [1,2,3,4,5]
     scores = " ".join(f"{t} {9-i} {9-i}" for i,t in enumerate(top))
-    schedule = "37" if c.endswith("-one") else "13 12 12"
+    schedule = SCHEDULES[c.split("-")[1]]
     return (f"prompt{' 8'*37}\nschedule {schedule}\nstep 0 {top[0]} 9 {scores}\n"
             f"buffers {int(c.startswith('hybrid'))} 7 0 {int(c.startswith('hybrid'))} 7 0\nend eog\n")
 
@@ -26,6 +26,16 @@ class Controls(unittest.TestCase):
                         ("end eog","end length"),("prompt 8","prompt")]:
             with self.subTest(old=old), self.assertRaises(ValueError):
                 parse(fixture(c).replace(old,new),c)
+
+    def test_aligned_schedule(self):
+        # aligned is accepted only with its own schedule line; matrix cells are unchanged
+        self.assertEqual(CELLS, ("cpu-one", "cpu-split", "hybrid-one", "hybrid-split"))
+        self.assertEqual(parse(fixture("cpu-aligned"), "cpu-aligned")["steps"][0]["token"], 1)
+        for wrong in ("13 12 12", "37"):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                parse(fixture("cpu-aligned").replace("12 12 13", wrong), "cpu-aligned")
+        with self.assertRaises(ValueError):
+            parse(fixture("cpu-split").replace("13 12 12", "12 12 13"), "cpu-split")
 
     def test_prefill_offload(self):
         # hybrid prefill experts may run on a device copy; generation may not
