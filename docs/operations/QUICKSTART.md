@@ -102,6 +102,8 @@ qualification. Rendering and hosted Rust CI cannot substitute for this.
 
 - [IPC-only operation model](K8S_IPC_ONLY_OPERATION.md): socket volume,
   same-UID sidecar clients, and what a Service can and cannot carry.
+- [Requirements and installed acceptance matrix](K8S_ACCEPTANCE_MATRIX.md):
+  what the source establishes, known gaps, and the checks that remain.
 - [Offline install, upgrade, rollback and recovery](OFFLINE_INSTALL_AND_ROLLBACK.md)
   for standalone Linux and Windows hosts.
 - [Monitoring and RBAC boundary](K8S_MONITORING_RBAC.md) and

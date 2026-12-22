@@ -87,6 +87,21 @@ reused anyway). The canary and blue-green manifests do not by themselves prove
 that traffic shifting works for an IPC-only workload, because no traffic flows
 through their Services.
 
+## Probes, shutdown and drain
+
+- `live` answers as soon as the daemon is listening. `ready` needs the daemon
+  running, at least one loaded model and a queue below its limit, and turns
+  false as soon as a drain starts. The chart passes no model to `serve`, so a
+  Pod stays not-ready until an authenticated same-Pod client loads one.
+- The daemon drains on **SIGINT** only. The kubelet stops containers with
+  SIGTERM, which the daemon does not handle on Linux, so deleting or rolling a
+  Pod does not drain in-flight requests today. Do not rely on graceful
+  shutdown in Kubernetes until that is fixed and the Pod's termination grace
+  period is set above `config.shutdownTimeout`.
+
+Both are listed as open source gaps in the
+[acceptance matrix](K8S_ACCEPTANCE_MATRIX.md).
+
 ## What this does not establish
 
 Rendering the chart, or reading this page, does not prove that the image,

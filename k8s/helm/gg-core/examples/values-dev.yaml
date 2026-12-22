@@ -1,174 +1,79 @@
-# GG-CORE Development Values
-# Minimal configuration for local development and evaluation
-# Suitable for: CPU-only testing, development, CI/CD
+# GG-CORE example values: small CPU-only evaluation
+#
+# UNQUALIFIED EXAMPLE. Installed Kubernetes operation is not qualified (#164).
+# CPU GGUF with one resident model is the only v1 scope.
+# Every key below is consumed by this chart's values.yaml. The chart exposes
+# no HTTP, gRPC or metrics port, no Service port, no Ingress and no
+# autoscaler, and it never downloads a model or an image.
+#
+# Before use: pre-stage a verified image on every node, stage model files on
+# the PVC, and create the auth Secret with an approved secrets manager.
+# See docs/operations/QUICKSTART.md and docs/operations/K8S_ACCEPTANCE_MATRIX.md.
 
----
-# Minimal replicas for development
 replicaCount: 1
 
-# Container image configuration
 image:
-  repository: GG-CORE/core
-  pullPolicy: IfNotPresent
-  tag: "0.6.5"
+  # Replace with the verified, pre-staged image. The chart default tag is
+  # historical; no published image is identified by this repository.
+  repository: gg-core
+  tag: "REPLACE_WITH_VERIFIED_TAG"
+  # Air-gapped nodes must never pull. The kubelet fails the Pod instead.
+  pullPolicy: Never
 
-# Minimal resource allocation (CPU-only)
+# Existing namespaced Secret. Never place token bytes in values files.
+auth:
+  existingSecretName: "gg-core-ipc-auth"
+  secretKey: token
+
+# Needed with an image built from current source: the daemon refuses a socket
+# directory it does not own. Runs a root init container limited to CAP_CHOWN;
+# restricted admission policies may reject it.
+socketVolumeInit:
+  enabled: true
+
 resources:
-  limits:
-    cpu: 2
-    memory: 4Gi
   requests:
-    cpu: 500m
-    memory: 1Gi
+    cpu: "500m"
+    memory: "1Gi"
+  limits:
+    cpu: "2"
+    memory: "4Gi"
 
-# Disable GPU for development
 gpu:
   enabled: false
 
-# Model configuration
-model:
-  enabled: true
-  # Use smaller quantized model for development
-  name: "llama-2-7b-chat"
-  quantization: "q4_0"
-  # Download location
-  cacheDir: "/models"
-  # Preload on startup
-  preload: true
+# Operator-provisioned, pre-staged, mounted read-only.
+models:
+  pvcName: "models-pvc"
+  mountPath: "/models"
 
-# Service configuration
-service:
-  type: ClusterIP
-  port: 8080
-  annotations: {}
-
-# Ingress disabled for development
-ingress:
-  enabled: false
-
-# Security context (relaxed for development)
 securityContext:
   runAsNonRoot: true
   runAsUser: 1000
+  runAsGroup: 1000
   allowPrivilegeEscalation: false
-  readOnlyRootFilesystem: false # Allow writes for development
+  readOnlyRootFilesystem: true
   capabilities:
     drop:
       - ALL
 
-# Pod security context
 podSecurityContext:
   fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
 
-# Node selector (none for development)
-nodeSelector: {}
-
-# Tolerations (none for development)
-tolerations: []
-
-# Affinity (none for development)
-affinity: {}
-
-# Health checks
-livenessProbe:
-  enabled: true
-  initialDelaySeconds: 60
-  periodSeconds: 10
-  timeoutSeconds: 5
-  failureThreshold: 3
-
-readinessProbe:
-  enabled: true
-  initialDelaySeconds: 30
-  periodSeconds: 5
-  timeoutSeconds: 3
-  failureThreshold: 3
-
-# Logging configuration
-logging:
-  level: "debug"
-  format: "json"
-  output: "stdout"
-
-# Metrics disabled for simplicity
-metrics:
-  enabled: false
-
-# Tracing disabled for development
-tracing:
-  enabled: false
-
-# Canary deployment disabled
-canary:
-  enabled: false
-
-# Blue-green deployment disabled
-blueGreen:
-  enabled: false
-
-# Environment variables
-env:
-  - name: RUST_LOG
-    value: "debug"
-  - name: VERITAS_ENV
-    value: "development"
-  - name: VERITAS_LOG_FORMAT
-    value: "pretty"
-
-# ConfigMap data
-config:
-  inference:
-    maxTokens: 2048
-    temperature: 0.7
-    topP: 0.9
-  security:
-    inputValidation: true
-    outputFiltering: false # Disabled for development
-    piiDetection: false # Disabled for development
-
-# Persistence disabled for development
-persistence:
-  enabled: false
-
-# Service account
-serviceAccount:
-  create: true
-  annotations: {}
-  name: ""
-
-# RBAC
-rbac:
-  create: true
-
-# Priority class (none for development)
-priorityClassName: ""
-
-# Pod disruption budget (not needed for single replica)
-podDisruptionBudget:
-  enabled: false
-
-# Horizontal pod autoscaler (not needed for development)
-autoscaling:
-  enabled: false
-
-# Network policies disabled
+# Deny all ingress and egress. Real only on a CNI that enforces NetworkPolicy.
 networkPolicy:
-  enabled: false
+  enabled: true
+  denyAll: true
 
-# Pod annotations
-podAnnotations: {}
-
-# Pod labels
-podLabels: {}
-
-# Additional containers (none for development)
-extraContainers: []
-
-# Additional volumes (none for development)
-extraVolumes: []
-
-# Additional volume mounts (none for development)
-extraVolumeMounts: []
-
-# Init containers (none for development)
-initContainers: []
+# No Kubernetes API permissions; no scrape or dashboard resources.
+rbac:
+  create: false
+monitoring:
+  grafana:
+    dashboard:
+      enabled: false
+  prometheus:
+    rules:
+      enabled: false

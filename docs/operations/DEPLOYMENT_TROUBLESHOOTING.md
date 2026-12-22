@@ -1,10 +1,12 @@
 # Deployment Troubleshooting Guide
 
+> **Historical operations draft, not a current GG-CORE runbook.** This February 2026 document predates the standalone release candidate. It describes things GG-CORE does not have: an HTTP health endpoint on port 8080, a metrics endpoint on port 9090, a canary or blue-green controller, `deployment`, `canary` and `metrics compare` CLI commands, and legacy resource names. Do not run its commands. GG-CORE serves over local IPC only and exposes no port. For the current chart use the [operator preflight](QUICKSTART.md), the [IPC-only operation model](K8S_IPC_ONLY_OPERATION.md) and the [acceptance matrix](K8S_ACCEPTANCE_MATRIX.md).
+
 **Document Version:** 1.0.0
 **Last Updated:** 2026-02-18
-**Applies To:** COREFORGE CORE Runtime v0.6.0+
+**Historical scope:** legacy runtime operations planning (v0.6.0 era)
 
-This guide provides diagnostic procedures and resolution steps for common deployment issues in the COREFORGE CORE Runtime.
+This historical draft proposed diagnostic procedures for deployment issues in an earlier design of the runtime.
 
 ---
 
