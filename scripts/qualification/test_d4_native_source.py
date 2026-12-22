@@ -31,6 +31,34 @@ class NativeSource(unittest.TestCase):
         (self.root / ".other").touch()
         self.assertNotEqual(expected, d.inventory(self.root))
 
+    def test_only_empty_regular_root_marker_is_ignored(self):
+        expected = d.inventory(self.root)
+        marker = self.root / ".cargo-ok"
+        marker.touch()
+        self.assertEqual(expected, d.inventory(self.root))
+        marker.write_bytes(b"x")
+        with self.assertRaises(ValueError):
+            d.inventory(self.root)
+        marker.unlink()
+        marker.mkdir()
+        with self.assertRaises(ValueError):
+            d.inventory(self.root)
+        marker.rmdir()
+        folder = self.root / "nested"
+        folder.mkdir()
+        (folder / marker.name).touch()
+        self.assertNotEqual(expected, d.inventory(self.root))
+
+    def test_marker_link_refused(self):
+        target = self.root / "empty"
+        target.touch()
+        try:
+            (self.root / ".cargo-ok").symlink_to(target)
+        except OSError:
+            self.skipTest("symlink creation unavailable")
+        with self.assertRaises(ValueError):
+            d.inventory(self.root)
+
     def test_graph_and_inventory(self):
         manifest = self.root.parent / "Cargo.toml"
         manifest.touch()
