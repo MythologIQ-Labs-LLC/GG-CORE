@@ -8,15 +8,15 @@ metadata:
   name: {{ include "gg-core.fullname" . }}-active
   labels:
     {{- include "gg-core.labels" . | nindent 4 }}
-    gg-core.hearthlink.ai/service-type: active
+    gg-core.io/service-type: active
   annotations:
-    gg-core.hearthlink.ai/deployment-strategy: bluegreen
-    gg-core.hearthlink.ai/active-environment: {{ .Values.bluegreen.active | quote }}
+    gg-core.io/deployment-strategy: bluegreen
+    gg-core.io/active-environment: {{ .Values.bluegreen.active | quote }}
 spec:
   type: ClusterIP
   selector:
     {{- include "gg-core.selectorLabels" . | nindent 4 }}
-    gg-core.hearthlink.ai/environment: {{ .Values.bluegreen.active }}
+    gg-core.io/environment: {{ .Values.bluegreen.active }}
   ports: []
 ---
 # Blue Service - Direct access to blue environment
@@ -26,13 +26,13 @@ metadata:
   name: {{ include "gg-core.fullname" . }}-blue
   labels:
     {{- include "gg-core.labels" . | nindent 4 }}
-    gg-core.hearthlink.ai/service-type: environment
-    gg-core.hearthlink.ai/environment: blue
+    gg-core.io/service-type: environment
+    gg-core.io/environment: blue
 spec:
   type: ClusterIP
   selector:
     {{- include "gg-core.selectorLabels" . | nindent 4 }}
-    gg-core.hearthlink.ai/environment: blue
+    gg-core.io/environment: blue
   ports: []
 ---
 # Green Service - Direct access to green environment
@@ -42,13 +42,13 @@ metadata:
   name: {{ include "gg-core.fullname" . }}-green
   labels:
     {{- include "gg-core.labels" . | nindent 4 }}
-    gg-core.hearthlink.ai/service-type: environment
-    gg-core.hearthlink.ai/environment: green
+    gg-core.io/service-type: environment
+    gg-core.io/environment: green
 spec:
   type: ClusterIP
   selector:
     {{- include "gg-core.selectorLabels" . | nindent 4 }}
-    gg-core.hearthlink.ai/environment: green
+    gg-core.io/environment: green
   ports: []
 {{- if .Values.bluegreen.preview.enabled }}
 ---
@@ -59,15 +59,15 @@ metadata:
   name: {{ include "gg-core.fullname" . }}-preview
   labels:
     {{- include "gg-core.labels" . | nindent 4 }}
-    gg-core.hearthlink.ai/service-type: preview
+    gg-core.io/service-type: preview
   annotations:
-    gg-core.hearthlink.ai/preview-environment: {{ eq .Values.bluegreen.active "blue" | ternary "green" "blue" | quote }}
+    gg-core.io/preview-environment: {{ eq .Values.bluegreen.active "blue" | ternary "green" "blue" | quote }}
 spec:
   type: ClusterIP
   selector:
     {{- include "gg-core.selectorLabels" . | nindent 4 }}
     # Selects the INACTIVE environment for preview
-    gg-core.hearthlink.ai/environment: {{ eq .Values.bluegreen.active "blue" | ternary "green" "blue" }}
+    gg-core.io/environment: {{ eq .Values.bluegreen.active "blue" | ternary "green" "blue" }}
   ports: []
 {{- end }}
 ---
@@ -83,7 +83,7 @@ spec:
   selector:
     matchLabels:
       {{- include "gg-core.selectorLabels" . | nindent 6 }}
-      gg-core.hearthlink.ai/environment: blue
+      gg-core.io/environment: blue
 ---
 # Pod Disruption Budget for Green
 apiVersion: policy/v1
@@ -97,5 +97,5 @@ spec:
   selector:
     matchLabels:
       {{- include "gg-core.selectorLabels" . | nindent 6 }}
-      gg-core.hearthlink.ai/environment: green
+      gg-core.io/environment: green
 {{- end }}

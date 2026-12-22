@@ -7,15 +7,15 @@ metadata:
   name: {{ include "gg-core.fullname" . }}-blue
   labels:
     {{- include "gg-core.labels" . | nindent 4 }}
-    gg-core.hearthlink.ai/environment: blue
+    gg-core.io/environment: blue
   annotations:
-    gg-core.hearthlink.ai/deployment-strategy: bluegreen
+    gg-core.io/deployment-strategy: bluegreen
 spec:
   replicas: {{ .Values.bluegreen.blue.replicas | default .Values.replicaCount }}
   selector:
     matchLabels:
       {{- include "gg-core.selectorLabels" . | nindent 6 }}
-      gg-core.hearthlink.ai/environment: blue
+      gg-core.io/environment: blue
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -25,8 +25,8 @@ spec:
     metadata:
       labels:
         {{- include "gg-core.selectorLabels" . | nindent 8 }}
-        gg-core.hearthlink.ai/environment: blue
-        gg-core.hearthlink.ai/version: {{ .Values.bluegreen.blue.version | quote }}
+        gg-core.io/environment: blue
+        gg-core.io/version: {{ .Values.bluegreen.blue.version | quote }}
     spec:
       # No Kubernetes API credentials inside the isolated inference Pod.
       # Required even when serviceAccount.create=false or an external SA is set.
@@ -121,15 +121,15 @@ metadata:
   name: {{ include "gg-core.fullname" . }}-green
   labels:
     {{- include "gg-core.labels" . | nindent 4 }}
-    gg-core.hearthlink.ai/environment: green
+    gg-core.io/environment: green
   annotations:
-    gg-core.hearthlink.ai/deployment-strategy: bluegreen
+    gg-core.io/deployment-strategy: bluegreen
 spec:
   replicas: {{ .Values.bluegreen.green.replicas | default .Values.replicaCount }}
   selector:
     matchLabels:
       {{- include "gg-core.selectorLabels" . | nindent 6 }}
-      gg-core.hearthlink.ai/environment: green
+      gg-core.io/environment: green
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -139,8 +139,8 @@ spec:
     metadata:
       labels:
         {{- include "gg-core.selectorLabels" . | nindent 8 }}
-        gg-core.hearthlink.ai/environment: green
-        gg-core.hearthlink.ai/version: {{ .Values.bluegreen.green.version | quote }}
+        gg-core.io/environment: green
+        gg-core.io/version: {{ .Values.bluegreen.green.version | quote }}
     spec:
       # No Kubernetes API credentials inside the isolated inference Pod.
       # Required even when serviceAccount.create=false or an external SA is set.

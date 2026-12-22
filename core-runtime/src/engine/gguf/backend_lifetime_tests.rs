@@ -39,7 +39,7 @@ fn second_model_loads_while_first_is_still_alive() {
     };
     let first = LlamaBackendInner::load(&path, &cfg).expect("first load");
     // A live instance (e.g. a cancelled stream still holding its Arc) must not
-    // block a new load: this is the unload → reload path CoreForge uses to
+    // block a new load: this is the unload → reload path a host uses to
     // switch models.
     let second = LlamaBackendInner::load(&path, &cfg).expect("load while first alive");
     drop(first);

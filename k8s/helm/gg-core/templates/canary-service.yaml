@@ -7,12 +7,12 @@ metadata:
   name: {{ include "gg-core.fullname" . }}-canary
   labels:
     {{- include "gg-core.labels" . | nindent 4 }}
-    gg-core.hearthlink.ai/service-type: canary
+    gg-core.io/service-type: canary
 spec:
   type: ClusterIP
   selector:
     {{- include "gg-core.selectorLabels" . | nindent 4 }}
-    gg-core.hearthlink.ai/deployment-type: canary
+    gg-core.io/deployment-type: canary
   ports: []
 ---
 # Stable Service
@@ -22,12 +22,12 @@ metadata:
   name: {{ include "gg-core.fullname" . }}-stable
   labels:
     {{- include "gg-core.labels" . | nindent 4 }}
-    gg-core.hearthlink.ai/service-type: stable
+    gg-core.io/service-type: stable
 spec:
   type: ClusterIP
   selector:
     {{- include "gg-core.selectorLabels" . | nindent 4 }}
-    gg-core.hearthlink.ai/deployment-type: stable
+    gg-core.io/deployment-type: stable
   ports: []
 ---
 # Pod Disruption Budget for Stable
@@ -42,5 +42,5 @@ spec:
   selector:
     matchLabels:
       {{- include "gg-core.selectorLabels" . | nindent 6 }}
-      gg-core.hearthlink.ai/deployment-type: stable
+      gg-core.io/deployment-type: stable
 {{- end }}

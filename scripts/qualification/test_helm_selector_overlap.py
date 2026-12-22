@@ -17,7 +17,7 @@ BASE = {"app.kubernetes.io/name": "gg-core", "app.kubernetes.io/instance": "gg-c
 
 
 def typed(kind):
-    return dict(BASE, **{"gg-core.hearthlink.ai/deployment-type": kind})
+    return dict(BASE, **{"gg-core.io/deployment-type": kind})
 
 
 class Overlap(unittest.TestCase):

@@ -61,7 +61,7 @@ Host cargo build/test is blocked by Application Control. Only `cargo fmt` and `c
 
 ## Revision 2: remediation of audit VETO (V1–V8)
 
-Revision 1 was VETOed (`.agent/staging/AUDIT_REPORT_SELECTION_TRACE.md`). Where this section differs from the sections above, this section governs.
+Revision 1 was VETOed (`docs/archive/agent-staging/AUDIT_REPORT_SELECTION_TRACE.md`). Where this section differs from the sections above, this section governs.
 
 **V1: disclosure.** The trace does **not** emit `HardwareProfile`. The planner still receives the full profile (detected once with `lifecycle.resource_limits()`), but the response carries only `hardware: { logical_cpus, cpu, cuda, metal }`:
 - `logical_cpus` is already in `capabilities_response`;
@@ -156,7 +156,7 @@ All functions stay at 40 lines or fewer and nesting at 3 or fewer. Recorded over
   - 3: connection failure.
 
 ## Audit record
-- **Revision 1: VETO** (8 violations: hardware disclosure, unreachable `task_mismatch` claim, test gaps, unspecified policy fields, layering, orphan wiring, Razor bookkeeping, contract docs). Report: `.agent/staging/AUDIT_REPORT_SELECTION_TRACE.md`.
+- **Revision 1: VETO** (8 violations: hardware disclosure, unreachable `task_mismatch` claim, test gaps, unspecified policy fields, layering, orphan wiring, Razor bookkeeping, contract docs). Report: `docs/archive/agent-staging/AUDIT_REPORT_SELECTION_TRACE.md`.
 - **Revision 2: PASS with binding conditions R2-C1 to R2-C6.** The tribunal was an independent reviewer that read the code; nothing was compiled.
 
 | Condition | How it is met |

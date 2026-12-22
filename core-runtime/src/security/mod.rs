@@ -1,4 +1,4 @@
-//! Security module for COREFORGE CORE
+//! Security module for GG-CORE
 //!
 //! This module provides comprehensive security features including:
 //! - Prompt injection protection
