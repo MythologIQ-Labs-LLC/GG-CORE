@@ -14,7 +14,8 @@ from pathlib import Path
 
 RECEIPT = "evidence-functional-8k.json"
 MODEL = "bin/models/qwen4/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf.manifest.json"
-FILES = {MODEL, RECEIPT, "PROVENANCE.json", "README.md", "bin/gg-core-cli.exe",
+DOCUMENTS = {"LICENSE", "NOTICE"}
+FILES = DOCUMENTS | {MODEL, RECEIPT, "PROVENANCE.json", "README.md", "bin/gg-core-cli.exe",
          "bin/cudart64_12.dll", "bin/cublas64_12.dll", "bin/cublasLt64_12.dll",
          "scripts/GgCoreChat.ps1", "scripts/GgCoreDev.psm1", "scripts/Install-Qwen4Model.ps1",
          "scripts/Start-GgCore.ps1", "scripts/Test-Package.ps1", "scripts/gg.ps1"}
@@ -152,8 +153,9 @@ def check_checkout(root, source, hashes):
         require(digest(stream, 4 << 20) == source["cargo_lock_sha256"], "lockfile differs")
     package = root / "packaging/qwen4-dev"
     for name in sorted(FILES):
-        if name in (MODEL, "README.md") or name.startswith("scripts/"):
-            local = package / ("qwen4.manifest.json" if name == MODEL else name)
+        if name in DOCUMENTS or name in (MODEL, "README.md") or name.startswith("scripts/"):
+            relative = "qwen4.manifest.json" if name == MODEL else name
+            local = (root if name in DOCUMENTS else package) / relative
             with local.open("rb") as stream:
                 require(digest(stream, 4 << 20) == hashes[name], f"checkout differs: {name}")
     require(git("rev-parse", "HEAD") == head and not git("status", "--porcelain"),

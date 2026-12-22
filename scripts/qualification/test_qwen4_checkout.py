@@ -31,8 +31,10 @@ class CheckoutTests(unittest.TestCase):
         (base / "scripts").mkdir(parents=True)
         self.hashes = {}
         for name in gate.FILES:
-            if name in (gate.MODEL, "README.md") or name.startswith("scripts/"):
+            if name in gate.DOCUMENTS or name in (gate.MODEL, "README.md") or name.startswith("scripts/"):
                 path = base / ("qwen4.manifest.json" if name == gate.MODEL else name)
+                if name in gate.DOCUMENTS:
+                    path = self.root / name
                 path.write_bytes(name.encode())
                 self.hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
         self.source = dict(build_commit=build, package_commit=self.commit(),
@@ -40,6 +42,11 @@ class CheckoutTests(unittest.TestCase):
 
     def check(self):
         gate.check_checkout(self.root, self.source, self.hashes)
+
+    def test_stale_legal_files(self):
+        for name in ("LICENSE", "NOTICE"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "checkout differs: " + name):
+                gate.check_checkout(self.root, self.source, {**self.hashes, name: "0" * 64})
 
     def test_distinct_build_and_package(self):
         self.check()
@@ -70,6 +77,9 @@ class CheckoutTests(unittest.TestCase):
         from test_verify_qwen4_zip import PACKAGE, ZipTests
 
         for name in self.hashes:
+            if name in gate.DOCUMENTS:
+                shutil.copyfile(PACKAGE.parents[1] / name, self.root / name)
+                continue
             relative = "qwen4.manifest.json" if name == gate.MODEL else name
             shutil.copyfile(PACKAGE / relative, self.root / "packaging/qwen4-dev" / relative)
         self.source["package_commit"] = self.commit()

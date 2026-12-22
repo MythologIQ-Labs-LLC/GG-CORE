@@ -19,6 +19,8 @@ class ZipTests(unittest.TestCase):
     def check(self, mode, checkout=None, source=None, stale=False):
         files = dict.fromkeys(gate.FILES, b"fixture")
         if mode == "packaged-scripts":
+            for name in ("LICENSE", "NOTICE"):
+                files[name] = (PACKAGE.parents[1] / name).read_bytes()
             for script in (PACKAGE / "scripts").glob("*"):
                 files["scripts/" + script.name] = script.read_bytes()
             files[gate.MODEL] = (PACKAGE / "qwen4.manifest.json").read_bytes()
@@ -145,6 +147,8 @@ class ZipTests(unittest.TestCase):
         files["SHA256SUMS"] = "\r\n".join(lines).encode()
         if mode == "tamper":
             files["bin/gg-core-cli.exe"] = b"changed"
+        if mode in ("LICENSE", "NOTICE"):
+            del files[mode]
         if mode == "missing":
             del files["scripts/gg.ps1"]
         if mode == "extra":
@@ -239,6 +243,6 @@ class ZipTests(unittest.TestCase):
                 self.check(mode)
 
     def test_reject(self):
-        for mode in "legacy changed unchecked gpu cli dll pin duplicate incomplete tamper missing extra alias receipt skipped context".split():
+        for mode in "legacy changed unchecked gpu cli dll pin duplicate incomplete tamper missing LICENSE NOTICE extra alias receipt skipped context".split():
             with self.subTest(mode=mode), self.assertRaises(ValueError):
                 self.check(mode)
