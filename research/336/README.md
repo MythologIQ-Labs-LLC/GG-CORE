@@ -44,3 +44,16 @@ ending at first unequal ID. Equal IDs do not imply equal tensors or text.
 No router IDs, kernel traces, vTensor, Prism or vRAM execution in this
 baseline. Only consider targeted tensor capture after locating a difference.
 No release pass/fail threshold is defined.
+
+Correction after review (placement check). GG-CORE and this probe enable
+op_offload for hybrid. In llama.cpp 1579b025 the scheduler then runs a
+MUL_MAT_ID whose batch reaches GGML_OP_OFFLOAD_MIN_BATCH (32) on CUDA0, using
+a device copy of the host expert weights. The 37-token single prefill crosses
+that threshold and the 13, 12 and 12 token chunks do not. The original check
+required every MUL_MAT_ID to read host weights, so hybrid-one would have been
+rejected. The probe now prints placement per phase (prefill, generation) as
+device MUL_MAT, host-weight MUL_MAT_ID and other MUL_MAT_ID counts. Generation
+must use host expert weights in every cell. CPU cells must use no device in
+either phase. Hybrid prefill experts on a device copy are recorded, not
+rejected. A hybrid schedule contrast therefore compares batch shape and
+prefill expert backend together.

@@ -8,7 +8,7 @@ def fixture(c, flip=False):
     scores = " ".join(f"{t} {9-i} {9-i}" for i,t in enumerate(top))
     schedule = "37" if c.endswith("-one") else "13 12 12"
     return (f"prompt{' 8'*37}\nschedule {schedule}\nstep 0 {top[0]} 9 {scores}\n"
-            f"buffers {int(c.startswith('hybrid'))} 7 0\nend eog\n")
+            f"buffers {int(c.startswith('hybrid'))} 7 0 {int(c.startswith('hybrid'))} 7 0\nend eog\n")
 
 
 class Controls(unittest.TestCase):
@@ -20,11 +20,20 @@ class Controls(unittest.TestCase):
 
     def test_invalid(self):
         c = "hybrid-one"
-        for old,new in [("buffers 1","buffers 0"),("7 0","0 7"),("step 0","step 1"),
+        for old,new in [("buffers 1","buffers 0"),("7 0\n","0 7\n"),("1 7 0 1","1 0 0 1"),
+                        ("0 1 7 0","0 0 7 0 1 7 0"),("step 0","step 1"),
                         ("9 9","9 nan"),("schedule 37","schedule 13 12 12"),
                         ("end eog","end length"),("prompt 8","prompt")]:
             with self.subTest(old=old), self.assertRaises(ValueError):
                 parse(fixture(c).replace(old,new),c)
+
+    def test_prefill_offload(self):
+        # hybrid prefill experts may run on a device copy; generation may not
+        hybrid = fixture("hybrid-one").replace("buffers 1 7 0", "buffers 1 0 7")
+        self.assertEqual(parse(hybrid,"hybrid-one")["placement"]["prefill"],[1,0,7])
+        cpu = fixture("cpu-one").replace("buffers 0 7 0", "buffers 0 0 7")
+        with self.assertRaises(ValueError):
+            parse(cpu,"cpu-one")
 
     def test_mixed_prompt(self):
         r = {c:[parse(fixture(c),c) for _ in range(2)] for c in CELLS}

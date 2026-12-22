@@ -13,7 +13,11 @@ static void check(bool ok, const char *msg) {
     if (!ok) throw std::runtime_error(msg);
 }
 
-struct Placement { int device_mm = 0, host_experts = 0, other_experts = 0; };
+// Counts per phase: [0] prompt prefill, [1] generation. With op_offload a
+// MUL_MAT_ID whose batch reaches the CUDA offload threshold (32 by default)
+// runs on a device copy of the host expert weights, so prefill and
+// generation placement are reported separately.
+struct Placement { int phase = 0, device_mm[2] = {}, host_experts[2] = {}, other_experts[2] = {}; };
 
 static bool host(ggml_tensor *t) {
     return t && t->buffer && ggml_backend_buft_is_host(ggml_backend_buffer_get_type(t->buffer));
@@ -22,10 +26,10 @@ static bool host(ggml_tensor *t) {
 static bool observe(ggml_tensor *t, bool ask, void *user) {
     if (!ask) return false;
     auto &p = *static_cast<Placement *>(user);
-    if (t->op == GGML_OP_MUL_MAT && t->buffer && !host(t)) ++p.device_mm;
+    if (t->op == GGML_OP_MUL_MAT && t->buffer && !host(t)) ++p.device_mm[p.phase];
     if (t->op == GGML_OP_MUL_MAT_ID) {
-        if (host(t->src[0])) ++p.host_experts;
-        else ++p.other_experts;
+        if (host(t->src[0])) ++p.host_experts[p.phase];
+        else ++p.other_experts[p.phase];
     }
     return false; // inspect buffer metadata only, never request a tensor readback
 }
@@ -110,6 +114,7 @@ static void run(const char *path, bool hybrid, bool split) {
         pos+=len;
     }
     std::cout << "\n";
+    p.phase=1;
     bool eog=false;
     for(int i=0;i<96;++i) {
         llama_token id;
@@ -119,7 +124,10 @@ static void run(const char *path, bool hybrid, bool split) {
         llama_sampler_accept(penalty,id);
         decode(ctx,&id,1,pos+i);
     }
-    std::cout << "buffers " << p.device_mm << " " << p.host_experts << " " << p.other_experts
+    std::cout << "buffers";
+    for(int k=0;k<2;++k)
+        std::cout << " " << p.device_mm[k] << " " << p.host_experts[k] << " " << p.other_experts[k];
+    std::cout
               << "\nend " << (eog?"eog":"length") << "\n";
     llama_sampler_free(penalty);
     llama_free(ctx);

@@ -22,6 +22,21 @@ def digest(path):
     return h.hexdigest()
 
 
+def placement_of(counts, cell):
+    """[device MUL_MAT, host-weight MUL_MAT_ID, other MUL_MAT_ID] per phase.
+    Generation experts must read host weights. CPU cells use no device. In
+    hybrid prefill op_offload may run experts on a device copy of the host
+    weights (batch >= 32); that is recorded, not rejected."""
+    require(min(counts) >= 0, "buffers")
+    prefill, generation = counts[:3], counts[3:]
+    hybrid = cell.startswith("hybrid")
+    for device, host, other in (prefill, generation):
+        require(device > 0 if hybrid else device == 0, "device placement")
+        require(host + other > 0 and (hybrid or other == 0), "expert placement unknown")
+    require(generation[1] > 0 and generation[2] == 0, "expert placement unknown")
+    return dict(prefill=prefill, generation=generation)
+
+
 def parse(data, cell):
     lines = [line.split() for line in data.splitlines()]
     prompt, schedule, *rows, buffers, end = lines
@@ -30,9 +45,8 @@ def parse(data, cell):
     require(min(ids) >= 0, "invalid prompt")
     expected = "schedule 37" if cell.endswith("-one") else "schedule 13 12 12"
     require(schedule == expected.split(), "wrong schedule")
-    device, host, other = map(int, buffers[1:])
-    require(buffers[0] == "buffers" and host > 0 and other == 0, "expert placement unknown")
-    require(device > 0 if cell.startswith("hybrid") else device == 0, "device placement")
+    require(buffers[0] == "buffers" and len(buffers) == 7, "buffers")
+    placement = placement_of(list(map(int, buffers[1:])), cell)
     require(1 <= len(rows) <= 96 and (end == ["end","eog"] or
             (end == ["end","length"] and len(rows) == 96)), "incomplete trace")
     steps = []
@@ -47,7 +61,7 @@ def parse(data, cell):
         require(top == sorted(top, key=lambda x: (-x[2],x[0])), "rank order")
         steps.append(dict(raw_best=best, adjusted_top5=top, token=top[0][0],
                           margin=top[0][2]-top[1][2]))
-    return dict(prompt=ids, steps=steps, finish=end[1], buffers=buffers[1:])
+    return dict(prompt=ids, steps=steps, finish=end[1], placement=placement)
 
 
 def contrast(a, b):
