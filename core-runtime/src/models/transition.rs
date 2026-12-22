@@ -23,6 +23,7 @@ use tokio::task::JoinHandle;
 use super::lifecycle::{
     LifecycleError, ModelBackend, ModelLifecycle, ModelSource, OperationGuard, MAX_RELEASE_WAIT,
 };
+use super::load_cause::LoadCause;
 use super::registry::ModelHandle;
 use crate::engine::InferenceCapability;
 
@@ -85,11 +86,17 @@ pub(crate) enum SwitchOutcome {
     /// A is unloaded and still draining; B was not loaded (an outage: #153).
     ReleasePending { from_handle: u64, pending: usize },
     /// B failed; A serves again as a new instance from its verified source.
-    RolledBack { cause: String, restored_handle: u64 },
+    /// `kind` is B's typed failure category (#137 R3), never A's.
+    RolledBack {
+        cause: String,
+        restored_handle: u64,
+        kind: Option<LoadCause>,
+    },
     /// B failed and A could not be restored: neither model serves.
     RollbackFailed {
         cause: String,
         rollback_error: String,
+        kind: Option<LoadCause>,
     },
     /// The switch task ended abnormally; read the model listing for the state.
     Unknown { reason: String },
@@ -206,6 +213,10 @@ mod custody_tests;
 #[cfg(test)]
 #[path = "transition_rebind_tests.rs"]
 mod rebind_tests;
+
+#[cfg(test)]
+#[path = "transition_cause_tests.rs"]
+mod cause_tests;
 
 #[cfg(test)]
 #[path = "adaptive_executor_tests.rs"]

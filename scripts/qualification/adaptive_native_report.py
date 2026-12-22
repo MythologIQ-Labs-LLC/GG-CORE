@@ -149,6 +149,15 @@ def requests(log):
             "by_tier": dict(Counter(r["tier"] for r in log)), "errors": dict(errors)}
 
 
+def attribution(tamper):
+    """Rollback cause from the daemon's code on the accepted rollback, reported apart from
+    the memory and transition checks. Absent or unrecognised codes stay unknown."""
+    code = tamper.get("cause_code") if tamper.get("status") else None
+    known = code if code in ("target_hash_mismatch", "unknown") else None
+    return {"cause_code": known or "unknown", "daemon_reported": known is not None,
+            "target_hash_mismatch": known == "target_hash_mismatch"}
+
+
 def summarise_run(out, result, rows=None):
     run = result["run"]
     if rows is None:
@@ -164,7 +173,7 @@ def summarise_run(out, result, rows=None):
     }
     if not run["upshift"]:
         checks["held_reason"] = (run.get("held") or {}).get("last_decision")
-    return {"checks": checks, "switches": seen, "job": job(rows),
+    return {"checks": checks, "attribution": attribution(tamper), "switches": seen, "job": job(rows),
             "reclamation": series(rows, seen, empty.get("requested_ms")),
             "requests": requests(run["requests"]),
             "tiers": {k: {x: v.get(x) for x in ("quality_bps", "p95_inference_ms", "cold_load_ms", "runtime_sha256",

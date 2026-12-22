@@ -60,7 +60,13 @@ impl CliIpcClient {
 pub fn format_status(s: &AdaptiveStatusResponse) -> String {
     let or_none = |v: &Option<String>| v.clone().unwrap_or_else(|| "(none)".into());
     let last = s.last_switch.as_ref().map_or("(none)".to_string(), |l| {
-        format!("{} -> {} at unix_ms {}", l.to_tier, l.outcome, l.at_unix_ms)
+        let cause = s
+            .last_switch_cause
+            .map_or(String::new(), |c| format!(" (cause: {})", c.as_str()));
+        format!(
+            "{} -> {} at unix_ms {}{cause}",
+            l.to_tier, l.outcome, l.at_unix_ms
+        )
     });
     let state = if s.enabled { "enabled" } else { "disabled" };
     format!(

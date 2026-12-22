@@ -45,6 +45,7 @@ mod drain;
 pub(crate) mod evidence_test_fixtures;
 pub mod integrity;
 pub mod lifecycle;
+pub(crate) mod load_cause;
 mod loader;
 mod model_format;
 pub mod model_ops;

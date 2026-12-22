@@ -60,6 +60,25 @@ class Reports(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertIsNone(check(bad, self.rollback))
 
+    def test_cause_code_comes_only_from_the_accepted_rollback(self):
+        from adaptive_native import rollback_in_window
+        coded = dict(self.rollback, last_switch_cause="target_hash_mismatch")
+        other = dict(self.rollback, last_switch_cause="unknown")
+        events = lambda *states: [dict(status=x, t_ms=16000) for x in states]
+        self.assertEqual(rollback_in_window(self.down, events(coded, coded), 14000, 17000), coded)
+        self.assertIsNone(rollback_in_window(self.down, events(coded, other), 14000, 17000))
+        self.assertIsNone(rollback_in_window(self.down, events(self.rollback, coded), 14000, 17000))
+        for status_, code, want in [(coded, "target_hash_mismatch", (True, True)),
+                                    (other, "unknown", (False, True)),
+                                    (self.rollback, None, (False, False)),
+                                    (coded, "a_future_code", (False, False)),
+                                    (None, "target_hash_mismatch", (False, False))]:
+            with self.subTest(code=code, status=status_ is not None):
+                self.run["tamper"].update(status=status_, cause_code=code)
+                got = self.report()["attribution"]
+                self.assertEqual((got["target_hash_mismatch"], got["daemon_reported"]), want)
+                self.assertNotIn("attribution", self.report()["checks"])
+
     def test_ordered_recovery(self):
         checks = self.report()["checks"]
         self.assertTrue(checks["upshift_low_to_high"])

@@ -48,6 +48,7 @@ fn phase_and_detail(outcome: SwitchOutcome) -> (ModelSwitchPhase, String) {
         SwitchOutcome::RolledBack {
             cause,
             restored_handle,
+            ..
         } => (
             ModelSwitchPhase::RolledBackUnverified,
             safe_detail(&format!(
@@ -57,6 +58,7 @@ fn phase_and_detail(outcome: SwitchOutcome) -> (ModelSwitchPhase, String) {
         SwitchOutcome::RollbackFailed {
             cause,
             rollback_error,
+            ..
         } => (
             ModelSwitchPhase::RollbackFailed,
             safe_detail(&format!("{cause}; rollback: {rollback_error}")),

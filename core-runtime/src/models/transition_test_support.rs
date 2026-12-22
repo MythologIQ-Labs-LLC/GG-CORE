@@ -5,9 +5,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use super::preparer::source_changed;
 use super::*;
 use crate::engine::{InferenceCapability, InferenceEngine, Model};
 use crate::memory::{ResourceLimits, ResourceLimitsConfig};
+use crate::models::load_cause::Caused;
 use crate::models::model_ops::{ModelOpError, PreparedModel};
 use crate::models::registry::ModelRegistry;
 
@@ -114,14 +116,24 @@ impl Preparer for Fake {
         path: &str,
         id: Option<String>,
         limits: Option<&ResourceLimits>,
-        expected_sha256: Option<&str>,
+        want: Option<&str>,
     ) -> Result<(PreparedModel, ModelSource), ModelOpError> {
+        let prepared = self.prepare_sourced_caused(path, id, limits, want);
+        prepared.map_err(|failed| failed.error)
+    }
+    fn prepare_sourced_caused(
+        &self,
+        path: &str,
+        id: Option<String>,
+        limits: Option<&ResourceLimits>,
+        expected_sha256: Option<&str>,
+    ) -> Result<(PreparedModel, ModelSource), Caused<ModelOpError>> {
         let t = self.get(path)?;
         if expected_sha256.is_some_and(|want| want != t.sha) {
-            return Err(ModelOpError::Backend(SOURCE_CHANGED.into()));
+            return Err(source_changed(true));
         }
         if let Some(e) = t.prepare_err {
-            return Err(ModelOpError::Backend(e));
+            return Err(ModelOpError::Backend(e).into());
         }
         let guard = match limits {
             Some(l) => Some(l.reserve_resident(t.size as usize).map_err(|e| {

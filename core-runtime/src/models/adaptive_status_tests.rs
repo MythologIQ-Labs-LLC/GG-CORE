@@ -69,6 +69,7 @@ fn switch_outcomes_use_the_switch_phase_vocabulary() {
     let rolled = SwitchOutcome::RolledBack {
         cause: "c".into(),
         restored_handle: 3,
+        kind: None,
     };
     assert_eq!(outcome_name(&rolled), "rolled_back_unverified");
     let unknown = SwitchOutcome::Unknown { reason: "r".into() };

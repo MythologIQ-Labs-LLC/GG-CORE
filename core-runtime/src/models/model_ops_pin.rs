@@ -21,6 +21,7 @@ use crate::memory::ResourceLimits;
 use crate::models::artifact_set::MAX_ARTIFACT_MANIFEST_BYTES;
 use crate::models::integrity::open_nofollow;
 use crate::models::lifecycle::{ArtifactSetBinding, ModelSource};
+use crate::models::load_cause::Caused;
 use crate::models::loader::ModelLoader;
 use crate::models::transition::{Preparer, TargetFacts};
 
@@ -93,16 +94,28 @@ impl Preparer for PinnedPreparer {
         limits: Option<&ResourceLimits>,
         expected_sha256: Option<&str>,
     ) -> Result<(PreparedModel, ModelSource), ModelOpError> {
+        self.prepare_sourced_caused(relative_path, model_id, limits, expected_sha256)
+            .map_err(|failed| failed.error)
+    }
+
+    /// The inner preparer's category passes through; a pin refusal has none.
+    fn prepare_sourced_caused(
+        &self,
+        relative_path: &str,
+        model_id: Option<String>,
+        limits: Option<&ResourceLimits>,
+        expected_sha256: Option<&str>,
+    ) -> Result<(PreparedModel, ModelSource), Caused<ModelOpError>> {
+        let inner = |id| {
+            self.inner
+                .prepare_sourced_caused(relative_path, id, limits, expected_sha256)
+        };
         if relative_path != self.target_path {
-            return self
-                .inner
-                .prepare_sourced(relative_path, model_id, limits, expected_sha256);
+            return inner(model_id);
         }
         // One read: the digest-checked bytes are exactly the bytes bound.
         let manifest = read_checked(&self.loader, &self.pin)?;
-        let (prepared, mut source) =
-            self.inner
-                .prepare_sourced(relative_path, model_id, limits, expected_sha256)?;
+        let (prepared, mut source) = inner(model_id)?;
         source
             .bind_artifact_set(&self.loader, &manifest, &self.pin.sha256)
             .map_err(|e| pin_err(format!("artifact set not bound; not loaded: {e}")))?;

@@ -46,3 +46,21 @@ fn format_shows_none_for_unknown_fields() {
 async fn extra_arguments_are_a_usage_error() {
     assert_eq!(run(&["--bogus".to_string()], "unused").await, 2);
 }
+
+#[test]
+fn a_rollback_cause_is_shown_only_when_present() {
+    let reply = br#"{"type":"adaptive_status_response","enabled":true,"tiers":["low","high"],
+        "last_switch":{"to_tier":"high","outcome":"rolled_back_unverified","at_unix_ms":5},
+        "last_switch_cause":"target_hash_mismatch","cooldown_remaining_ms":0}"#;
+    let status = decode_adaptive_reply(reply).unwrap();
+    let text = format_status(&status);
+    assert!(
+        text.contains("high -> rolled_back_unverified at unix_ms 5 (cause: target_hash_mismatch)")
+    );
+    let json = serde_json::to_value(&status).unwrap();
+    assert_eq!(json["last_switch_cause"], "target_hash_mismatch");
+    let plain = br#"{"type":"adaptive_status_response","enabled":true,
+        "last_switch":{"to_tier":"high","outcome":"refused","at_unix_ms":5}}"#;
+    let text = format_status(&decode_adaptive_reply(plain).unwrap());
+    assert!(text.contains("high -> refused at unix_ms 5\n"), "{text}");
+}

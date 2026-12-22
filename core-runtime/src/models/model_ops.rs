@@ -10,7 +10,6 @@
 
 use std::sync::Arc;
 
-use super::backend_dispatch::load_model_dispatch_for_workers;
 use super::lifecycle::{LifecycleError, ModelLifecycle};
 use super::loader::{LoadError, ModelLoader, ModelMetadata};
 pub use super::model_prepare::PoolSpec;
@@ -126,30 +125,12 @@ pub fn prepare_model_with_spec(
     model_id: Option<String>,
     spec: PoolSpec,
 ) -> Result<PreparedModel, ModelOpError> {
-    let validated = loader.validate_path(relative_path)?;
-    let metadata = loader.load_metadata(&validated)?;
-    let id = model_id.unwrap_or_else(|| metadata.name.clone());
-    let reservation = match limits {
-        Some(limits) => Some(reserve_for_load(limits, metadata.size_bytes)?),
-        None => None,
-    };
-
-    let model = match load_model_dispatch_for_workers(validated.as_path(), &id, spec.threads_split)
-    {
-        Ok(model) => model,
-        // No backend exists; the pre-load reservation may simply drop.
-        Err(e) => return Err(ModelOpError::Backend(e.to_string())),
-    };
-    let (model, reservation) = admit_and_prepare(model, limits, reservation, spec.capacity)?;
-
-    let reservation = reservation.map(|guard| PreparedReservation::new(&model, guard));
-    Ok(PreparedModel {
-        model_id: id,
-        metadata,
-        model,
-        reservation,
-    })
+    prepare_model_caused(loader, limits, relative_path, model_id, spec).map_err(|f| f.error)
 }
+
+#[path = "model_ops_caused.rs"]
+mod caused;
+pub(crate) use caused::prepare_model_caused;
 
 fn reserve_for_load(
     limits: &crate::memory::ResourceLimits,

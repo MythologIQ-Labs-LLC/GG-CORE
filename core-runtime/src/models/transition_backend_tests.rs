@@ -69,6 +69,7 @@ async fn onnx_target_load_failure_restores_the_gguf_source() {
     let SwitchOutcome::RolledBack {
         cause,
         restored_handle,
+        ..
     } = out
     else {
         panic!("{out:?}")

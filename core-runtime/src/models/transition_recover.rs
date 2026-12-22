@@ -12,7 +12,8 @@ use std::sync::Arc;
 use super::{prepare, ColdSwitchRequest, LoadFailure, Preparer, SwitchOutcome};
 use crate::models::lifecycle::LifecycleError;
 use crate::models::lifecycle::{ModelLifecycle, ModelSource};
-use crate::models::model_ops::{register_prepared, ModelOpError};
+use crate::models::load_cause::Caused;
+use crate::models::model_ops::{register_prepared, ModelOpError, PreparedModel};
 
 pub(super) async fn recover(
     lifecycle: &Arc<ModelLifecycle>,
@@ -21,19 +22,23 @@ pub(super) async fn recover(
     source: &ModelSource,
     failure: LoadFailure,
 ) -> SwitchOutcome {
-    let cause = match failure {
-        LoadFailure::Unregistered(cause) => cause,
+    let target = match failure {
+        LoadFailure::Unregistered { cause, kind } => Caused {
+            error: cause,
+            cause: kind,
+        },
         LoadFailure::Registered { handle, cause } => {
             if let Err(rollback_error) = retire_target(lifecycle, req, handle).await {
                 return SwitchOutcome::RollbackFailed {
                     cause,
                     rollback_error,
+                    kind: None,
                 };
             }
-            cause
+            Caused::from(cause)
         }
     };
-    restore_source(lifecycle, prep, req, source, cause).await
+    restore_source(lifecycle, prep, req, source, target).await
 }
 
 /// Unload the failed target and wait (bounded) for its real release.
@@ -58,25 +63,25 @@ async fn retire_target(
 }
 
 /// Reload A from its recorded path. The preparer refuses a file whose
-/// digest differs from the record before any backend reads it.
+/// digest differs from the record before any backend reads it. Every
+/// outcome carries B's failure (`target`); A's own errors stay text only.
 async fn restore_source(
     lifecycle: &Arc<ModelLifecycle>,
     prep: &Arc<dyn Preparer>,
     req: &ColdSwitchRequest,
     source: &ModelSource,
-    cause: String,
+    target: Caused<String>,
 ) -> SwitchOutcome {
+    let (cause, kind) = (target.error, target.cause);
     let failed = |rollback_error: String, cause: String| SwitchOutcome::RollbackFailed {
         cause,
         rollback_error,
+        kind,
     };
-    let expected = Some(source.sha256.clone());
-    let (path, rebind) = (&source.relative_path, source.artifact_set.clone());
-    let (prepared, found) =
-        match prepare(lifecycle, prep, path, &req.from_id, expected, rebind).await {
-            Ok(pair) => pair,
-            Err(e) => return failed(format!("source reload refused or failed: {e}"), cause),
-        };
+    let (prepared, found) = match reload(lifecycle, prep, req, source).await {
+        Ok(pair) => pair,
+        Err(rollback_error) => return failed(rollback_error, cause),
+    };
     match register_prepared(lifecycle, prepared).await {
         Ok(loaded) => {
             let handle = crate::models::ModelHandle::new(loaded.handle_id);
@@ -84,6 +89,7 @@ async fn restore_source(
             SwitchOutcome::RolledBack {
                 cause,
                 restored_handle: loaded.handle_id,
+                kind,
             }
         }
         Err(ModelOpError::Lifecycle(LifecycleError::AlreadyLoaded(id))) => failed(
@@ -94,6 +100,20 @@ async fn restore_source(
         ),
         Err(e) => failed(format!("source registration failed: {e}"), cause),
     }
+}
+
+/// A's verified reload; its refusal is text only (never B's category).
+async fn reload(
+    lifecycle: &ModelLifecycle,
+    prep: &Arc<dyn Preparer>,
+    req: &ColdSwitchRequest,
+    source: &ModelSource,
+) -> Result<(PreparedModel, ModelSource), String> {
+    let expected = Some(source.sha256.clone());
+    let (path, rebind) = (&source.relative_path, source.artifact_set.clone());
+    prepare(lifecycle, prep, path, &req.from_id, expected, rebind)
+        .await
+        .map_err(|e| format!("source reload refused or failed: {}", e.error))
 }
 
 #[cfg(test)]

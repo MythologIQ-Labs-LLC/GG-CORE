@@ -13,14 +13,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::engine::error::InferenceError;
-use crate::engine::gguf::load_gguf_model;
-use crate::engine::onnx::{load_onnx_from_manifest, plan_onnx_load, OnnxConfig};
+use crate::engine::onnx::plan_onnx_load;
 use crate::engine::Model;
-use crate::models::integrity::{
-    check_identity_unchanged, custody_identity, verify_manifest_hash, FileIdentity,
-};
 use crate::models::manifest::{ModelArchitecture, ModelManifest};
-use crate::models::split_custody::{verify_companions, CompanionCustody};
 
 #[path = "backend_dispatch_gguf.rs"]
 mod gguf_settings;
@@ -200,43 +195,12 @@ pub fn load_model_dispatch_for_workers(
     model_id: &str,
     workers: usize,
 ) -> Result<Arc<dyn Model>, InferenceError> {
-    let choice = plan_backend(model_path)?;
-
-    let hashed: Option<FileIdentity> = match &choice {
-        BackendChoice::Onnx(m) | BackendChoice::GgufManifest(m) => {
-            Some(verify_manifest_hash(model_path, m)?)
-        }
-        // No digest to verify, but the same regular-file custody: a
-        // directory, FIFO, device or final symlink never reaches the backend.
-        BackendChoice::GgufDefault => Some(custody_identity(model_path)?),
-        BackendChoice::Unsupported(_) => None,
-    };
-    // Every other file of a split GGUF is pinned and hashed before the
-    // backend opens it by name; a single-file model has no companions.
-    let companions = match &choice {
-        BackendChoice::GgufManifest(m) => verify_companions(model_path, Some(m))?,
-        BackendChoice::GgufDefault => verify_companions(model_path, None)?,
-        _ => CompanionCustody::default(),
-    };
-    let model = match choice {
-        BackendChoice::Onnx(m) => load_onnx_from_manifest(&m, model_path, &OnnxConfig::default()),
-        BackendChoice::GgufManifest(_) | BackendChoice::GgufDefault => {
-            // Both manifest-free and verified GGUF models use the same
-            // configured loader, with no model-family-specific behavior.
-            let env = crate::config::load_gguf_config().map_err(|e| {
-                InferenceError::ModelError(format!("invalid GGUF configuration: {e}"))
-            })?;
-            let gguf = gguf_load_config(&env, workers);
-            load_gguf_model(model_path, model_id, &gguf)
-        }
-        BackendChoice::Unsupported(_) => unreachable!("unsupported backend rejected before load"),
-    }?;
-    if let Some(identity) = hashed {
-        check_identity_unchanged(model_path, &identity)?;
-    }
-    companions.recheck()?;
-    Ok(model)
+    load_dispatch_caused(model_path, model_id, workers).map_err(|failed| failed.error)
 }
+
+#[path = "backend_dispatch_load.rs"]
+mod load;
+pub(crate) use load::load_dispatch_caused;
 
 #[cfg(test)]
 #[path = "backend_dispatch_tests.rs"]

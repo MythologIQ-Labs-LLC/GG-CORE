@@ -12,8 +12,9 @@ use crate::memory::ResourceLimits;
 use crate::models::backend_dispatch::{plan_backend, BackendChoice};
 use crate::models::integrity::{check_identity_unchanged, hash_file};
 use crate::models::lifecycle::{ArtifactSetBinding, ModelBackend, ModelSource};
+use crate::models::load_cause::Caused;
 use crate::models::loader::ModelLoader;
-use crate::models::model_ops::{prepare_model_with_spec, ModelOpError, PoolSpec, PreparedModel};
+use crate::models::model_ops::{prepare_model_caused, ModelOpError, PoolSpec, PreparedModel};
 
 /// What a non-disruptive preflight learned about a target, without loading it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +38,20 @@ pub(crate) trait Preparer: Send + Sync + 'static {
         limits: Option<&ResourceLimits>,
         expected_sha256: Option<&str>,
     ) -> Result<(PreparedModel, ModelSource), ModelOpError>;
+
+    /// [`Self::prepare_sourced`] with the refusal's typed category (#137 R3).
+    /// The default attributes nothing: only a preparer that itself compares
+    /// a digest may report a digest mismatch.
+    fn prepare_sourced_caused(
+        &self,
+        relative_path: &str,
+        model_id: Option<String>,
+        limits: Option<&ResourceLimits>,
+        expected_sha256: Option<&str>,
+    ) -> Result<(PreparedModel, ModelSource), Caused<ModelOpError>> {
+        self.prepare_sourced(relative_path, model_id, limits, expected_sha256)
+            .map_err(Caused::from)
+    }
 
     /// Development-only registration check for a newly loaded model.
     /// Owner-approved #153 requires real task inference before reporting
@@ -92,9 +107,28 @@ impl Preparer for CanonicalPreparer {
         limits: Option<&ResourceLimits>,
         expected_sha256: Option<&str>,
     ) -> Result<(PreparedModel, ModelSource), ModelOpError> {
-        let validated = self.loader.validate_path(relative_path)?;
+        self.prepare_sourced_caused(relative_path, model_id, limits, expected_sha256)
+            .map_err(|failed| failed.error)
+    }
+
+    /// The single verification of [`Self::prepare_sourced`]. A pin compared
+    /// with the bytes hashed here is a digest mismatch; a pin compared with
+    /// a manifest's declared digest is not (no bytes were hashed), and the
+    /// manifest's own comparison happens once, inside the canonical load.
+    fn prepare_sourced_caused(
+        &self,
+        relative_path: &str,
+        model_id: Option<String>,
+        limits: Option<&ResourceLimits>,
+        expected_sha256: Option<&str>,
+    ) -> Result<(PreparedModel, ModelSource), Caused<ModelOpError>> {
+        let validated = self
+            .loader
+            .validate_path(relative_path)
+            .map_err(ModelOpError::from)?;
         let path = validated.as_path();
         let (backend, declared) = plan_source(path)?;
+        let hashed_here = declared.is_none();
         let (sha256, identity) = match declared {
             Some(digest) => (digest.to_ascii_lowercase(), None),
             None => {
@@ -103,14 +137,13 @@ impl Preparer for CanonicalPreparer {
             }
         };
         if expected_sha256.is_some_and(|want| !want.eq_ignore_ascii_case(&sha256)) {
-            return Err(ModelOpError::Backend(SOURCE_CHANGED.into()));
+            return Err(source_changed(hashed_here));
         }
         // The single admitted load sequence (#226): B's prepared contexts
         // carry a `SlotAdmission` issued from B's own reservation, so its
         // registration passes `lifecycle_provenance::check` under limits.
         let spec = PoolSpec::daemon(self.workers);
-        let prepared =
-            prepare_model_with_spec(&self.loader, limits, relative_path, model_id, spec)?;
+        let prepared = prepare_model_caused(&self.loader, limits, relative_path, model_id, spec)?;
         if let Some(identity) = identity {
             check_identity_unchanged(path, &identity).map_err(backend_err)?;
         }
@@ -155,6 +188,16 @@ fn plan_source(path: &std::path::Path) -> Result<(ModelBackend, Option<String>),
 /// Refusal text for a source file whose bytes no longer match its record.
 pub(crate) const SOURCE_CHANGED: &str =
     "source file changed since it was loaded (sha256 mismatch); not loaded";
+
+/// [`SOURCE_CHANGED`], a digest mismatch only when the bytes were hashed.
+pub(super) fn source_changed(hashed_here: bool) -> Caused<ModelOpError> {
+    let error = ModelOpError::Backend(SOURCE_CHANGED.into());
+    if hashed_here {
+        Caused::digest_mismatch(error)
+    } else {
+        Caused::from(error)
+    }
+}
 
 fn backend_err(e: crate::engine::InferenceError) -> ModelOpError {
     ModelOpError::Backend(e.to_string())

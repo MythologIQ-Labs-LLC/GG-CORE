@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::super::adaptive_controller::Hold;
 use super::super::adaptive_executor::{AdaptiveContext, StepOutcome};
+use super::super::load_cause::LoadCause;
 use super::super::transition::SwitchOutcome;
 
 /// The most recent adaptive switch attempt.
@@ -39,10 +40,22 @@ pub struct AdaptiveStatusSnapshot {
     pub cooldown_remaining_ms: u64,
 }
 
+/// Closed diagnostic category of the last attempt's target failure (#137
+/// R3), kept for `rolled_back_unverified` and `rollback_failed` only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LastSwitchCause {
+    /// The target's bytes failed the actual digest comparison.
+    TargetHashMismatch,
+    /// The target failed for another or an unattributed reason.
+    Unknown,
+}
+
 struct State {
     snapshot: AdaptiveStatusSnapshot,
     cooldown: Duration,
     last_attempt: Option<Instant>,
+    /// Written with `snapshot.last_switch`, under the same lock.
+    cause: Option<LastSwitchCause>,
 }
 
 /// Shared, lock-protected adaptive status.
@@ -74,6 +87,7 @@ impl AdaptiveStatusCell {
             snapshot,
             cooldown,
             last_attempt: None,
+            cause: None,
         });
     }
 
@@ -93,6 +107,7 @@ impl AdaptiveStatusCell {
             StepOutcome::Held(hold) => hold_reason(hold),
             StepOutcome::Attempted { to_tier, outcome } => {
                 state.last_attempt = Some(now);
+                state.cause = switch_cause(outcome);
                 state.snapshot.last_switch = Some(LastSwitch {
                     to_tier: state
                         .snapshot
@@ -111,15 +126,24 @@ impl AdaptiveStatusCell {
 
     /// The status at `now`; never configured reads disabled, no tiers.
     pub fn snapshot(&self, now: Instant) -> AdaptiveStatusSnapshot {
+        self.snapshot_with_cause(now).0
+    }
+
+    /// The status and the last attempt's cause, read in one acquisition so
+    /// a concurrent attempt can never pair one attempt with another's cause.
+    pub(crate) fn snapshot_with_cause(
+        &self,
+        now: Instant,
+    ) -> (AdaptiveStatusSnapshot, Option<LastSwitchCause>) {
         let guard = self.lock();
         let Some(state) = guard.as_ref() else {
-            return AdaptiveStatusSnapshot::default();
+            return (AdaptiveStatusSnapshot::default(), None);
         };
         let mut snapshot = state.snapshot.clone();
         snapshot.cooldown_remaining_ms = state
             .last_attempt
             .map_or(0, |at| remaining_ms(state.cooldown, at, now));
-        snapshot
+        (snapshot, state.cause)
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<State>> {
@@ -197,6 +221,22 @@ fn outcome_name(outcome: &SwitchOutcome) -> &'static str {
     }
 }
 
+/// The target's category for a rollback outcome; nothing for any other.
+fn switch_cause(outcome: &SwitchOutcome) -> Option<LastSwitchCause> {
+    let kind = match outcome {
+        SwitchOutcome::RolledBack { kind, .. } | SwitchOutcome::RollbackFailed { kind, .. } => kind,
+        _ => return None,
+    };
+    Some(match kind {
+        Some(LoadCause::DigestMismatch) => LastSwitchCause::TargetHashMismatch,
+        None => LastSwitchCause::Unknown,
+    })
+}
+
 #[cfg(test)]
 #[path = "adaptive_status_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "adaptive_status_cause_tests.rs"]
+mod cause_tests;

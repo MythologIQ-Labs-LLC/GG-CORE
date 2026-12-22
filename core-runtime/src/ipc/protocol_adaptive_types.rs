@@ -8,7 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::models::adaptive_runtime::status::{AdaptiveStatusSnapshot, LastSwitch};
+use crate::models::adaptive_runtime::status::{
+    AdaptiveStatusSnapshot, LastSwitch, LastSwitchCause,
+};
 
 /// Protocol feature advertised in `handshake_ack.features`.
 pub const ADAPTIVE_STATUS_FEATURE: &str = "adaptive_status_v1";
@@ -44,6 +46,44 @@ pub struct AdaptiveStatusResponse {
     pub last_switch: Option<AdaptiveLastSwitch>,
     #[serde(default)]
     pub cooldown_remaining_ms: u64,
+    /// Closed diagnostic code for the target failure of a
+    /// `rolled_back_unverified` or `rollback_failed` last switch (#137);
+    /// omitted otherwise and by daemons that predate it. Never an error
+    /// text, path, digest or identifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_switch_cause: Option<AdaptiveSwitchCause>,
+}
+
+/// `last_switch_cause` vocabulary. An unrecognised future code reads as
+/// `unknown`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AdaptiveSwitchCause {
+    /// The target's bytes failed the daemon's actual digest comparison.
+    TargetHashMismatch,
+    /// Any other or unattributed target failure.
+    #[serde(other)]
+    Unknown,
+}
+
+impl From<LastSwitchCause> for AdaptiveSwitchCause {
+    fn from(cause: LastSwitchCause) -> Self {
+        match cause {
+            LastSwitchCause::TargetHashMismatch => Self::TargetHashMismatch,
+            LastSwitchCause::Unknown => Self::Unknown,
+        }
+    }
+}
+
+impl AdaptiveSwitchCause {
+    /// The wire code.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TargetHashMismatch => "target_hash_mismatch",
+            Self::Unknown => "unknown",
+        }
+    }
 }
 
 impl From<LastSwitch> for AdaptiveLastSwitch {
@@ -65,6 +105,7 @@ impl From<AdaptiveStatusSnapshot> for AdaptiveStatusResponse {
             last_decision: s.last_decision,
             last_switch: s.last_switch.map(AdaptiveLastSwitch::from),
             cooldown_remaining_ms: s.cooldown_remaining_ms,
+            last_switch_cause: None,
         }
     }
 }

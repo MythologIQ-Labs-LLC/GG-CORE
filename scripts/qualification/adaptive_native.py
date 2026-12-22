@@ -169,7 +169,8 @@ def rollback_in_window(baseline, events, start, end):
             continue
         if (type(stamp) is not int or not start < stamp <= event["t_ms"] <= end
                 or last.get("to_tier") != "high" or last.get("outcome") != "rolled_back_unverified"
-                or (candidate and last != candidate["last_switch"])):
+                or (candidate and last != candidate["last_switch"])
+                or (candidate and status.get("last_switch_cause") != candidate.get("last_switch_cause"))):
             return None
         candidate = status
     return candidate
@@ -193,6 +194,9 @@ def tampered_upshift(d, poller, run, high, log):
         seen = rollback_in_window(baseline, events, start, end) if changed else None
         out = {"status": seen, "low_answers_after": infer(d, "low", "qwen2.5", m.FINGERPRINT, 48),
                "baseline_switch": prior, "target_ready_ms": start, "observation_end_ms": end}
+        # Authoritative cause: the daemon's closed code, read with the same accepted
+        # rollback (one status snapshot). The log diagnostic stays advisory only.
+        out["cause_code"] = (seen or {}).get("last_switch_cause")
         out["cause_diagnostic"] = rollback_diagnostic(log, offset, seen, high["sha256"], actual)
     finally:
         os.replace(held, target)

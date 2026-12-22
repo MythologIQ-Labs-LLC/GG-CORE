@@ -10,12 +10,16 @@ use super::protocol_adaptive_types::AdaptiveStatusResponse;
 use crate::ipc::auth::SessionToken;
 use crate::models::adaptive_runtime::status::{daemon_status, AdaptiveStatusCell};
 
-/// The response body for `cell` at `now`.
+/// The response body for `cell` at `now`: the snapshot and the last
+/// attempt's cause from one lock acquisition (#137 R3).
 pub(super) fn adaptive_status_response(
     cell: &AdaptiveStatusCell,
     now: Instant,
 ) -> AdaptiveStatusResponse {
-    cell.snapshot(now).into()
+    let (snapshot, cause) = cell.snapshot_with_cause(now);
+    let mut response = AdaptiveStatusResponse::from(snapshot);
+    response.last_switch_cause = cause.map(Into::into);
+    response
 }
 
 impl IpcHandler {
@@ -33,3 +37,7 @@ impl IpcHandler {
 #[cfg(test)]
 #[path = "handler_adaptive_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "handler_adaptive_cause_tests.rs"]
+mod cause_tests;

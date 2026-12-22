@@ -7,14 +7,20 @@ use tokio::task::spawn_blocking;
 
 use super::{Preparer, TargetProfile};
 use crate::models::lifecycle::{ArtifactSetBinding, ModelLifecycle, ModelSource};
+use crate::models::load_cause::{Caused, LoadCause};
 use crate::models::model_ops::{register_prepared, LoadedModel, ModelOpError, PreparedModel};
 use crate::models::registry::ModelHandle;
 
 /// Why loading a model failed, and whether it was already registered.
 pub(super) enum LoadFailure {
     /// Nothing was registered (path, manifest, hash, budget or backend).
-    Unregistered(String),
-    /// Registered, then failed the registration/readiness check.
+    /// `kind` is the typed category from the actual digest comparison.
+    Unregistered {
+        cause: String,
+        kind: Option<LoadCause>,
+    },
+    /// Registered, then failed the registration/readiness check (never a
+    /// digest category: the bytes were already verified).
     Registered { handle: ModelHandle, cause: String },
 }
 
@@ -32,7 +38,9 @@ pub(crate) async fn load_operated(
         .begin_operation_within(wait)
         .await
         .ok_or(ModelOpError::Busy)?;
-    let (prepared, source) = prepare_blocking(lifecycle, prep, path, id, None, None).await?;
+    let (prepared, source) = prepare_blocking(lifecycle, prep, path, id, None, None)
+        .await
+        .map_err(|failed| failed.error)?;
     let loaded = register_prepared(lifecycle, prepared).await?;
     let handle = ModelHandle::new(loaded.handle_id);
     lifecycle.record_source(handle, source).await;
@@ -63,11 +71,18 @@ pub(super) async fn load_checked_expecting(
     let expected = expected_sha256.map(str::to_string);
     let (prepared, source) = prepare(lifecycle, prep, path, id, expected, None)
         .await
-        .map_err(LoadFailure::Unregistered)?;
+        .map_err(|failed| LoadFailure::Unregistered {
+            cause: failed.error,
+            kind: failed.cause,
+        })?;
     let model = Arc::clone(&prepared.model);
-    let loaded = register_prepared(lifecycle, prepared)
-        .await
-        .map_err(|e| LoadFailure::Unregistered(e.to_string()))?;
+    let loaded =
+        register_prepared(lifecycle, prepared)
+            .await
+            .map_err(|e| LoadFailure::Unregistered {
+                cause: e.to_string(),
+                kind: None,
+            })?;
     let handle = ModelHandle::new(loaded.handle_id);
     let target = TargetProfile {
         backend: Some(source.backend),
@@ -86,7 +101,8 @@ pub(super) async fn load_checked_expecting(
     }
 }
 
-/// The preparer's canonical load, off the async runtime (string errors).
+/// The preparer's canonical load, off the async runtime (string errors with
+/// their typed category).
 /// With `rebind`, a pinned artifact set the earlier source carried is
 /// re-verified against the reloaded source (recovery); a refusal drops the
 /// binding (fail closed) but not the reload, whose bytes are digest-checked.
@@ -97,7 +113,7 @@ pub(super) async fn prepare(
     id: &str,
     expected_sha256: Option<String>,
     rebind: Option<ArtifactSetBinding>,
-) -> Result<(PreparedModel, ModelSource), String> {
+) -> Result<(PreparedModel, ModelSource), Caused<String>> {
     prepare_blocking(
         lifecycle,
         prep,
@@ -107,7 +123,7 @@ pub(super) async fn prepare(
         rebind,
     )
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|failed| failed.map(|e| e.to_string()))
 }
 
 async fn prepare_blocking(
@@ -117,16 +133,16 @@ async fn prepare_blocking(
     id: Option<String>,
     expected_sha256: Option<String>,
     rebind: Option<ArtifactSetBinding>,
-) -> Result<(PreparedModel, ModelSource), ModelOpError> {
+) -> Result<(PreparedModel, ModelSource), Caused<ModelOpError>> {
     let (p, limits, path) = (
         Arc::clone(prep),
         lifecycle.resource_limits().cloned(),
         path.to_string(),
     );
     spawn_blocking(
-        move || -> Result<(PreparedModel, ModelSource), ModelOpError> {
+        move || -> Result<(PreparedModel, ModelSource), Caused<ModelOpError>> {
             let (prepared, mut source) =
-                p.prepare_sourced(&path, id, limits.as_ref(), expected_sha256.as_deref())?;
+                p.prepare_sourced_caused(&path, id, limits.as_ref(), expected_sha256.as_deref())?;
             if let Some(binding) = rebind {
                 rebind_or_drop(p.as_ref(), &mut source, &binding);
             }
@@ -134,7 +150,7 @@ async fn prepare_blocking(
         },
     )
     .await
-    .map_err(|e| ModelOpError::Backend(format!("load task failed: {e}")))?
+    .map_err(|e| Caused::from(ModelOpError::Backend(format!("load task failed: {e}"))))?
 }
 
 /// Re-verify `binding` for the reloaded `source`; on refusal the preparer

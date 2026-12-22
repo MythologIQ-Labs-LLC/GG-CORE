@@ -548,6 +548,7 @@ answers the unknown frame with `error{code:400}`). Unauthenticated callers get
 | last_decision | string? | `switch_attempted` or a hold reason: `disabled`, `no_resident_tier`, `ambiguous_resident`, `unverified_custody`, `dwell`, `cooldown`, `window_budget`, `steady`, `at_top_tier`, `at_bottom_tier`, `missing_evidence`, `no_quality_gain`, `below_improvement`, `planner`. |
 | last_switch | object? | Last attempt: `to_tier`, `outcome` (switch phase vocabulary: `loaded_unverified`, `refused`, `release_pending`, `rolled_back_unverified`, `rollback_failed`, `unknown`), `at_unix_ms` (wall clock). |
 | cooldown_remaining_ms | u64 | Time before the controller's cooldown permits another attempt (0 when none applies). |
+| last_switch_cause | string? | Only when `last_switch.outcome` is `rolled_back_unverified` or `rollback_failed`: `target_hash_mismatch` (the target's bytes failed the daemon's own digest comparison) or `unknown` (any other or unattributed target failure). Read with `last_switch` under one lock; never an error text, path, digest or identifier. Omitted otherwise and by older daemons; a client must treat an unrecognised value as `unknown`. |
 
 The frame reads state only. It cannot enable, disable, steer or trigger a
 switch; adaptive switches remain operator-authority cold switches on the
