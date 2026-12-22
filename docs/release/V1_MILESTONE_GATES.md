@@ -1,6 +1,6 @@
 # v1.0.0 milestone gates: stop/go and rollback
 
-**Status: DRAFT for owner approval. Not approved. No gate below has passed on the candidate source.**
+**Status: APPROVED by the owner on 2026-12-22 as the #155 milestone specification, with the #161 finish list as the GO/NO-GO contract (OD-1). Approval fixes the gates; it passes none of them. No gate below has passed on the candidate source.**
 Written 2026-12-22 against `int/convergence-wave1` `1cc32d00` (candidate line `int/d1-d8-convergence` `302445ec`). Agent draft only: not independent acceptance (AGENT_PRINCIPAL_NOT_ESTABLISHED).
 
 This page is the per-milestone specification asked for by [#155](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/155), [#149](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/149) and [#157](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/157), and blocker 12 of the [#161 convergence record](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/161#issuecomment-7924575344). It invents no gate and no threshold. Every gate cites an owner decision, an issue criterion or a contract. Anything without a source is in [Open owner decisions](#open-owner-decisions).
@@ -186,10 +186,10 @@ None of these is answered here. "Recommended" is a draft suggestion only.
 
 | ID | Decision needed | Where it bites | Recommended disposition |
 | --- | --- | --- | --- |
-| OD-1 | Approve this page as the #155 milestone specification, and the R161 finish list as the GO/NO-GO contract | M0.1 | Approve, or return with changes |
+| OD-1 | Approve this page as the #155 milestone specification, and the R161 finish list as the GO/NO-GO contract | M0.1 | **Decided 2026-12-22: approved** |
 | OD-2 | CPU/GPU parity tolerance (#154) | M3.5 | Set after the matched runs, from their measured variance; REVIEW until then |
 | OD-3 | Numerical quality floors and performance budgets (left unchosen by #150 Q1 and #152 Q3) | M3.1, M3.5 | Claim functional support only; set a budget only where a claim is to be published |
-| OD-4 | Per-item disposition of the advanced paths and of #48, #51, #196 | M4.3, M4.4 | Disposition each under D7 before M4 entry; no blanket deferral |
+| OD-4 | Per-item disposition of the advanced paths and of #48, #51, #196 | M4.3, M4.4 | **Partly decided 2026-12-22:** ADR-008 accepted (#48 closed as decided, #51 as not planned); #196 rejected on the unrecoverable pinned source. The advanced paths still need a per-item disposition under D7 before M4 entry |
 | OD-5 | Who the independent security and consumer reviewers are | Rule 6, M7.2 | Name them before M1 so they can verify each milestone |
 | OD-6 | Exact version string for M0.3, and how many `v1.0.0-rc.N` candidates (#157 lists this as undecided) | M0.3, M7.4 | Bump once inside the M0.2 convergence so no evidence is taken on a source that changes only for version |
 | OD-7 | Whether M1–M6 internal evidence may be taken on unsigned development builds, labelled Development-qualified, with signing required only for M7 | M1.1 | Allow it; Q152 Q4 requires deliberate owner authorization for unsigned use, and M7.1 re-establishes everything on signed artifacts |

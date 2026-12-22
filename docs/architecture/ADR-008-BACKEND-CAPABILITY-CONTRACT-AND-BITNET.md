@@ -1,6 +1,6 @@
 # ADR-008: Backend Capability Contract and BitNet-Compatible Backend Path
 
-**Status:** Proposed. Owner acceptance is NOT_ESTABLISHED.
+**Status:** Accepted by the owner on 2026-12-22. The acceptance replaces the BitNet-path and benchmark acceptance criteria of #48 and the adapter criteria of #51: Lane A (a ternary GGUF through the existing loader) is the only BitNet route, it is post-v1 and unqualified, and no separate BitNet adapter is built. Acceptance is a decision record; it qualifies nothing.
 **Date:** 2026-12-22
 **Issues:** [#48](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/48) (this ADR), [#51](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/51) (experimental adapter), [#49](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/49) (schema, closed), [#50](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/50) (hardware and selection policy, open)
 **Baseline:** `int/d1-d8-convergence` at `302445ec`. Source was read; nothing was built or run for this record.
@@ -89,7 +89,8 @@ Before Lane A is qualified, the loaded-model entry should report `general.archit
 | Ternary quantize, dequantize and row validation | `ggml/src/ggml-quants.c:2332-2483`, `5706-5710` |
 | CPU dot-product kernels are wired for both types | `ggml/src/ggml-cpu/ggml-cpu.c:411-418` |
 | x86 kernels with AVX2 branches; ARM and RISC-V variants; generic versions | `ggml/src/ggml-cpu/arch/x86/quants.c:1458`, `1590`; `ggml/src/ggml-cpu/quants.c:529`, `581` |
-| No `TQ1_0`/`TQ2_0` reference under `ggml/src/ggml-cuda` | search returned nothing |
+| No `TQ1_0`/`TQ2_0` reference under `ggml/src/ggml-cuda` or `ggml-opencl` | search returned nothing |
+| Ternary types are referenced by other GPU backends: Vulkan (`ggml-vulkan.cpp` and `vulkan-shaders/dequant_tq1_0.comp` among 11 and 10 files), Metal (`ggml-metal-common.cpp:100`, `126`; `ggml-metal-device.cpp:1261`; `TQ2_0` in 11 files, `TQ1_0` in 1) and SYCL (1 file each). Source references only; none was built or run. GG-CORE has a `gguf-metal` feature, so a ternary model is not CPU-only by construction on macOS | file counts from a search of `ggml/src/ggml-{vulkan,metal,sycl}` at the pinned revision |
 | Converter and quantizer offer `tq1_0`/`tq2_0` | `convert_hf_to_gguf.py:60`, `230-231`; `tools/quantize/quantize.cpp:49-50` |
 | The Rust build script turns the server, tools, examples, tests, app and curl off | `llama-cpp-sys-2/build.rs:533-548` |
 | The GG-CORE load dispatcher applies no model-architecture or tensor-type allowlist to a GGUF file | `models/backend_dispatch.rs:41-52`; `models/backend_dispatch_load.rs:36-48` |
@@ -139,3 +140,4 @@ Not run. It needs a native build, an owner-approved licensed ternary model with 
 | Date | Change |
 | --- | --- |
 | 2026-12-22 | Proposed. Supersedes the unmerged reassessment note of 2026-12-04 (commit `11da4b3d`) for the current pin. |
+| 2026-12-22 | Accepted by the owner, replacing the BitNet-path and benchmark criteria of #48 and the adapter criteria of #51. Added the reviewer's correction that Vulkan, Metal and SYCL reference the ternary types. #48 closed as decided; #51 closed as not planned. Hardware-influenced selection stays with #50. |
