@@ -12,6 +12,7 @@ mod runtime_init;
 mod sandbox_boot;
 #[cfg(target_os = "linux")]
 mod socket_volume_setup;
+mod startup_diag;
 mod stop_signal;
 mod version_info;
 
@@ -115,11 +116,7 @@ async fn run_serve(args: &[String]) -> ExitCode {
         }
     };
 
-    // #184: opt-in stop-stage trace (GG_CORE_STOP_TRACE=1), stderr only.
-    if gg_core::telemetry::stop_trace::init_from_env() {
-        eprintln!("Stop-stage trace: enabled (gg_core::stop JSON lines on stderr)");
-    }
-    eprintln!("{}", gg_core::telemetry::omp_policy::describe_from_env()); // #184 R3
+    startup_diag::report();
     if let Err(e) = fips_tests::run_power_on_self_tests() {
         eprintln!("FIPS self-test FAILED: {}", e);
         eprintln!("Cryptographic operations disabled. Aborting startup.");

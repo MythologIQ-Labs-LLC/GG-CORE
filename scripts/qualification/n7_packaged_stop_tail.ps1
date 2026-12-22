@@ -133,28 +133,7 @@ function Req([string]$prompt, [int]$max, [int]$timeoutMs = 0, [bool]$stream = $f
 }
 function Session { $c = New-Ipc; Send-Ipc $c ([ordered]@{ type = 'handshake'; token = $token; protocol_version = 'V1' }); $a = Recv-Ipc $c 15000; if ($a -is [string] -or $a.type -ne 'handshake_ack') { throw "auth failed" }; $c }
 function Cpu { $script:d.Refresh(); $script:d.TotalProcessorTime.TotalMilliseconds }
-# Guest contention: CPU time of every process other than the measured daemon (the other staged
-# daemons are idle while one is measured; a busy one is recorded, not hidden). A snapshot keys
-# each process by PID + start time; the delta counts only processes in both snapshots plus the
-# whole CPU of new ones. Subtracting two plain sums went negative (-1.1 in WS1 n7-ws1-dedbe5d)
-# whenever a process exited mid-interval and took its accumulated CPU out of the second sum.
-function Other-Cpu {
-    $snap = @{}
-    foreach ($p in Get-Process) { if ($p.Id -ne $script:d.Id) { try { $snap["$($p.Id)@$($p.StartTime.Ticks)"] = $p.TotalProcessorTime.TotalMilliseconds } catch { } } }
-    $snap
-}
-function Other-CpuDelta($before, $after) {
-    $sum = 0.0
-    foreach ($k in $after.Keys) { $d = $after[$k] - $(if ($before.ContainsKey($k)) { $before[$k] } else { 0.0 }); if ($d -gt 0) { $sum += $d } }
-    $sum
-}
-# Host contention is not observable from the guest; the operator may tail a host-side load
-# log into the guest, and its last line travels with each throughput row for the report.
-function Host-Load {
-    if (-not $HostLoadFile -or -not (Test-Path -LiteralPath $HostLoadFile -PathType Leaf)) { return $null }
-    $line = Get-Content -LiteralPath $HostLoadFile -Tail 1 -ErrorAction SilentlyContinue
-    if ($line) { [string]$line } else { $null }
-}
+. (Join-Path $PSScriptRoot 'n7_contention.ps1')
 $logicalCpus = [Environment]::ProcessorCount
 # Work backwards from a real sample boundary. No interpolation or shared deltas.
 function Test-QuietPair($samples) {
