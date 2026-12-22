@@ -42,9 +42,12 @@ def parse_samples(raw):
 def switches(events):
     seen, result = set(), []
     for e in events:
-        last = (e["status"] or {}).get("last_switch")
-        if last and last.get("at_unix_ms") not in seen:
-            seen.add(last.get("at_unix_ms"))
+        # A malformed snapshot is never a switch: it stays out of `seen`, so checks fail closed.
+        status = e.get("status") if isinstance(e, dict) else None
+        last = status.get("last_switch") if isinstance(status, dict) else None
+        at = last.get("at_unix_ms") if isinstance(last, dict) else None
+        if type(at) is int and at not in seen:
+            seen.add(at)
             result.append(last)
     return result
 

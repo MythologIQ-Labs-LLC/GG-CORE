@@ -224,6 +224,8 @@ def main():
               "dataset": os.environ.get("GG_ADAPTIVE_DATASET", "facts24"),
               "measurements": {k: {x: v.get(x) for x in v if x != "results"} for k, v in receipts.items()}}
     result["run"] = adaptive_run(exe, run, out, tiers, receipts, policy_path)
+    # The raw run is written first so a summary failure cannot lose the native observations.
+    (out / "adaptive-native.raw.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     result["summary"] = summarise_run(out, result)
     (out / "adaptive-native.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     print(json.dumps(result["summary"], indent=1))
