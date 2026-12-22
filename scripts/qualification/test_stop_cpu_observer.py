@@ -35,6 +35,17 @@ class Observer(unittest.TestCase):
         bad[0] = dict(block(0, 0, 0, 0)[0], hostLoadPct=True)
         self.assertEqual(eq.compare_cell([bad]*5)["verdict"], "REVIEW")
 
+    def test_comparison_requires_live_target_at_both_reads(self):
+        for endpoint in ("begin", "end"):
+            for flag in (False, None, 1):
+                blocks = [block(0, 0, 0, 0) for _ in range(5)]
+                raw = blocks[-1][0]["observer"][endpoint]
+                if flag is None:
+                    del raw["targetAlive"]
+                else:
+                    raw["targetAlive"] = flag
+                self.assertEqual(eq.compare_cell(blocks)["verdict"], "REVIEW")
+
     def test_fixed_window_inside_tolerance(self):
         o = obs(50_000)
         self.assertTrue(o["valid"])

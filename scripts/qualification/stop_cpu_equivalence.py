@@ -42,6 +42,8 @@ def aligned(obs):
         if not isinstance(r, dict) or not all(natural(r.get(k)) for k in
                 ("targetQpc", "beforeQpc", "afterQpc", "cpuTicks")):
             return False
+        if r.get("targetAlive") is not True:
+            return False
         if abs(r["beforeQpc"] - r["targetQpc"]) * 1000 > 2 * f:
             return False
         if not 0 <= (r["afterQpc"] - r["beforeQpc"]) * 1000 <= 2 * f:
