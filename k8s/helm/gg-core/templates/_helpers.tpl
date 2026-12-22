@@ -138,3 +138,57 @@ startupProbe:
   failureThreshold: {{ .Values.probes.startup.failureThreshold }}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Pod stop budget. The kubelet sends SIGTERM, the daemon drains for at most
+config.shutdownTimeout seconds, then SIGKILL follows at the end of this period.
+A period that does not exceed the drain would cut in-flight requests off.
+*/}}
+{{- define "gg-core.terminationGracePeriodSeconds" -}}
+{{- $grace := toString .Values.terminationGracePeriodSeconds -}}
+{{- if not (regexMatch "^[1-9][0-9]*$" $grace) -}}
+{{- fail "terminationGracePeriodSeconds must be a positive integer" -}}
+{{- end -}}
+{{- $drain := int (default 30 .Values.config.shutdownTimeout) -}}
+{{- if le (int $grace) $drain -}}
+{{- fail "terminationGracePeriodSeconds must exceed config.shutdownTimeout" -}}
+{{- end -}}
+{{- $grace -}}
+{{- end -}}
+
+{{/*
+One pre-staged model for `serve`. The daemon only loads paths under models/
+relative to its working directory, so the operator volume must be mounted at
+a directory named "models" and the container runs from its parent. The chart
+never downloads, copies or generates a model.
+*/}}
+{{- define "gg-core.preloadChecked" -}}
+{{- $preload := default (dict) .Values.models.preload -}}
+{{- if or $preload.file $preload.id -}}
+{{- if not (regexMatch "^(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*/models$" (toString .Values.models.mountPath)) -}}
+{{- fail "models.preload requires models.mountPath to be an absolute path whose last element is models" -}}
+{{- end -}}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_.-]*$" (toString (default "" $preload.file))) -}}
+{{- fail "models.preload.file must be a plain file name at the root of the model volume" -}}
+{{- end -}}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_.-]*$" (toString (default "" $preload.id))) -}}
+{{- fail "models.preload.id is required with models.preload.file" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{- define "gg-core.preloadWorkingDir" -}}
+{{- if include "gg-core.preloadChecked" . -}}
+workingDir: {{ dir (toString .Values.models.mountPath) | quote }}
+{{- end -}}
+{{- end -}}
+
+{{- define "gg-core.preloadArgs" -}}
+{{- if include "gg-core.preloadChecked" . -}}
+- --model
+- {{ printf "models/%s" (toString .Values.models.preload.file) | quote }}
+- --model-id
+- {{ toString .Values.models.preload.id | quote }}
+{{- end -}}
+{{- end -}}

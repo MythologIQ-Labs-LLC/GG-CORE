@@ -30,6 +30,7 @@ spec:
       # Required even when serviceAccount.create=false or an external SA is set.
       automountServiceAccountToken: false
       serviceAccountName: {{ include "gg-core.serviceAccountName" . }}
+      terminationGracePeriodSeconds: {{ include "gg-core.terminationGracePeriodSeconds" . }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       {{- if .Values.socketVolumeInit.enabled }}
@@ -40,14 +41,18 @@ spec:
         - name: gg-core
           image: "{{ .Values.image.repository }}:{{ .Values.canary.stable.version | default .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "gg-core.preloadWorkingDir" . | nindent 10 }}
           args:
             - serve
+            {{- include "gg-core.preloadArgs" . | nindent 12 }}
           env:
             {{- include "gg-core.authTokenEnv" . | nindent 12 }}
             - name: GG_CORE_SOCKET_PATH
               value: {{ .Values.config.socketPath }}
             - name: GG_CORE_MAX_CONTEXT
               value: "{{ .Values.config.maxContextLength }}"
+            - name: GG_CORE_SHUTDOWN_TIMEOUT
+              value: "{{ .Values.config.shutdownTimeout }}"
             - name: GG_CORE_DEPLOYMENT_TYPE
               value: "stable"
             - name: GG_CORE_VERSION
@@ -142,6 +147,7 @@ spec:
       # Required even when serviceAccount.create=false or an external SA is set.
       automountServiceAccountToken: false
       serviceAccountName: {{ include "gg-core.serviceAccountName" . }}
+      terminationGracePeriodSeconds: {{ include "gg-core.terminationGracePeriodSeconds" . }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       {{- if .Values.socketVolumeInit.enabled }}
@@ -152,14 +158,18 @@ spec:
         - name: gg-core
           image: "{{ .Values.image.repository }}:{{ .Values.canary.canary.version }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "gg-core.preloadWorkingDir" . | nindent 10 }}
           args:
             - serve
+            {{- include "gg-core.preloadArgs" . | nindent 12 }}
           env:
             {{- include "gg-core.authTokenEnv" . | nindent 12 }}
             - name: GG_CORE_SOCKET_PATH
               value: {{ .Values.config.socketPath }}
             - name: GG_CORE_MAX_CONTEXT
               value: "{{ .Values.config.maxContextLength }}"
+            - name: GG_CORE_SHUTDOWN_TIMEOUT
+              value: "{{ .Values.config.shutdownTimeout }}"
             - name: GG_CORE_DEPLOYMENT_TYPE
               value: "canary"
             - name: GG_CORE_VERSION
