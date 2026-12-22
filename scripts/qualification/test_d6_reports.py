@@ -179,6 +179,12 @@ class Reports(unittest.TestCase):
             for t in range(22000, 52000, 250):
                 print(json.dumps(sample(t)), file=log)
         self.assertEqual(self.recheck(), "CONSISTENT")
+        for bad in ("text", {"status": "text"}, {"status": {"last_switch": {"to_tier": "high"}}},
+                    {"status": {"last_switch": {"at_unix_ms": "12000", "to_tier": "high"}}}):
+            self.run["status_events"].append(bad)
+            self.assertNotEqual(self.recheck(), "CONSISTENT", bad)
+            self.run["status_events"].pop()
+        self.assertEqual(self.recheck(), "CONSISTENT")
         self.assertEqual(self.recheck(',"run":{}'), "INVALID")
         (self.out / "memory-adaptive.jsonl").write_bytes(b"")
         self.assertEqual(self.recheck(), "REVIEW")

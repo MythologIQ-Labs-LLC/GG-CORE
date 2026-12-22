@@ -6,7 +6,6 @@ import adaptive_native_report as adaptive
 GOOD = {"at_unix_ms": 1000, "to_tier": "high", "outcome": "loaded_unverified"}
 MALFORMED = [
     "not-a-dict",
-    {"status": None},
     {"status": "text"},
     {"status": {"last_switch": "text"}},
     {"status": {"last_switch": {"to_tier": "high"}}},
@@ -28,10 +27,14 @@ class MalformedStatus(unittest.TestCase):
         rows = [{"t_ms": t, "private_bytes": 1 << 20} for t in range(0, 4000, 100)]
         self.assertEqual(len(adaptive.series(rows, seen)), 1)
 
-    def test_malformed_rollback_is_not_recovery(self):
-        snapshot = {"enabled": True, "current_tier": "low", "last_switch": {"to_tier": "high"}}
-        seen = adaptive.switches([{"status": snapshot}])
-        self.assertIsNone(adaptive.observed(snapshot, seen, "low", "high", "rolled_back_unverified", 0))
+    def test_every_malformed_shape_is_reported(self):
+        for event in MALFORMED:
+            self.assertFalse(adaptive.last_switch(event)[0], event)
+
+    def test_poll_gap_and_switchless_status_are_wellformed(self):
+        for event in ({"status": None}, {"status": {}}, {"status": {"last_switch": None}},
+                      {"status": {"last_switch": GOOD}}):
+            self.assertTrue(adaptive.last_switch(event)[0], event)
 
 
 if __name__ == "__main__":

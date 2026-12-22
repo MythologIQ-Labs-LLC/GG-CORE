@@ -39,15 +39,23 @@ def parse_samples(raw):
     return rows
 
 
+def last_switch(event):
+    """(wellformed, switch). A poll gap (status None) or a status without a switch is
+    well formed; any other shape is malformed and is reported, never silently dropped."""
+    if not isinstance(event, dict) or not isinstance(event.get("status"), (dict, type(None))):
+        return False, None
+    last = (event["status"] or {}).get("last_switch")
+    if last is None:
+        return True, None
+    ok = isinstance(last, dict) and type(last.get("at_unix_ms")) is int
+    return ok, last if ok else None
+
+
 def switches(events):
     seen, result = set(), []
-    for e in events:
-        # A malformed snapshot is never a switch: it stays out of `seen`, so checks fail closed.
-        status = e.get("status") if isinstance(e, dict) else None
-        last = status.get("last_switch") if isinstance(status, dict) else None
-        at = last.get("at_unix_ms") if isinstance(last, dict) else None
-        if type(at) is int and at not in seen:
-            seen.add(at)
+    for _, last in map(last_switch, events):
+        if last and last["at_unix_ms"] not in seen:
+            seen.add(last["at_unix_ms"])
             result.append(last)
     return result
 
@@ -183,6 +191,7 @@ def summarise_run(out, result, rows=None):
         "no_resident_refuses": empty["infer_low"]["ok"] is False and empty["infer_high"]["ok"] is False,
         "job_peak_within_limit": job(rows)["peak_within_limit"],
         "graceful_stop": run["stop"]["exit"] == 0,
+        "status_events_wellformed": all(ok for ok, _ in map(last_switch, run["status_events"])),
     }
     if not run["upshift"]:
         checks["held_reason"] = (run.get("held") or {}).get("last_decision")
