@@ -171,7 +171,15 @@ fn the_journal_lock_is_exclusive() {
     let second = acquire_lock(&dir).unwrap_err();
     assert_eq!(second.kind(), io::ErrorKind::WouldBlock);
     drop(held);
-    assert!(acquire_lock(&dir).is_ok());
+    // Another test spawning a process can hold a forked copy of the lock
+    // descriptor until its `exec`; allow the release a moment to land.
+    let reacquired = (0..200).any(|_| {
+        acquire_lock(&dir).is_ok() || {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            false
+        }
+    });
+    assert!(reacquired, "the lock returns when the holder drops");
 }
 
 #[test]

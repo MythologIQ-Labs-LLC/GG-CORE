@@ -23,10 +23,23 @@ fn live(id: char) -> PersistedRecord {
 fn seeded(records: &[PersistedRecord]) -> (tempfile::TempDir, PathBuf) {
     let base = tempfile::tempdir().unwrap();
     let dir = ensure_dir(base.path()).unwrap();
-    let lock = acquire_lock(&dir).unwrap();
     compact(&dir, records).unwrap();
-    drop(lock);
     (base, dir)
+}
+
+/// Archive once a just-dropped lock is really free. Another test spawning a
+/// process can hold a forked copy of the lock descriptor until its `exec`,
+/// so the lock may outlive `drop` by a moment.
+fn archive_after_release(base: &Path) -> SwitchJournalArchive {
+    for _ in 0..200 {
+        match archive_switch_journal(base) {
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            other => return other.unwrap(),
+        }
+    }
+    panic!("the journal lock was never released");
 }
 
 #[test]
@@ -60,10 +73,7 @@ fn a_running_daemon_lock_refuses_and_leaves_the_journal() {
     assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
     assert_eq!(std::fs::read(dir.join(JOURNAL_FILE)).unwrap(), before);
     drop(held);
-    assert!(archive_switch_journal(base.path())
-        .unwrap()
-        .archived_to
-        .is_some());
+    assert!(archive_after_release(base.path()).archived_to.is_some());
 }
 
 #[test]
