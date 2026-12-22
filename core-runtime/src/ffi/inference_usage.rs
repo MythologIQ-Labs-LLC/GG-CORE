@@ -107,15 +107,17 @@ pub unsafe extern "C" fn core_infer_with_usage(
     if !out_usage.is_null() {
         out_usage.write(CoreInferenceUsage::default());
     }
-    let outcome = if out_result.is_null() {
+    // The null check and the only dereference of `out_result` are one step.
+    let Some(out) = out_result.as_mut() else {
         set_last_error("null argument pointer");
-        Err(CoreErrorCode::NullPointer)
-    } else {
-        infer_checked(runtime, session, model_id, prompt, params)
+        if !out_usage.is_null() {
+            out_usage.write(usage_of_failure(CoreErrorCode::NullPointer));
+        }
+        return CoreErrorCode::NullPointer;
     };
-    let (code, usage) = match outcome {
+    let (code, usage) = match infer_checked(runtime, session, model_id, prompt, params) {
         Ok(result) => {
-            write_inference_result(&result, &mut *out_result);
+            write_inference_result(&result, out);
             (CoreErrorCode::Ok, usage_of(&result))
         }
         Err(code) => (code, usage_of_failure(code)),
