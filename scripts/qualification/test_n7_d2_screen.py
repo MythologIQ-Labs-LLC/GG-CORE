@@ -122,7 +122,9 @@ class D2(unittest.TestCase):
 
     def test_harness_contract(self):
         script = Path(__file__).with_name("n7_packaged_stop_tail.ps1").read_text()
-        self.assertEqual(script.count("500 * ($r % 3)"), 3)
+        # #184: the stagger follows the combined repetition index (-RepOffset, default 0).
+        self.assertEqual(script.count("500 * ($rep % 3)"), 3)
+        self.assertIn("$rep = $RepOffset + $r", script)
         self.assertEqual(script.count("$reply = Read-StopFrames "), 3)
         self.assertEqual(script.count(".postTerminalRead = Probe-Late-Bytes"), 4)
         for field in ("cpuIntervals", "sampleStartUs", "confirmedQuietMs",

@@ -19,7 +19,9 @@ param(
     [switch]$AllowUnpinnedHistorical, # explicitly non-acceptance diagnostic mode
     [switch]$CollectStopCpu300, # optional diagnostic for cancellation only
     [switch]$CollectStopCpuObserver, # optional #184 R3 separately timed observer (cancellation only)
-    [string]$HostLoadFile = ''               # optional host-side load log; its last line is recorded per throughput row
+    [string]$HostLoadFile = '',              # optional host-side load log; its last line is recorded per throughput row
+    [switch]$CollectHostLoad,   # #184: bracket each row with raw external-load snapshots (host_load_sampler.py)
+    [int]$RepOffset = 0         # #184: first repetition index of this invocation, so invocations can be combined
 )
 $ErrorActionPreference = 'Stop'
 # PowerShell -File accepts a comma-separated array as a single argument.
@@ -45,6 +47,7 @@ if ($Reps -lt 1 -or $Threads.Count -eq 0 -or $Contexts.Count -eq 0) {
     throw 'Qualification matrix cannot be empty or have zero repetitions'
 }
 if ($Daemons.Count -eq 0) { throw 'No packaged daemons specified' }
+if ($RepOffset -lt 0 -or $RepOffset -gt 1000000) { throw 'RepOffset must be between 0 and 1000000' }
 if ($AllowUnpinnedHistorical) {
     if ($ManifestSha256) { throw 'Historical mode cannot be combined with an installed manifest pin' }
 } else {
@@ -96,25 +99,22 @@ foreach ($label in $TraceLabels) {
 New-Item -ItemType Directory -Path $Out | Out-Null
 $log = "$Out\stop.log"; $jsonl = "$Out\results.jsonl"
 function Note($m) { "$(Get-Date -Format o) $m" | Tee-Object -FilePath $log -Append | Out-Null }
-function Rec($h) { ($h | ConvertTo-Json -Compress -Depth 5) | Add-Content $jsonl; Note ('RESULT ' + ($h | ConvertTo-Json -Compress -Depth 5)) }
+. (Join-Path $PSScriptRoot 'n7_receipt.ps1')
+. (Join-Path $PSScriptRoot 'n7_host_load.ps1')
+function Rec($h) {
+    $line = ConvertTo-JsonLine $h; Add-JsonLine $jsonl $line.json
+    if ($line.stripped) { Note "SANITIZED $($line.stripped) terminal escape sequence(s) removed from a $($h.kind) row" }
+    Note ('RESULT ' + $line.json)
+}
+$script:invocationId = [guid]::NewGuid().ToString('N')
+Rec @{ kind = 'invocation'; invocationId = $script:invocationId; repOffset = $RepOffset; reps = $Reps; psVersion = [string]$PSVersionTable.PSVersion; collectHostLoad = [bool]$CollectHostLoad; ompEnvironment = @(Get-OmpEnvironment) }
 
 $bytes = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
 $token = [Convert]::ToBase64String($bytes)
 $fox = 'The brown fox walks beside a clear river under a quiet blue sky. '
 $long = 'Reply with the word READY after reading this note: ' + ($fox * 179)
 
-function New-Ipc { $c = New-Object IO.Pipes.NamedPipeClientStream('.', $script:pipeName, [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous); $c.Connect(10000); $c }
-function Send-Ipc($c, $obj) { $data = [Text.Encoding]::UTF8.GetBytes(($obj | ConvertTo-Json -Compress -Depth 6)); $c.Write([BitConverter]::GetBytes([uint32]$data.Length), 0, 4); $c.Write($data, 0, $data.Length); $c.Flush() }
-function Read-Exact($c, [int]$n, [int]$ms) {
-    $buf = New-Object byte[] $n; $off = 0; $sw = [Diagnostics.Stopwatch]::StartNew()
-    while ($off -lt $n) { $left = $ms - [int]$sw.ElapsedMilliseconds; if ($left -le 0) { return $null }; $t = $c.ReadAsync($buf, $off, $n - $off); if (-not $t.Wait($left)) { return $null }; if ($t.Result -le 0) { return 'EOF' }; $off += $t.Result }
-    , $buf
-}
-function Recv-Ipc($c, [int]$ms = 240000) {
-    $h = Read-Exact $c 4 $ms; if ($null -eq $h) { return 'TIMEOUT' }; if ($h -is [string]) { return $h }
-    $b = Read-Exact $c ([int][BitConverter]::ToUInt32($h, 0)) $ms; if ($null -eq $b) { return 'TIMEOUT' }; if ($b -is [string]) { return $b }
-    [Text.Encoding]::UTF8.GetString($b) | ConvertFrom-Json
-}
+. (Join-Path $PSScriptRoot 'n7_ipc.ps1')
 # After a terminal frame, ANY additional byte is a protocol violation, even
 # if it is only part of the next frame's 4-byte length prefix. Recv-Ipc would
 # mistake a partial header/payload timeout for silence; do not use it here.
@@ -125,13 +125,8 @@ function Probe-Late-Bytes($c, [int]$ms) {
     if ($read.Result -le 0) { return 'EOF' }
     'LATE_BYTES'
 }
-$script:rid = 1000
-function Req([string]$prompt, [int]$max, [int]$timeoutMs = 0, [bool]$stream = $false) {
-    $script:rid++; $p = [ordered]@{ max_tokens = $max; temperature = 0.0; top_p = 1.0; top_k = 1; stream = $stream }
-    if ($timeoutMs -gt 0) { $p['timeout_ms'] = $timeoutMs }
-    [ordered]@{ type = 'inference_request'; request_id = $script:rid; model_id = 'qwen'; prompt = $prompt; parameters = $p }
-}
-function Session { $c = New-Ipc; Send-Ipc $c ([ordered]@{ type = 'handshake'; token = $token; protocol_version = 'V1' }); $a = Recv-Ipc $c 15000; if ($a -is [string] -or $a.type -ne 'handshake_ack') { throw "auth failed" }; $c }
+# Request ids are offset with the repetition index so combined invocations never repeat one.
+$script:rid = [long]1000 + [long]1000000 * $RepOffset
 function Cpu { $script:d.Refresh(); $script:d.TotalProcessorTime.TotalMilliseconds }
 . (Join-Path $PSScriptRoot 'n7_contention.ps1')
 $logicalCpus = [Environment]::ProcessorCount
@@ -388,6 +383,15 @@ function Stream-Cancel {
     } finally { if ($obs -and -not $obs.HasExited) { $obs.Kill() }; $c.Dispose() }
 }
 
+# One row: raw external-load snapshots around the work (-CollectHostLoad; the sampler is idle
+# in between), the repetition identity and, for a row that sent a cancel, its warm-up marker.
+function Observe([scriptblock]$work) {
+    $begin = Read-HostLoadSnapshot
+    $row = & $work
+    $end = Read-HostLoadSnapshot
+    $row + (Get-RowContext $tag $rep $r) + (Get-CancelMarker $row $tag) + (Get-HostLoadSample ([bool]$CollectHostLoad) $begin $end)
+}
+if ($CollectHostLoad) { Start-HostLoadSampler }
 # Stage every daemon first. Per configuration, every daemon (notably trace off vs on of one
 # binary) is started on its own pipe, then the repetitions interleave DAEMON-INNER: rep k of
 # each daemon runs back to back (revision 3; audit F7 interleaved per configuration only), so
@@ -442,35 +446,31 @@ foreach ($ctx in $Contexts) { foreach ($t in $Threads) {
         $env:GG_CORE_N_CTX = "$ctx"; $env:GG_CORE_MAX_CONTEXT = "$ctx"; $env:GG_CORE_MAX_CONTEXT_TOKENS = "$ctx"; $env:GG_CORE_N_THREADS = "$t"; $env:GG_CORE_MAX_CONCURRENT = '2'
         if ($TraceLabels -contains $label) { $env:GG_CORE_STOP_TRACE = '1' }
         else { Remove-Item Env:GG_CORE_STOP_TRACE -ErrorAction SilentlyContinue }
+        $ompEnv = @(Get-OmpEnvironment)
         $proc = Start-Process -FilePath "$root\gg-core-cli.exe" -ArgumentList 'serve', '--model', 'models/qwen/model.gguf', '--model-id', 'qwen' -WorkingDirectory $root -RedirectStandardError "$Out\$tag.err" -RedirectStandardOutput "$Out\$tag.out" -NoNewWindow -PassThru
         foreach ($k in 'CORE_AUTH_TOKEN', 'GG_CORE_SOCKET_PATH', 'GG_CORE_N_CTX', 'GG_CORE_MAX_CONTEXT', 'GG_CORE_MAX_CONTEXT_TOKENS', 'GG_CORE_N_THREADS', 'GG_CORE_MAX_CONCURRENT', 'GG_CORE_STOP_TRACE') { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
         $null = $proc.Handle; $ready = $false
         for ($i = 0; $i -lt 480; $i++) { Start-Sleep -Milliseconds 250; if ((Get-Content "$Out\$tag.err" -Raw -ErrorAction SilentlyContinue) -match 'IPC server listening') { $ready = $true; break }; if ($proc.HasExited) { break } }
-        Rec @{ kind = 'daemon'; tag = $tag; ready = $ready }
+        Rec @{ kind = 'daemon'; tag = $tag; ready = $ready; invocationId = $script:invocationId; ompEnvironment = $ompEnv; ompPolicyLine = (Get-OmpPolicyLine "$Out\$tag.err") }
         if (-not $ready) {
             if (-not $proc.HasExited) { $proc.Kill() }
             foreach ($dm in $live) { if (-not $dm.proc.HasExited) { $dm.proc.Kill() } }
             throw "Native daemon not ready for $tag"
         }
         $live += , @{ tag = $tag; pipe = $pipe; proc = $proc }
+        Add-HostLoadTarget "daemon:$tag" $proc.Id
     }
     for ($r = 0; $r -lt $Reps; $r++) { foreach ($dm in $live) {
-        $tag = $dm.tag; $script:pipeName = $dm.pipe; $script:d = $dm.proc
-        # Throughput with the contention observed around it: the daemon's own CPU share and
-        # every other guest process's share of the same wall interval, plus the host sample.
-        $other0 = Other-Cpu; $cpuA = Cpu; $wall = [Diagnostics.Stopwatch]::StartNew()
-        $tp = Infer $long 24
-        $wallMs = [math]::Max(1, $wall.ElapsedMilliseconds); $cpuB = Cpu; $other1 = Other-Cpu
-        $den = [double]($wallMs * $logicalCpus)
-        $outHash = if ($tp.r.output) { ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes([string]$tp.r.output)))).Replace('-', '').Substring(0, 16) } else { $null }
-        Rec @{ kind = 'throughput'; tag = $tag; rep = $r; ms = $tp.ms; tokens = $tp.r.tokens_generated; ok = (-not $tp.r.error); outputSha = $outHash; guestOtherCpuPct = [math]::Round(100.0 * (Other-CpuDelta $other0 $other1) / $den, 1); daemonCpuPct = [math]::Round(100.0 * ($cpuB - $cpuA) / $den, 1); logicalCpus = $logicalCpus; hostLoad = (Host-Load) }
-        Rec ((Prefill-Cancel (1500 + 500 * ($r % 3))) + @{ tag = $tag; rep = $r })
-        Rec ((Prefill-Deadline (2000 + 500 * ($r % 3))) + @{ tag = $tag; rep = $r })
-        Rec ((Decode-Cancel (2500 + 500 * ($r % 3))) + @{ tag = $tag; rep = $r })
-        Rec ((Stream-Cancel) + @{ tag = $tag; rep = $r })
-        Rec ((Queued-Cancel) + @{ tag = $tag; rep = $r })
-        $rc = Infer 'Reply with one word: ok' 4; Rec @{ kind = 'recover'; tag = $tag; rep = $r; ok = (-not $rc.r.error); ms = $rc.ms; alive = (-not $script:d.HasExited) }
+        $tag = $dm.tag; $script:pipeName = $dm.pipe; $script:d = $dm.proc; $rep = $RepOffset + $r
+        Rec (Observe { Measure-Throughput })
+        Rec (Observe { Prefill-Cancel (1500 + 500 * ($rep % 3)) })
+        Rec (Observe { Prefill-Deadline (2000 + 500 * ($rep % 3)) })
+        Rec (Observe { Decode-Cancel (2500 + 500 * ($rep % 3)) })
+        Rec (Observe { Stream-Cancel })
+        Rec (Observe { Queued-Cancel })
+        $rc = Infer 'Reply with one word: ok' 4; Rec (@{ kind = 'recover'; ok = (-not $rc.r.error); ms = $rc.ms; alive = (-not $script:d.HasExited) } + (Get-RowContext $tag $rep $r))
     } }
     foreach ($dm in $live) { if (-not $dm.proc.HasExited) { $dm.proc.Kill() } }; Start-Sleep 1
 } }
+Stop-HostLoadSampler
 Note 'done'; Set-Content "$Out\DONE" 'done'
