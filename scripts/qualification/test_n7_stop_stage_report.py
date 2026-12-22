@@ -217,11 +217,14 @@ class Gate(unittest.TestCase):
         # the harness subtracted two whole-guest sums and a process that
         # exited mid-interval took its accumulated CPU out of the second one.
         script = (HERE / "n7_packaged_stop_tail.ps1").read_text(encoding="utf-8")
-        self.assertNotIn("($other1 - $other0)", script)
-        self.assertIn("(Other-CpuDelta $other0 $other1)", script)
-        # The helper lives in the dot-sourced n7_contention.ps1.
+        # The helper and the throughput row that uses it live in the dot-sourced
+        # n7_contention.ps1 (#184: the row moved there unchanged).
         self.assertIn(". (Join-Path $PSScriptRoot 'n7_contention.ps1')", script)
+        self.assertIn("Rec (Observe { Measure-Throughput })", script)
         helpers = (HERE / "n7_contention.ps1").read_text(encoding="utf-8")
+        for text in (script, helpers):
+            self.assertNotIn("($other1 - $other0)", text)
+        self.assertIn("(Other-CpuDelta $other0 $other1)", helpers)
         start = helpers.index("function Other-CpuDelta(")
         body = helpers[start:helpers.index("\n}", start) + 2]
         shell = shutil.which("pwsh") or shutil.which("powershell")

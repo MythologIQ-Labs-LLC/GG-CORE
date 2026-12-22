@@ -12,6 +12,8 @@ function Start-StopObserver {
     try {
         $line = $p.StandardOutput.ReadLineAsync()
         if (-not $line.Wait(5000) -or $line.Result -ne 'ready') { throw 'Stop observer not ready' }
+        # Registered before arming, so the external-load sample can exclude the observer.
+        if ($script:loadSampler) { Add-HostLoadTarget 'observer' $p.Id }
         $p
     } catch {
         if (-not $p.HasExited) { $p.Kill() }

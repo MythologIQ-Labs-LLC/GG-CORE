@@ -23,3 +23,14 @@ function Host-Load {
     $line = Get-Content -LiteralPath $HostLoadFile -Tail 1 -ErrorAction SilentlyContinue
     if ($line) { [string]$line } else { $null }
 }
+# Throughput with the contention observed around it: the daemon's own CPU share and every
+# other guest process's share of the same wall interval, plus the host sample (moved
+# unchanged from the harness loop; the caller adds tag and repetition).
+function Measure-Throughput {
+    $other0 = Other-Cpu; $cpuA = Cpu; $wall = [Diagnostics.Stopwatch]::StartNew()
+    $tp = Infer $long 24
+    $wallMs = [math]::Max(1, $wall.ElapsedMilliseconds); $cpuB = Cpu; $other1 = Other-Cpu
+    $den = [double]($wallMs * $logicalCpus)
+    $outHash = if ($tp.r.output) { ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes([string]$tp.r.output)))).Replace('-', '').Substring(0, 16) } else { $null }
+    @{ kind = 'throughput'; ms = $tp.ms; tokens = $tp.r.tokens_generated; ok = (-not $tp.r.error); outputSha = $outHash; guestOtherCpuPct = [math]::Round(100.0 * (Other-CpuDelta $other0 $other1) / $den, 1); daemonCpuPct = [math]::Round(100.0 * ($cpuB - $cpuA) / $den, 1); logicalCpus = $logicalCpus; hostLoad = (Host-Load) }
+}
