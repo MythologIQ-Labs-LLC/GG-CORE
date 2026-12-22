@@ -85,6 +85,11 @@ jobs:
         working-directory: core-runtime
     steps:
       - uses: actions/checkout@v7
+      # The pinned llama-cpp-rs git dependency carries a llama.cpp submodule
+      # with paths past MAX_PATH; without this Cargo cannot check it out.
+      - name: Enable Git long paths (Windows)
+        if: runner.os == 'Windows'
+        run: git config --global core.longpaths true
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -109,6 +114,11 @@ jobs:
         working-directory: core-runtime
     steps:
       - uses: actions/checkout@v7
+      # The pinned llama-cpp-rs git dependency carries a llama.cpp submodule
+      # with paths past MAX_PATH; without this Cargo cannot check it out.
+      - name: Enable Git long paths (Windows)
+        if: runner.os == 'Windows'
+        run: git config --global core.longpaths true
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:

@@ -88,3 +88,8 @@ confidence-threshold = 0.8
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# Owner-approved 2026-12-22 (#161, #289): the one admitted git source, pinned by
+# full revision in Cargo.toml and Cargo.lock. Admission lets the dependency
+# graph pass this gate; the D4 source, security and licence review of the
+# fork is still open. Every other git source stays denied.
+allow-git = ["https://github.com/dialai-ca/llama-cpp-rs"]
