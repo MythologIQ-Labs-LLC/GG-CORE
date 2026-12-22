@@ -42,11 +42,11 @@ fn test_apply_egress_redacts_pii_output() {
         .output;
     assert!(
         !output.contains("123-45-6789"),
-        "SSN literal must be redacted, got: {output}"
+        "SSN literal must be redacted (output not printed: it may hold the value)"
     );
     assert!(
         output.contains("[REDACTED"),
-        "redaction marker expected, got: {output}"
+        "redaction marker expected (output not printed: it may hold the value)"
     );
 }
 
