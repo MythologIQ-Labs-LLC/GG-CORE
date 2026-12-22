@@ -16,6 +16,19 @@ function Get-GgDaemonEnv {
     }
 }
 
+# OpenMP wait policy for the daemon child (#184 R3). Set only in the environment the
+# child inherits at creation: an absent operator setting becomes PASSIVE here; any
+# operator value, including an empty one, passes through unchanged. Returns the origin
+# ('launcher' or 'operator') and never reads the value back out. Presence is tested on
+# the environment block (names compared case-insensitively, as Windows does), because
+# GetEnvironmentVariable reports an empty value as absent.
+function Set-GgOmpWaitPolicy {
+    $names = [Environment]::GetEnvironmentVariables().Keys
+    if (@($names | Where-Object { $_ -eq 'OMP_WAIT_POLICY' }).Count) { return 'operator' }
+    [Environment]::SetEnvironmentVariable('OMP_WAIT_POLICY', 'PASSIVE')
+    'launcher'
+}
+
 function Open-GgDaemonLog {
     param([string]$LogFile)
     if ([IO.File]::Exists($LogFile)) {
@@ -178,4 +191,4 @@ function Wait-GgReady {
 # so they share this module's scope and exports.
 . (Join-Path $PSScriptRoot 'GgCoreChat.ps1')
 
-Export-ModuleMember -Function Wait-GgReady, Test-GgLauncherActive, Write-GgStopResult, Complete-GgInterrupted, Open-GgDaemonLog, Test-GgReady, Invoke-GgChat, Get-GgModelFiles, Assert-GgShard, Get-GgDaemonEnv, Initialize-GgToken, Set-GgClientEnv -Variable PackageRoot, BinDir, ModelDir, FirstFile, StateDir, TokenFile, PipeName
+Export-ModuleMember -Function Set-GgOmpWaitPolicy, Wait-GgReady, Test-GgLauncherActive, Write-GgStopResult, Complete-GgInterrupted, Open-GgDaemonLog, Test-GgReady, Invoke-GgChat, Get-GgModelFiles, Assert-GgShard, Get-GgDaemonEnv, Initialize-GgToken, Set-GgClientEnv -Variable PackageRoot, BinDir, ModelDir, FirstFile, StateDir, TokenFile, PipeName

@@ -19,6 +19,7 @@ $held = $false
 $writer = $null
 $launched = $false
 $finished = $false
+$ompOrigin = $null
 try {
     try { $held = $guard.WaitOne(0) }
     catch [Threading.AbandonedMutexException] { $held = $true }
@@ -35,6 +36,9 @@ try {
         $writer.Dispose(); $writer = $null
     }
     foreach ($key in $settings.Keys) { Set-Item "env:$key" $settings[$key] }
+    $ompOrigin = Set-GgOmpWaitPolicy
+    if ($ompOrigin -eq 'launcher') { Write-Host 'OpenMP wait policy: requested=passive origin=launcher' }
+    else { Write-Host 'OpenMP wait policy: origin=operator (passed through unchanged)' }
     Push-Location -LiteralPath $BinDir
     try {
         $serveArgs = @('serve', '--model', "models/qwen4/$FirstFile", '--model-id', 'qwen4')
@@ -56,6 +60,8 @@ try {
     if ($held) { $guard.ReleaseMutex() }
     $guard.Dispose()
     foreach ($key in $previous.Keys) { [Environment]::SetEnvironmentVariable($key, $previous[$key]) }
+    # Remove only the value this launcher supplied; an operator value was never touched.
+    if ($ompOrigin -eq 'launcher') { [Environment]::SetEnvironmentVariable('OMP_WAIT_POLICY', $null) }
     if ($null -ne $writer) { $writer.Dispose() }
     # Ctrl+C stops this script as well as the daemon. Report the daemon's own result,
     # not PowerShell's interruption, once it has finished draining.

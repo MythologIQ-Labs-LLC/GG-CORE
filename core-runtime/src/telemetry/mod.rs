@@ -7,6 +7,7 @@ pub mod buckets;
 pub mod load_phase;
 mod logging;
 mod metrics;
+pub mod omp_policy;
 pub mod prometheus;
 pub mod security_log;
 pub mod span_export;

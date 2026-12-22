@@ -119,6 +119,7 @@ async fn run_serve(args: &[String]) -> ExitCode {
     if gg_core::telemetry::stop_trace::init_from_env() {
         eprintln!("Stop-stage trace: enabled (gg_core::stop JSON lines on stderr)");
     }
+    eprintln!("{}", gg_core::telemetry::omp_policy::describe_from_env()); // #184 R3
     if let Err(e) = fips_tests::run_power_on_self_tests() {
         eprintln!("FIPS self-test FAILED: {}", e);
         eprintln!("Cryptographic operations disabled. Aborting startup.");
