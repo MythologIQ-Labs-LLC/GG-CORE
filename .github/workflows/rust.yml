@@ -34,7 +34,10 @@ jobs:
       # Refuse lockfile drift before evaluating dependency policy.
       - name: Locked dependency graph gate
         working-directory: core-runtime
-        run: cargo metadata --locked --format-version 1 > /dev/null
+        run: |
+          cargo metadata --locked --format-version 1 > /dev/null
+          cargo metadata --locked --all-features --format-version 1 > "$RUNNER_TEMP/gg-core-graph.json"
+          python3 -I ../scripts/qualification/test_d4_source_identity.py "$RUNNER_TEMP/gg-core-graph.json"
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           manifest-path: core-runtime/Cargo.toml
