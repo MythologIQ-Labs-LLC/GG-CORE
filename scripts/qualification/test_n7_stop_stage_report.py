@@ -219,8 +219,11 @@ class Gate(unittest.TestCase):
         script = (HERE / "n7_packaged_stop_tail.ps1").read_text(encoding="utf-8")
         self.assertNotIn("($other1 - $other0)", script)
         self.assertIn("(Other-CpuDelta $other0 $other1)", script)
-        start = script.index("function Other-CpuDelta(")
-        body = script[start:script.index("\n}", start) + 2]
+        # The helper lives in the dot-sourced n7_contention.ps1.
+        self.assertIn(". (Join-Path $PSScriptRoot 'n7_contention.ps1')", script)
+        helpers = (HERE / "n7_contention.ps1").read_text(encoding="utf-8")
+        start = helpers.index("function Other-CpuDelta(")
+        body = helpers[start:helpers.index("\n}", start) + 2]
         shell = shutil.which("pwsh") or shutil.which("powershell")
         if shell is None:
             return  # structural check above still binds the harness
