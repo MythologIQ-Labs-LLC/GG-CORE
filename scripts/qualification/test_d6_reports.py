@@ -93,6 +93,22 @@ class Reports(unittest.TestCase):
             self.run["status_events"][-1] = dict(status=snapshot, t_ms=at)
             self.assertFalse(self.report()["attribution"]["daemon_reported"])
 
+    def test_malformed_rollback_snapshot_is_unknown_not_an_error(self):
+        good = status("low", 16000, "rolled_back_unverified", "high")
+        good["last_switch_cause"] = "target_hash_mismatch"
+        base = dict(cause_code="target_hash_mismatch", target_ready_ms=14000, observation_end_ms=17000)
+        ok = adaptive.attribution(dict(base, status=good), True, [dict(status=good, t_ms=16500)])
+        self.assertTrue(ok["target_hash_mismatch"])
+        for last in ({"to_tier": "high"}, None, [], {"at_unix_ms": "16000"},
+                     {"at_unix_ms": 16000.0}, {"at_unix_ms": True}):
+            snap = dict(good, last_switch=last)
+            got = adaptive.attribution(dict(base, status=snap), True, [dict(status=snap, t_ms=16500)])
+            self.assertEqual(got, {"cause_code": "unknown", "daemon_reported": False,
+                                   "target_hash_mismatch": False}, last)
+        for snap, events in (("bad", []), (good, [None, "x"])):
+            got = adaptive.attribution(dict(base, status=snap), True, events)
+            self.assertFalse(got["daemon_reported"])
+
     def test_ordered_recovery(self):
         checks = self.report()["checks"]
         self.assertTrue(checks["upshift_low_to_high"])

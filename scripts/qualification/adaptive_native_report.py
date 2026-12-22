@@ -152,15 +152,16 @@ def requests(log):
 def attribution(tamper, accepted=False, events=()):
     """Rollback cause from the daemon's code on the accepted rollback, reported apart from
     the memory and transition checks. Absent or unrecognised codes stay unknown."""
-    snapshot = tamper.get("status") or {}
-    last = snapshot.get("last_switch") or {}
+    snapshot = tamper.get("status")
+    snapshot = snapshot if isinstance(snapshot, dict) else {}
+    last = snapshot.get("last_switch")
+    at = last.get("at_unix_ms") if isinstance(last, dict) else None
     code = snapshot.get("last_switch_cause")
     start, end = tamper.get("target_ready_ms"), tamper.get("observation_end_ms")
     if not (accepted and code == tamper.get("cause_code")
-            and type(start) is int and type(end) is int
-            and start < last["at_unix_ms"] <= end
-            and any(e.get("status") == snapshot and type(e.get("t_ms")) is int
-                    and last["at_unix_ms"] <= e["t_ms"] <= end for e in events)):
+            and all(type(t) is int for t in (start, end, at)) and start < at <= end
+            and any(isinstance(e, dict) and e.get("status") == snapshot
+                    and type(e.get("t_ms")) is int and at <= e["t_ms"] <= end for e in events)):
         code = None
     known = code if code in ("target_hash_mismatch", "unknown") else None
     return {"cause_code": known or "unknown", "daemon_reported": known is not None,
