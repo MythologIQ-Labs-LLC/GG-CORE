@@ -1,6 +1,8 @@
 // #336 standalone diagnostic for llama.cpp 1579b025. No GG-CORE linkage.
 #include "llama.h"
 #include "ggml-backend.h"
+#include "capture.h"
+#include "selftest.h"
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -17,21 +19,24 @@ static void check(bool ok, const char *msg) {
 // MUL_MAT_ID whose batch reaches the CUDA offload threshold (32 by default)
 // runs on a device copy of the host expert weights, so prefill and
 // generation placement are reported separately.
-struct Placement { int phase = 0, device_mm[2] = {}, host_experts[2] = {}, other_experts[2] = {}; };
+struct Placement { int phase = 0, device_mm[2] = {}, host_experts[2] = {}, other_experts[2] = {}; Capture cap; };
 
 static bool host(ggml_tensor *t) {
     return t && t->buffer && ggml_backend_buft_is_host(ggml_backend_buffer_get_type(t->buffer));
 }
 
 static bool observe(ggml_tensor *t, bool ask, void *user) {
-    if (!ask) return false;
     auto &p = *static_cast<Placement *>(user);
+    if (!ask) {
+        capture_save(p.cap, t); // reached only for nodes capture_ask requested
+        return true;
+    }
     if (t->op == GGML_OP_MUL_MAT && t->buffer && !host(t)) ++p.device_mm[p.phase];
     if (t->op == GGML_OP_MUL_MAT_ID) {
         if (host(t->src[0])) ++p.host_experts[p.phase];
         else ++p.other_experts[p.phase];
     }
-    return false; // inspect buffer metadata only, never request a tensor readback
+    return capture_ask(p.cap, t); // false unless an opt-in capture matches
 }
 
 static void scores(llama_context *ctx, llama_sampler *penalty, int n, int step,
@@ -70,7 +75,7 @@ static void decode(llama_context *ctx, const llama_token *ids, int len, int star
     llama_batch_ext_free(batch);
 }
 
-static void run(const char *path, bool hybrid, bool split) {
+static void run(const char *path, bool hybrid, bool split, const std::vector<std::string> &cap) {
     llama_backend_init();
     auto mp = llama_model_default_params();
     ggml_backend_dev_t devices[] = {hybrid ? ggml_backend_dev_by_name("CUDA0") : nullptr, nullptr};
@@ -92,6 +97,7 @@ static void run(const char *path, bool hybrid, bool split) {
     std::cerr << "prompt count " << count << "\n";
     check(count==37,"expected historical 37 IDs; check prompt and BOS before proceeding");
     Placement p;
+    if (!cap.empty()) capture_open(p.cap, cap[0], cap[1], cap.size() > 2 ? cap[2] : "");
     auto cp = llama_context_default_params();
     cp.n_ctx=8192; cp.n_batch=512; cp.n_ubatch=512;
     cp.n_threads=8; cp.n_threads_batch=8;
@@ -108,8 +114,12 @@ static void run(const char *path, bool hybrid, bool split) {
     }
     std::cout << "\nschedule";
     int pos=0;
+    int chunk=0;
     for(int len : split ? std::vector<int>{13,12,12} : std::vector<int>{37}) {
+        capture_chunk(p.cap,chunk++,pos,len);
         decode(ctx,ids+pos,len,pos);
+        p.cap.active=false;
+        check(!p.cap.failed,"capture write failed");
         std::cout << " " << len;
         pos+=len;
     }
@@ -129,6 +139,7 @@ static void run(const char *path, bool hybrid, bool split) {
         std::cout << " " << p.device_mm[k] << " " << p.host_experts[k] << " " << p.other_experts[k];
     std::cout
               << "\nend " << (eog?"eog":"length") << "\n";
+    capture_close(p.cap);
     llama_sampler_free(penalty);
     llama_free(ctx);
     llama_model_free(m);
@@ -137,10 +148,14 @@ static void run(const char *path, bool hybrid, bool split) {
 
 int main(int argc,char **argv) {
     try {
-        check(argc==4,"probe model cpu|hybrid one|split");
+        if(argc==3 && std::string(argv[1])=="selftest") return selftest(argv[2]);
+        check(argc==4||argc==6||argc==7,
+              "probe model cpu|hybrid one|split [list DIR | capture DIR REGEX] | probe selftest DIR");
         std::string d=argv[2],s=argv[3];
         check((d=="cpu"||d=="hybrid")&&(s=="one"||s=="split"),"bad cell");
-        run(argv[1],d=="hybrid",s=="split");
+        std::vector<std::string> cap(argv+4,argv+argc);
+        check(cap.empty()||(cap[0]=="list"&&cap.size()==2)||(cap[0]=="capture"&&cap.size()==3),"bad capture");
+        run(argv[1],d=="hybrid",s=="split",cap);
         return 0;
     } catch(const std::exception &e) { std::cerr << e.what() << "\n"; return 1; }
 }
