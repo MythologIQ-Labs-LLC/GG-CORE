@@ -124,6 +124,44 @@ fn compact_then_append_round_trips() {
     assert_eq!(read_journal(&dir).unwrap().records, vec![live('d')]);
 }
 
+/// JSON escaping can expand a request that passed validation past the
+/// reader's line bound; such a record is refused and nothing is written.
+#[test]
+fn a_record_the_reader_would_reject_is_never_appended() {
+    let base = tempfile::tempdir().unwrap();
+    let dir = ensure_dir(base.path()).unwrap();
+    let lock = acquire_lock(&dir).unwrap();
+    let mut file = JournalFile::open(&dir, lock).unwrap();
+    let mut big = live('a');
+    big.request.as_mut().unwrap().to_path = "\u{1}".repeat(4000); // 6 bytes each
+    assert!(encode_line(&big).unwrap().len() > MAX_LINE_BYTES + 1);
+    let refused = file.append(&big).unwrap_err();
+    assert!(refused.to_string().contains("line bound"));
+    file.append(&live('b')).unwrap(); // not disabled: nothing was written
+    drop(file);
+    assert_eq!(read_journal(&dir).unwrap().records, vec![live('b')]);
+}
+
+/// After a failed write the tail may be torn: every later append is refused.
+#[test]
+fn a_failed_append_disables_the_journal_file() {
+    let base = tempfile::tempdir().unwrap();
+    let dir = ensure_dir(base.path()).unwrap();
+    let _lock = acquire_lock(&dir).unwrap();
+    compact(&dir, &[live('a')]).unwrap();
+    let file = File::open(dir.join(JOURNAL_FILE)).unwrap(); // read-only: writes fail
+    let mut journal = JournalFile {
+        file,
+        _lock,
+        torn: false,
+    };
+    assert!(journal.append(&live('b')).is_err());
+    let after = journal.append(&live('c')).unwrap_err();
+    assert!(after.to_string().contains("disabled after a failed append"));
+    drop(journal);
+    assert_eq!(read_journal(&dir).unwrap().records, vec![live('a')]);
+}
+
 /// One exclusive holder at a time; the lock returns when the holder drops.
 #[test]
 fn the_journal_lock_is_exclusive() {

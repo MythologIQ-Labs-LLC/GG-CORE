@@ -202,31 +202,9 @@ pub(super) fn rename_durable_in(dir: &Path, from: &Path, to: &Path) -> io::Resul
     os::sync_dir(dir)
 }
 
-/// The append-only handle plus the exclusive lock, opened before the
-/// sandbox. Nothing is written without the lock: it travels with the file.
-pub(super) struct JournalFile {
-    file: File,
-    _lock: File,
-}
-
-impl JournalFile {
-    pub(super) fn open(dir: &Path, lock: File) -> io::Result<Self> {
-        let mut options = os::private_options();
-        options.append(true).create(true);
-        os::durable_append_flags(&mut options);
-        let file = options.open(dir.join(JOURNAL_FILE))?;
-        os::check_private_file(&file)?;
-        // A newly created journal's entry must be durable before the first
-        // O_DSYNC append (which persists data and size, not the entry).
-        os::sync_dir(dir)?;
-        Ok(Self { file, _lock: lock })
-    }
-
-    /// One `write` of one whole line; durable on return (see module docs).
-    pub(super) fn append(&mut self, record: &PersistedRecord) -> io::Result<()> {
-        self.file.write_all(encode_line(record)?.as_bytes())
-    }
-}
+#[path = "switch_journal_file.rs"]
+mod file;
+pub(super) use file::JournalFile;
 
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 #[path = "switch_journal_seccomp_tests.rs"]
