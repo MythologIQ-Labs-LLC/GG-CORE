@@ -8,15 +8,22 @@ sends the cancel at that tick on the same clock), and reads the daemon's CPU cou
 target and at target + 300 ms. Each read is bracketed by QPC. A read that starts more than
 2 ms from its target or spans more than 2 ms, a counter regression, or an unopened process
 makes the observation INVALID. No interpolation. Prints one JSON line and exits.
+A target that has already exited (exit code no longer STILL_ACTIVE) is refused before
+``ready`` and invalidates either read. The target line must be ASCII digits; one leading
+UTF-8 byte-order mark (written by Windows PowerShell 5.1 stdin under a UTF-8 console) is
+tolerated, anything else is refused.
 """
 import ctypes
 import json
+import re
 import sys
 import time
 
 WINDOW_MS = 300
 TOLERANCE_MS = 2.0
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+STILL_ACTIVE = 259
+UTF8_BOM = b"\xef\xbb\xbf"
 
 
 def classify(begin, end, frequency, window_ms=WINDOW_MS, tolerance_ms=TOLERANCE_MS):
@@ -33,6 +40,8 @@ def classify(begin, end, frequency, window_ms=WINDOW_MS, tolerance_ms=TOLERANCE_
             reasons.append(f"{name} read spans {span:.3f} ms")
         if read["cpuTicks"] is None:
             reasons.append(f"{name} counter unavailable")
+        if read.get("targetAlive") is not True:
+            reasons.append(f"{name} target not running")
     if not reasons and end["cpuTicks"] < begin["cpuTicks"]:
         reasons.append("counter regressed")
     return not reasons, reasons
@@ -54,7 +63,26 @@ def _kernel32():
     k32.OpenProcess.restype = wintypes.HANDLE
     k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(ctypes.c_uint64)] * 4
+    k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(ctypes.c_uint32)]
     return k32
+
+
+def parse_target(raw):
+    """QPC target from one stdin line (bytes); None unless 1-19 ASCII digits."""
+    if raw.startswith(UTF8_BOM):
+        raw = raw[len(UTF8_BOM):]
+    raw = raw.removesuffix(b"\n").removesuffix(b"\r")
+    return int(raw) if re.fullmatch(rb"[0-9]{1,19}", raw) else None
+
+
+def _alive(k32, handle):
+    code = ctypes.c_uint32()
+    return bool(k32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == STILL_ACTIVE
+
+
+def _invalid(reason):
+    print(json.dumps({"classification": "INVALID", "valid": False, "reasons": [reason]}), flush=True)
+    return 1
 
 
 def _qpc(k32):
@@ -95,21 +123,27 @@ def _read(k32, handle, target, frequency):
             time.sleep(left - 0.003)
     before = _qpc(k32)
     ticks = _cpu(k32, handle)
-    return {"targetQpc": target, "beforeQpc": before, "afterQpc": _qpc(k32), "cpuTicks": ticks}
+    after = _qpc(k32)
+    return {"targetQpc": target, "beforeQpc": before, "afterQpc": after, "cpuTicks": ticks,
+            "targetAlive": _alive(k32, handle)}
 
 
 def main():
     k32 = _kernel32()
     handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(sys.argv[1]))
     if not handle:
-        print(json.dumps({"classification": "INVALID", "valid": False,
-                          "reasons": ["process not opened"]}), flush=True)
-        return 1
+        return _invalid("process not opened")
+    if not _alive(k32, handle):
+        k32.CloseHandle(handle)
+        return _invalid("process not running")
     frequency = ctypes.c_int64()
     k32.QueryPerformanceFrequency(ctypes.byref(frequency))
     readings, quantum = calibrate(k32)
     print("ready", flush=True)
-    target = int(sys.stdin.readline())
+    target = parse_target(sys.stdin.buffer.readline())
+    if target is None:
+        k32.CloseHandle(handle)
+        return _invalid("target unreadable")
     begin = _read(k32, handle, target, frequency.value)
     end = _read(k32, handle, target + round(frequency.value * WINDOW_MS / 1000), frequency.value)
     result = observation(begin, end, frequency.value, quantum)

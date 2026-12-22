@@ -7,10 +7,10 @@ import stop_cpu_observer as ob
 F = 10_000_000  # QPC ticks per second in these fixtures
 
 
-def read(target, offset_ms=0.0, span_ms=0.1, cpu=0):
+def read(target, offset_ms=0.0, span_ms=0.1, cpu=0, alive=True):
     before = target + round(offset_ms * F / 1000)
     return {"targetQpc": target, "beforeQpc": before, "afterQpc": before + round(span_ms * F / 1000),
-            "cpuTicks": cpu}
+            "cpuTicks": cpu, "targetAlive": alive}
 
 
 def obs(cpu, quantum=156250):
@@ -55,6 +55,22 @@ class Observer(unittest.TestCase):
                 self.assertFalse(o["valid"])
                 self.assertIsNone(o["cpuTicks"], "no interpolation or partial value")
                 self.assertEqual(o["classification"], "INVALID")
+
+    def test_target_exit_invalidates_either_read(self):
+        for begin, end in ((read(0, alive=False), read(3_000_000)),
+                           (read(0), read(3_000_000, alive=False)),
+                           (read(0, alive=None), read(3_000_000))):
+            o = ob.observation(begin, end, F, 156250)
+            self.assertFalse(o["valid"])
+            self.assertIsNone(o["cpuTicks"])
+
+    def test_target_line_digits_with_optional_bom(self):
+        for raw, want in ((b"123\n", 123), (b"123\r\n", 123), (b"\xef\xbb\xbf123\n", 123),
+                          (b"\xef\xbb\xbf\xef\xbb\xbf1\n", None), (b"\n", None), (b"", None),
+                          (b"-5\n", None), (b" 5\n", None), (b"5x\n", None), (b"1" * 20 + b"\n", None),
+                          (b"\xef\xbb\xbf\n", None)):
+            with self.subTest(raw=raw):
+                self.assertEqual(ob.parse_target(raw), want)
 
     def test_exactly_two_ms_is_accepted(self):
         self.assertTrue(ob.observation(read(0, offset_ms=2.0, span_ms=2.0),
