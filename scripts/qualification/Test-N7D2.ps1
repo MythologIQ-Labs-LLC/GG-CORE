@@ -5,7 +5,7 @@ $tokens = $null
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw ($errors.Message -join '; ') }
-foreach ($name in @('Read-StopFrames', 'Test-QuietPair', 'Quiesce')) {
+foreach ($name in @('Read-StopFrames', 'Test-QuietPair', 'Stop-CpuBound', 'Quiesce')) {
     $definitions = @($ast.FindAll({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -41,5 +41,27 @@ if (-not $record.quiesced -or $record.cpuIntervals.Count -ne $record.samples -or
     $record.confirmedQuietMs -lt (200 + $record.sampleStartUs / 1000.0) -or
     -not (Test-QuietPair $record.cpuIntervals)) {
     throw 'Confirmation did not include two complete quiet windows'
+}
+if ($q.ContainsKey('stopCpu300')) { throw 'Diagnostic active without opt-in' }
+$timer.Restart()
+$bound = Stop-CpuBound $timer 0 0 0 0 0
+if ($bound.readBeginUs -lt 300000 -or $bound.upperCpuTicks -ne 0) { throw 'Short window' }
+$timer.Restart()
+$diag = Quiesce $timer 0 0
+$copy = $diag | ConvertTo-Json -Depth 5 | ConvertFrom-Json
+if ($copy.stopCpu300.readBeginUs -lt 300000 -or $copy.stopCpu300.upperCpuTicks -ne 0) {
+    throw 'Missing counter coverage'
+}
+$sum = ($copy.cpuIntervals | Measure-Object -Property us -Sum).Sum
+if ($copy.confirmedQuietMs -ne [math]::Ceiling(($copy.sampleStartUs + $sum + 1) / 1000.0)) {
+    throw 'Diagnostic wait altered confirmation'
+}
+$late = Stop-CpuBound $timer 10 500 305000 140000 305100
+if ($late.overshootUs -ne 4600 -or $late.upperCpuTicks -ne 40000) { throw 'Incorrect CPU bound' }
+try {
+    Stop-CpuBound $timer 10 0 301000 99999 301100
+    throw 'Counter regression accepted'
+} catch {
+    if ($_.Exception.Message -ne 'Incomplete stop CPU counter coverage') { throw }
 }
 'PASS model-free D2 helpers only'
