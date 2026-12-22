@@ -43,6 +43,23 @@ class Reports(unittest.TestCase):
     def report(self):
         return adaptive.summarise_run(self.out, dict(run=self.run, measurements=self.models))
 
+    def test_only_fresh_rollback_inside_tamper_window(self):
+        from adaptive_native import rollback_in_window
+        def check(*states, baseline=None):
+            events = [dict(status=s, t_ms=16000) for s in states]
+            return rollback_in_window(baseline or self.down, events, 14000, 17000)
+
+        self.assertEqual(check(self.down, self.rollback, self.rollback), self.rollback)
+        self.assertIsNone(check())
+        self.assertIsNone(check(self.rollback, baseline=self.rollback))
+        for bad in [None, self.up, status("low", 14500, "refused", "high"),
+                    status("low", 14500, "rolled_back_unverified", "high"),
+                    status("low", 14000, "rolled_back_unverified", "high"),
+                    status("low", 13999, "rolled_back_unverified", "high"),
+                    status("low", 16001, "rolled_back_unverified", "high")]:
+            with self.subTest(bad=bad):
+                self.assertIsNone(check(bad, self.rollback))
+
     def test_ordered_recovery(self):
         checks = self.report()["checks"]
         self.assertTrue(checks["upshift_low_to_high"])
