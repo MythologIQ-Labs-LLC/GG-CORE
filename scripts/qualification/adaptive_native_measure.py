@@ -11,6 +11,7 @@ import statistics
 from pathlib import Path
 
 from adaptive_native_lib import Daemon, daemon_env, infer, sha256_file
+from d6_sampling import gpu_layers
 
 QUESTIONS = [
     ("What is 7 plus 5? Answer with the number only.", "12"),
@@ -69,7 +70,7 @@ def score(output, answer):
 
 
 def measure(exe, run_dir, out_dir, tier, total_bytes):
-    d = Daemon(run_dir, exe, daemon_env(f"m-{tier['id']}", total_bytes), f"measure-{tier['id']}")
+    d = Daemon(run_dir, exe, daemon_env(f"m-{tier['id']}", total_bytes, gpu_layers()), f"measure-{tier['id']}")
     d.start(tier["path"], tier["id"], out_dir)
     load_ms = d.wait_loaded(tier["id"])
     if load_ms is None:
@@ -80,7 +81,8 @@ def measure(exe, run_dir, out_dir, tier, total_bytes):
         for prompt, answer in QUESTIONS:
             r = infer(d, tier["id"], tier["template"], prompt, 16)
             results.append({"prompt": prompt, "ok": r["ok"], "ms": r["ms"], "correct": bool(r["ok"] and score(r["output"], answer)),
-                            "output": r["output"], "error": r["error"]})
+                            "output": r["output"], "error": r["error"],
+                            "tokens": r["tokens"], "daemon_cpu_ms": r["daemon_cpu_ms"]})
     prints = [infer(d, tier["id"], tier["template"], FINGERPRINT, 48) for _ in range(3)]
     stop = d.stop()
     return summarise(tier, load_ms, trace, results, prints, stop, out_dir)
@@ -93,7 +95,7 @@ def summarise(tier, load_ms, trace, results, prints, stop, out_dir):
     private = [s["private_bytes"] for s in samples]
     receipt = {
         "classification": "DEV-RUN adaptive tier measurement", "tier": tier,
-        "model_sha256": tier["sha256"], "cold_load_ms": load_ms,
+        "model_sha256": tier["sha256"], "cold_load_ms": load_ms, "n_gpu_layers": gpu_layers(),
         "runtime_sha256": trace.get("runtime_sha256"), "environment_sha256": trace.get("environment_sha256"),
         "quality_correct": sum(r["correct"] for r in first), "quality_total": len(first),
         "quality_bps": round(10000 * sum(r["correct"] for r in first) / len(first)),

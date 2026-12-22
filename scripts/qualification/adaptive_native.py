@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 import adaptive_native_measure as m
+import d6_sampling as gpu
 from adaptive_native_lib import Daemon, StatusPoller, daemon_env, infer, sha256_file, write_pinned
 from adaptive_native_report import summarise_run
 
@@ -43,7 +44,7 @@ def stage(run, low_src, high_src):
 
 
 def workload(run):
-    protocol = f"2x{len(m.QUESTIONS)} unary prompts verbatim, temperature 0, max_tokens 16, GG_CORE_MAX_CONCURRENT=1, CPU".encode()
+    protocol = gpu.protocol(len(m.QUESTIONS), gpu.gpu_layers()).encode()
     def h(b):
         return hashlib.sha256(b).hexdigest()
 
@@ -96,7 +97,7 @@ def flood(d, poller, tiers, prints, seconds, log):
             r = infer(d, tier, templates[tier], m.FINGERPRINT, 48)
             log.append({"t_ms": int(time.time() * 1000), "tier": tier, "ok": r["ok"], "ms": r["ms"],
                         "served_by_requested": r["ok"] and r["output"] == prints[tier],
-                        "error": r["error"]})
+                        "error": r["error"], "tokens": r["tokens"], "daemon_cpu_ms": r["daemon_cpu_ms"]})
     workers = [threading.Thread(target=client) for _ in range(4)]
     for w in workers:
         w.start()
@@ -105,13 +106,15 @@ def flood(d, poller, tiers, prints, seconds, log):
 
 
 def adaptive_run(exe, run, out, tiers, receipts, policy_path):
-    env = dict(daemon_env("run", TOTAL), GG_CORE_ADAPTIVE_POLICY=policy_path)
+    layers = gpu.gpu_layers()
+    env = dict(daemon_env("run", TOTAL, layers), GG_CORE_ADAPTIVE_POLICY=policy_path)
     d = Daemon(run, exe, env, "adaptive")
     d.start(tiers[0]["path"], "low", out)
     R = {"load_ms": d.wait_loaded("low")}
     R["identity"] = d.json("models", "select", "--task", "text_generation")
     poller = StatusPoller(d)
     poller.start()
+    vram = gpu.start_vram(d.proc.pid, poller.halt, layers)
     prints = {t["id"]: receipts[t["id"]]["fingerprint"] for t in tiers}
     up = poller.wait_for(lambda s: s.get("current_tier") == "high", 120)
     R["upshift"] = up
@@ -129,6 +132,7 @@ def adaptive_run(exe, run, out, tiers, receipts, policy_path):
     time.sleep(5)  # Separate rollback sampling from the unload request.
     R["no_resident"] = no_resident(d, poller)
     poller.halt.set()
+    R["vram"] = gpu.vram_receipt(vram)
     R["stop"] = d.stop()
     R["status_events"] = poller.events
     return R
@@ -216,11 +220,12 @@ def no_resident(d, poller):
 
 def main():
     exe, run, out, low, high = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], sys.argv[5]
+    layers = gpu.gpu_layers()  # Refuse a bad value before anything is staged.
     out.mkdir(parents=True, exist_ok=False)
     tiers = stage(run, low, high)
     receipts = {t["id"]: m.measure(exe, run, out, t, TOTAL) for t in tiers}
     policy_path = write_policy(run, tiers, receipts)
-    result = {"exe": exe, "exe_sha256": sha256_file(exe), "tiers": tiers,
+    result = {"exe": exe, "exe_sha256": sha256_file(exe), "tiers": tiers, "n_gpu_layers": layers,
               "dataset": os.environ.get("GG_ADAPTIVE_DATASET", "facts24"),
               "measurements": {k: {x: v.get(x) for x in v if x != "results"} for k, v in receipts.items()}}
     result["run"] = adaptive_run(exe, run, out, tiers, receipts, policy_path)

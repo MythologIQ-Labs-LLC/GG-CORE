@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 from adaptive_native_report import parse, parse_samples, reclamation, summarise_run
+from d6_gpu_report import vram_observed
 
 
 def working_set(rows, times):
@@ -65,7 +66,10 @@ def screen(out):
     cutoff = empty.get("requested_ms")
     resident = working_set([r for r in rows if cutoff is None or r["t_ms"] < cutoff], times)
     checks["working_set_observed"] = bool(resident) and all(r.get("settle_ms") is not None for r in resident)
-    return dict(attribution=report["attribution"], post_unload=window, working_set_mib=resident, classification="DEV-RUN", screen="CONSISTENT" if all(checks.values()) else "REVIEW",
+    if report["gpu"]["n_gpu_layers"] not in (0, "not_recorded"):
+        # A GPU run without a per-process VRAM series is never CONSISTENT.
+        checks["vram_observed"] = vram_observed(report["gpu"])
+    return dict(attribution=report["attribution"], gpu=report["gpu"], post_unload=window, working_set_mib=resident, classification="DEV-RUN", screen="CONSISTENT" if all(checks.values()) else "REVIEW",
                 checks=checks, job=report["job"], settle_ms=settle, requests=len(run["requests"]),
                 receipt_sha256=sha256(receipt).hexdigest(), memory_sha256=sha256(memory).hexdigest())
 

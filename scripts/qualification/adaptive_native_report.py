@@ -6,6 +6,8 @@ import statistics
 from collections import Counter
 from pathlib import Path
 
+from d6_gpu_report import gpu_section
+
 
 def unique(pairs):
     obj = dict(pairs)
@@ -196,7 +198,7 @@ def summarise_run(out, result, rows=None):
     if not run["upshift"]:
         checks["held_reason"] = (run.get("held") or {}).get("last_decision")
     cause = attribution(tamper, checks["tampered_target_not_adopted"], run["status_events"])
-    return {"checks": checks, "attribution": cause, "switches": seen, "job": job(rows),
+    return {"checks": checks, "attribution": cause, "gpu": gpu_section(result, seen), "switches": seen, "job": job(rows),
             "reclamation": series(rows, seen, empty.get("requested_ms")),
             "requests": requests(run["requests"]),
             "tiers": {k: {x: v.get(x) for x in ("quality_bps", "p95_inference_ms", "cold_load_ms", "runtime_sha256",

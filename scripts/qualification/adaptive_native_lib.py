@@ -12,6 +12,8 @@ import threading
 import time
 from pathlib import Path
 
+import d6_sampling
+
 HERE = Path(__file__).resolve().parent
 # Ctrl+Break, not Ctrl+C: a parent started without a console (Git Bash, CI) can pass on
 # "ignore Ctrl+C", and then the daemon never sees the event. The daemon handles both.
@@ -43,6 +45,10 @@ class Daemon:
         inherited = {k: v for k, v in os.environ.items() if not k.startswith(("GG_CORE_", "CORE_AUTH"))}
         self.env = dict(inherited, **env)
         self.proc = self.sampler = None
+        self.cpu_clock = d6_sampling.process_cpu_ms
+
+    def cpu_ms(self):
+        return self.cpu_clock(self.proc.pid) if self.proc else None
 
     def start(self, model_path, model_id, out_dir):
         log = open(Path(out_dir) / f"daemon-{self.tag}.log", "wb")
@@ -89,18 +95,22 @@ class Daemon:
         return {"exit": code, "seconds": round(time.monotonic() - t, 2)}
 
 
-def daemon_env(pipe_tag, total_bytes):
+def daemon_env(pipe_tag, total_bytes, gpu_layers=0):
     return {"CORE_AUTH_TOKEN": secrets.token_hex(32),
             "GG_CORE_SOCKET_PATH": rf"\\.\pipe\gg50-{pipe_tag}-{secrets.token_hex(6)}",
             "GG_CORE_MAX_TOTAL_MEMORY": str(total_bytes), "GG_CORE_MAX_CONCURRENT": "1",
-            "GG_CORE_N_GPU_LAYERS": "0"}
+            "GG_CORE_N_GPU_LAYERS": str(gpu_layers)}
 
 
 def infer(d, model_id, template, prompt, max_tokens):
+    """One unary request. `daemon_cpu_ms` is the daemon's CPU time across the request; it
+    belongs to this request alone only when no other request overlaps it."""
+    cpu = d.cpu_ms()
     r = d.cli("infer", "--model", model_id, "--chat-template", template, "--prompt", prompt,
               "--max-tokens", str(max_tokens), "--temperature", "0", "--json")
     body = json.loads(r["out"]) if r["exit"] == 0 else None
     return {"ok": body is not None, "ms": r["ms"], "output": body["output"] if body else None,
+            "tokens": d6_sampling.token_counts(body), "daemon_cpu_ms": d6_sampling.cpu_delta(cpu, d.cpu_ms()),
             "error": None if body else (r["err"].strip()[-300:] or r["out"][-300:])}
 
 
