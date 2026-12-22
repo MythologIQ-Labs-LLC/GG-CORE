@@ -139,8 +139,8 @@ the Job Object does not provide.
 `templates/gg-core.service.in` runs `current/gg-core-cli serve` as the
 service user with `WorkingDirectory=<data-dir>` (the daemon base path) and
 the socket at `/run/gg-core/GG-CORE.sock` (`RuntimeDirectory`, mode `0700`).
-It sets `KillSignal=SIGINT`, because SIGINT is the daemon's graceful stop on
-Unix and SIGTERM is not. Hardening: `NoNewPrivileges`, an empty capability
+It sets `KillSignal=SIGINT`. The daemon starts the same graceful drain on
+SIGINT and SIGTERM; the SIGTERM path is source-only until a Linux run records it. Hardening: `NoNewPrivileges`, an empty capability
 set, `PrivateNetwork`, `IPAddressDeny=any`, `RestrictAddressFamilies=AF_UNIX`,
 `ProtectSystem=strict` with only `state/` writable, `ProtectHome`,
 `PrivateTmp`, `PrivateDevices`, kernel/cgroup/clock/hostname protection,

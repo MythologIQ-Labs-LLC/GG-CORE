@@ -18,7 +18,7 @@ pub(crate) async fn wait() -> std::io::Result<()> {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 fn received(event: Option<()>, name: &str) -> std::io::Result<()> {
     event.ok_or_else(|| std::io::Error::other(format!("{name} signal listener closed")))
 }
@@ -48,14 +48,9 @@ fn listeners() -> std::io::Result<(Listener, Listener)> {
 #[cfg(unix)]
 async fn first(interrupt: &mut Listener, terminate: &mut Listener) -> std::io::Result<()> {
     tokio::select! {
-        result = interrupt.recv() => closed(result, "SIGINT"),
-        result = terminate.recv() => closed(result, "SIGTERM"),
+        result = interrupt.recv() => received(result, "SIGINT"),
+        result = terminate.recv() => received(result, "SIGTERM"),
     }
-}
-
-#[cfg(unix)]
-fn closed(event: Option<()>, name: &str) -> std::io::Result<()> {
-    event.ok_or_else(|| std::io::Error::other(format!("{name} signal listener closed")))
 }
 
 #[cfg(not(any(windows, unix)))]
@@ -90,8 +85,8 @@ mod unix_tests {
 
     #[test]
     fn closed_listener_is_not_a_graceful_stop() {
-        assert!(closed(None, "SIGTERM").is_err());
-        assert!(closed(Some(()), "SIGTERM").is_ok());
+        assert!(received(None, "SIGTERM").is_err());
+        assert!(received(Some(()), "SIGTERM").is_ok());
     }
 }
 
