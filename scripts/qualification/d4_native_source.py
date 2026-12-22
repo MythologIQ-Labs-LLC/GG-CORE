@@ -25,7 +25,13 @@ def inventory(root):
         for path in folder.iterdir():
             if folder == root and path.name == ".git":
                 continue
-            if check_kind(path):
+            is_dir = check_kind(path)
+            # Cargo may leave a zero-byte completion marker at the checkout root.
+            if folder == root and path.name == ".cargo-ok":
+                if is_dir or path.lstat().st_size != 0:
+                    raise ValueError("invalid Cargo completion marker")
+                continue
+            if is_dir:
                 pending.append(path)
             else:
                 files.append(path.relative_to(root).as_posix().encode("utf-8"))
