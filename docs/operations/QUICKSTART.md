@@ -29,10 +29,19 @@ Installed Kubernetes acceptance is tracked in
 - Models are mounted read-only from an operator-provided PVC. Model files,
   manifests, tokenizer assets, custody and license evidence must be staged
   independently. The inference daemon cannot fetch model weights.
+  Set models.preload.file and models.preload.id to have serve load one
+  staged file from that volume at startup; with neither set, no model is
+  passed and the Pod stays not-ready until a client loads one.
+- Each serving Pod sets terminationGracePeriodSeconds (default 45), which
+  must exceed config.shutdownTimeout. The daemon drains on SIGTERM; that
+  drain has unit tests only and has not been run in a Pod.
 - A secure socket needs a private, owner-controlled directory. The opt-in
   socketVolumeInit.enabled helper requires a matching image containing
   prepare-k8s-socket-dir and cluster approval for the root init container
-  limited to CAP_CHOWN.
+  limited to CAP_CHOWN. It is off by default; a daemon built from current
+  source cannot bind without it, which is why the example values and the
+  command below turn it on. The
+  [IPC-only operation model](K8S_IPC_ONLY_OPERATION.md) gives the reason.
 - CORE_AUTH_TOKEN is sourced from an existing namespaced Kubernetes Secret
   through auth.existingSecretName and auth.secretKey. No token value belongs
   in Helm values or a ConfigMap. Without a usable token the secure daemon
@@ -54,6 +63,8 @@ into command arguments, a YAML file, or source control.
 ~~~bash
 test -n "$GG_CORE_IMAGE_REPOSITORY" || { echo "Verified image repo required"; exit 1; }
 test -n "$GG_CORE_IMAGE_TAG" || { echo "Pinned image tag required"; exit 1; }
+test -n "$GG_CORE_MODEL_FILE" || { echo "Staged model file name required"; exit 1; }
+test -n "$GG_CORE_MODEL_ID" || { echo "Model id required"; exit 1; }
 helm lint ./k8s/helm/gg-core
 helm template gg-core ./k8s/helm/gg-core \
   --namespace gg-core \
@@ -62,6 +73,8 @@ helm template gg-core ./k8s/helm/gg-core \
   --set-string auth.existingSecretName="gg-core-ipc-auth" \
   --set-string auth.secretKey="token" \
   --set socketVolumeInit.enabled=true \
+  --set-string models.preload.file="$GG_CORE_MODEL_FILE" \
+  --set-string models.preload.id="$GG_CORE_MODEL_ID" \
   > gg-core-rendered.yaml
 ~~~
 

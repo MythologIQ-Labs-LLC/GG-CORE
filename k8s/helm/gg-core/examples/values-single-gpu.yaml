@@ -25,9 +25,18 @@ auth:
   existingSecretName: "gg-core-ipc-auth"
   secretKey: token
 
-# Needed with an image built from current source: the daemon refuses a socket
-# directory it does not own. Runs a root init container limited to CAP_CHOWN;
-# restricted admission policies may reject it.
+# DIFFERS FROM THE CHART DEFAULT (false), on purpose. A daemon built from
+# current source binds its socket only in a directory that its own UID owns
+# and that group and others cannot write. The socket volume is an emptyDir,
+# which Kubernetes creates owned by root (and group-writable under fsGroup),
+# and the non-root daemon cannot change that. With this off the daemon
+# refuses to bind and the Pod never serves. Turning it on adds one init
+# container that runs as root with CAP_CHOWN as its only capability, no
+# privilege escalation and a read-only root filesystem, and only chowns that
+# emptyDir to the daemon UID with mode 0700. The serving container is
+# unchanged: non-root, all capabilities dropped. Clusters enforcing the
+# "restricted" Pod Security Standard reject this init container; that
+# admission outcome is NOT RUN. See docs/operations/K8S_IPC_ONLY_OPERATION.md.
 socketVolumeInit:
   enabled: true
 
@@ -44,10 +53,16 @@ gpu:
   count: 1
   resourceType: "nvidia.com/gpu"
 
-# Operator-provisioned, pre-staged, mounted read-only.
+# Operator-provisioned, pre-staged, mounted read-only. The chart downloads
+# nothing. `preload` names one file at the root of that volume for `serve`
+# to load at startup; without it the Pod stays not-ready until a client
+# loads a model. Replace both placeholders with the staged file and its id.
 models:
   pvcName: "models-pvc"
   mountPath: "/models"
+  preload:
+    file: "REPLACE_WITH_STAGED_MODEL.gguf"
+    id: "local-model"
 
 securityContext:
   runAsNonRoot: true
