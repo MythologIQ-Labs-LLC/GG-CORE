@@ -17,6 +17,7 @@ param(
     [string]$RuntimeDir = '',       # historical comparisons only; never used for pinned packages
     [string]$ManifestSha256 = '',   # trusted installed package manifest digest
     [switch]$AllowUnpinnedHistorical, # explicitly non-acceptance diagnostic mode
+    [switch]$CollectStopCpu300, # optional diagnostic for cancellation only
     [string]$HostLoadFile = ''               # optional host-side load log; its last line is recorded per throughput row
 )
 $ErrorActionPreference = 'Stop'
@@ -170,7 +171,28 @@ function Test-QuietPair($samples) {
     }
     return $false
 }
-function Quiesce($t0, $cpu0) {
+# Times relative to the stop stopwatch. The baseline CPU read precedes
+# the send marker. Include overshoot, never interpolate or adjust D2.
+function Stop-CpuBound($timer, $base, $marker, $begin, $ticks, $end) {
+    if ($begin -lt $marker + 300000) {
+        $delay = $marker + 300000 - $timer.Elapsed.TotalMilliseconds * 1000
+        if ($delay -gt 0) { Start-Sleep -Milliseconds ([int][math]::Ceiling($delay / 1000)) }
+        $begin = [long][math]::Floor($timer.Elapsed.TotalMilliseconds * 1000)
+        $ticks = [long][math]::Round((Cpu) * 10000)
+        $end = [long][math]::Ceiling($timer.Elapsed.TotalMilliseconds * 1000)
+    }
+    $initial = [long][math]::Round($base * 10000)
+    if ($begin -lt $marker + 300000 -or $end -lt $begin -or $ticks -lt $initial) {
+        throw 'Incomplete stop CPU counter coverage'
+    }
+    @{ stopMarkerUs = $marker; baselineTicks = $initial; endTicks = $ticks
+       readBeginUs = $begin; readEndUs = $end; upperCpuTicks = $ticks - $initial
+       overshootUs = $end - $marker - 300000; classification = 'DIAGNOSTIC_UPPER_BOUND' }
+}
+
+function Quiesce($t0, $cpu0, $marker = $null) {
+    $capture = $null -ne $marker
+    $endpoint = $null
     $observedMs = $t0.ElapsedMilliseconds
     $observedUnix = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $prev = [long][math]::Round((Cpu) * 10000)
@@ -179,8 +201,13 @@ function Quiesce($t0, $cpu0) {
     $samples = [Collections.Generic.List[object]]::new()
     while ($samples.Count -lt 3000 -and ($previous - $startUs) -lt 30000000) {
         Start-Sleep -Milliseconds 10
+        if ($capture) { $begin = [long][math]::Floor($t0.Elapsed.TotalMilliseconds * 1000) }
         $now = [long][math]::Round((Cpu) * 10000)
         $at = [long][math]::Floor($t0.Elapsed.TotalMilliseconds * 1000)
+        if ($capture -and $begin -ge $marker + 300000) {
+            $endpoint = Stop-CpuBound $t0 $cpu0 $marker $begin $now ($at + 1)
+            $capture = $false
+        }
         $delta = $now - $prev
         if ($delta -lt 0 -or $at -le $previous) { throw 'Non-monotonic sample' }
         $samples.Add(@{ us = ($at - $previous); cpuTicks = $delta })
@@ -191,12 +218,15 @@ function Quiesce($t0, $cpu0) {
             break
         }
     }
-    @{ tailWallMs = $last; tailBound = 'conservativeUpperBound'
+    $result = @{ tailWallMs = $last; tailBound = 'conservativeUpperBound'
        cpuObservationStartMs = $observedMs; cpuObservationStartUnixMs = $observedUnix
        tailCpuMs = [math]::Round(($prev / 10000.0) - $cpu0)
        quiesced = ($null -ne $confirmed); samples = $samples.Count
        sampleStartUs = $startUs; cpuIntervals = $samples.ToArray()
        sampler = 'rolling-v2'; requestedIntervalMs = 10; confirmedQuietMs = $confirmed }
+    if ($capture) { $endpoint = Stop-CpuBound $t0 $cpu0 $marker 0 0 0 }
+    if ($endpoint) { $result.stopCpu300 = $endpoint }
+    $result
 }
 function Read-StopFrames($c, $requestId, $timer) {
     $frames = @(); $ack = $null; $terminal = $null; $code = $null; $tokens = $null
@@ -224,9 +254,10 @@ function Prefill-Cancel([int]$afterMs) {
     try {
         $req = Req $long 64; Send-Ipc $c $req; Start-Sleep -Milliseconds $afterMs
         $t0 = [Diagnostics.Stopwatch]::StartNew(); $cpu0 = Cpu; $sentUnix = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $marker = if ($CollectStopCpu300) { [long][math]::Ceiling($t0.Elapsed.TotalMilliseconds * 1000) }
         Send-Ipc $c ([ordered]@{ type = 'cancel_request'; request_id = $req.request_id })
         $reply = Read-StopFrames $c $req.request_id $t0
-        $q = Quiesce $t0 $cpu0
+        $q = Quiesce $t0 $cpu0 $marker
         $reply.postTerminalRead = Probe-Late-Bytes $c 350
         $q + $reply + @{ kind = 'prefillCancel'; stopSentUnixMs = $sentUnix; tailClockOriginUnixMs = $sentUnix; afterMs = $afterMs; requestId = $req.request_id }
     } finally { $c.Dispose() }
@@ -237,9 +268,10 @@ function Decode-Cancel([int]$afterMs) {
     try {
         $req = Req 'Write a long, detailed story about a river and the towns along it.' 400; Send-Ipc $c $req; Start-Sleep -Milliseconds $afterMs
         $t0 = [Diagnostics.Stopwatch]::StartNew(); $cpu0 = Cpu; $sentUnix = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $marker = if ($CollectStopCpu300) { [long][math]::Ceiling($t0.Elapsed.TotalMilliseconds * 1000) }
         Send-Ipc $c ([ordered]@{ type = 'cancel_request'; request_id = $req.request_id })
         $reply = Read-StopFrames $c $req.request_id $t0
-        $q = Quiesce $t0 $cpu0
+        $q = Quiesce $t0 $cpu0 $marker
         $reply.postTerminalRead = Probe-Late-Bytes $c 350
         $q + $reply + @{ kind = 'decodeCancel'; stopSentUnixMs = $sentUnix; tailClockOriginUnixMs = $sentUnix; afterMs = $afterMs; requestId = $req.request_id }
     } finally { $c.Dispose() }
@@ -310,6 +342,7 @@ function Stream-Cancel {
         }
         $t0 = [Diagnostics.Stopwatch]::StartNew(); $cpu0 = Cpu
         $stopUnix = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $marker = if ($CollectStopCpu300) { [long][math]::Ceiling($t0.Elapsed.TotalMilliseconds * 1000) }
         Send-Ipc $c ([ordered]@{ type = 'cancel_request'; request_id = $req.request_id })
         $ack = $false; $ackCount = 0; $ackMs = $null
         $ends = 0; $terminalMs = $null; $err = ''; $terminalBeforeAck = $false
@@ -342,7 +375,7 @@ function Stream-Cancel {
         # may still be running. First observe CPU quiescence (conservative
         # bound), then probe the same IPC stream for any buffered/delayed
         # frame. The receiver is not read during the quiescence observation.
-        $q = Quiesce $t0 $cpu0
+        $q = Quiesce $t0 $cpu0 $marker
         if ($ack -and $ends -eq 1) {
             $probePhase = 'afterQuiescence'
             $post = Probe-Late-Bytes $c 350
