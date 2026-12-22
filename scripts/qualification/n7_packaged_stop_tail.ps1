@@ -18,6 +18,7 @@ param(
     [string]$ManifestSha256 = '',   # trusted installed package manifest digest
     [switch]$AllowUnpinnedHistorical, # explicitly non-acceptance diagnostic mode
     [switch]$CollectStopCpu300, # optional diagnostic for cancellation only
+    [switch]$CollectStopCpuObserver, # optional #184 R3 separately timed observer (cancellation only)
     [string]$HostLoadFile = ''               # optional host-side load log; its last line is recorded per throughput row
 )
 $ErrorActionPreference = 'Stop'
@@ -190,6 +191,7 @@ function Stop-CpuBound($timer, $base, $marker, $begin, $ticks, $end) {
        overshootUs = $end - $marker - 300000; classification = 'DIAGNOSTIC_UPPER_BOUND' }
 }
 
+. (Join-Path $PSScriptRoot 'n7_stop_observer.ps1')
 function Quiesce($t0, $cpu0, $marker = $null) {
     $capture = $null -ne $marker
     $endpoint = $null
@@ -250,31 +252,37 @@ function Infer([string]$prompt, [int]$max, [int]$timeoutMs = 0) {
     $c = Session; try { $sw = [Diagnostics.Stopwatch]::StartNew(); Send-Ipc $c (Req $prompt $max $timeoutMs); $r = Recv-Ipc $c; @{ r = $r; ms = $sw.ElapsedMilliseconds } } finally { $c.Dispose() }
 }
 function Prefill-Cancel([int]$afterMs) {
-    $c = Session
+    $c = Session; $obs = $null
     try {
+        if ($CollectStopCpuObserver) { $obs = Start-StopObserver }
         $req = Req $long 64; Send-Ipc $c $req; Start-Sleep -Milliseconds $afterMs
+        if ($obs) { Arm-StopObserver $obs }
         $t0 = [Diagnostics.Stopwatch]::StartNew(); $cpu0 = Cpu; $sentUnix = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         $marker = if ($CollectStopCpu300) { [long][math]::Ceiling($t0.Elapsed.TotalMilliseconds * 1000) }
         Send-Ipc $c ([ordered]@{ type = 'cancel_request'; request_id = $req.request_id })
         $reply = Read-StopFrames $c $req.request_id $t0
         $q = Quiesce $t0 $cpu0 $marker
+        if ($obs) { $q.stopCpuObserver = Complete-StopObserver $obs }
         $reply.postTerminalRead = Probe-Late-Bytes $c 350
         $q + $reply + @{ kind = 'prefillCancel'; stopSentUnixMs = $sentUnix; tailClockOriginUnixMs = $sentUnix; afterMs = $afterMs; requestId = $req.request_id }
-    } finally { $c.Dispose() }
+    } finally { if ($obs -and -not $obs.HasExited) { $obs.Kill() }; $c.Dispose() }
 }
 # Cancel while generating: short prompt, long output, stop after prefill is done.
 function Decode-Cancel([int]$afterMs) {
-    $c = Session
+    $c = Session; $obs = $null
     try {
+        if ($CollectStopCpuObserver) { $obs = Start-StopObserver }
         $req = Req 'Write a long, detailed story about a river and the towns along it.' 400; Send-Ipc $c $req; Start-Sleep -Milliseconds $afterMs
+        if ($obs) { Arm-StopObserver $obs }
         $t0 = [Diagnostics.Stopwatch]::StartNew(); $cpu0 = Cpu; $sentUnix = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         $marker = if ($CollectStopCpu300) { [long][math]::Ceiling($t0.Elapsed.TotalMilliseconds * 1000) }
         Send-Ipc $c ([ordered]@{ type = 'cancel_request'; request_id = $req.request_id })
         $reply = Read-StopFrames $c $req.request_id $t0
         $q = Quiesce $t0 $cpu0 $marker
+        if ($obs) { $q.stopCpuObserver = Complete-StopObserver $obs }
         $reply.postTerminalRead = Probe-Late-Bytes $c 350
         $q + $reply + @{ kind = 'decodeCancel'; stopSentUnixMs = $sentUnix; tailClockOriginUnixMs = $sentUnix; afterMs = $afterMs; requestId = $req.request_id }
-    } finally { $c.Dispose() }
+    } finally { if ($obs -and -not $obs.HasExited) { $obs.Kill() }; $c.Dispose() }
 }
 # Both workers busy with a mid-length prompt; a third, queued request is cancelled.
 # The busy requests must still succeed; the queued one must end cancelled with no work.
@@ -318,8 +326,9 @@ function Prefill-Deadline([int]$timeoutMs) {
 # Real active-stream cancellation, no generated text logged. The first
 # sanitized text frame proves decoding began before authenticated cancel.
 function Stream-Cancel {
-    $c = Session
+    $c = Session; $obs = $null
     try {
+        if ($CollectStopCpuObserver) { $obs = Start-StopObserver }
         $req = Req 'Tell a long story about a river and its towns.' 400 0 $true
         $first = [Diagnostics.Stopwatch]::StartNew()
         Send-Ipc $c $req
@@ -340,6 +349,7 @@ function Stream-Cancel {
                 terminalMs = $null; ackMs = $null; lateFrames = 0
                 dataAfterAck = 0; unexpectedFrames = 0; quiesced = $false }
         }
+        if ($obs) { Arm-StopObserver $obs }
         $t0 = [Diagnostics.Stopwatch]::StartNew(); $cpu0 = Cpu
         $stopUnix = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         $marker = if ($CollectStopCpu300) { [long][math]::Ceiling($t0.Elapsed.TotalMilliseconds * 1000) }
@@ -376,6 +386,7 @@ function Stream-Cancel {
         # bound), then probe the same IPC stream for any buffered/delayed
         # frame. The receiver is not read during the quiescence observation.
         $q = Quiesce $t0 $cpu0 $marker
+        if ($obs) { $q.stopCpuObserver = Complete-StopObserver $obs }
         if ($ack -and $ends -eq 1) {
             $probePhase = 'afterQuiescence'
             $post = Probe-Late-Bytes $c 350
@@ -389,7 +400,7 @@ function Stream-Cancel {
             terminalBeforeAck = $terminalBeforeAck; terminalError = $err
             dataAfterAck = $afterAck; dataAfterFinal = $afterFinal; lateFrames = $late; unexpectedFrames = $unexpected
             readOutcome = $readOutcome; postTerminalRead = $post; postTerminalProbePhase = $probePhase; frames = ($frames -join ',') }
-    } finally { $c.Dispose() }
+    } finally { if ($obs -and -not $obs.HasExited) { $obs.Kill() }; $c.Dispose() }
 }
 
 # Stage every daemon first. Per configuration, every daemon (notably trace off vs on of one
