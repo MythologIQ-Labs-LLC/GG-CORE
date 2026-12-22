@@ -6,6 +6,10 @@ development use (#289). It has not passed GG-CORE's native GPU qualification,
 and nothing in it changes the frozen v0.10.0-rc.1 or the v1.0.0 release gates.
 `PROVENANCE.json` names the exact source, dependencies and build.
 
+This revision requires the repository LICENSE and GGUF NOTICE in the ZIP,
+checksum inventory and fresh extraction. Use the matching packaging revision
+to verify historical archives. Keep their original receipts unchanged.
+
 ## Supported configuration
 
 | Item | Supported |

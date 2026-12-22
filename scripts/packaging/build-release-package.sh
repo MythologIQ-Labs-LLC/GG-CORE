@@ -84,7 +84,9 @@ stage_files() {
   [ ! -f "$header" ] || copy_file "$header" gg_core.h 0644
   copy_file "$REPO_ROOT/LICENSE" LICENSE 0644
   copy_file "$REPO_ROOT/README.md" README.md 0644
-  [ ! -f "$REPO_ROOT/NOTICE" ] || copy_file "$REPO_ROOT/NOTICE" NOTICE 0644
+  if [[ "$FEATURES" == *'"gguf"'* || -f "$REPO_ROOT/NOTICE" ]]; then
+    copy_file "$REPO_ROOT/NOTICE" NOTICE 0644
+  fi
   for entry in "${DOCS[@]}"; do copy_file "$REPO_ROOT/${entry%%:*}" "${entry#*:}" 0644; done
   for tool in "${TOOLS[@]}"; do copy_file "$SCRIPT_DIR/$tool" "tools/$tool" 0755; done
   copy_file "$SCRIPT_DIR/templates/gg-core.service.in" templates/gg-core.service.in 0644

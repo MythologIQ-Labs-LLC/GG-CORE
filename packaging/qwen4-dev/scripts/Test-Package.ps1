@@ -8,6 +8,8 @@ $bad = 0
 $required = @(
     'PROVENANCE.json'
     'README.md'
+    'LICENSE'
+    'NOTICE'
     'bin/cublas64_12.dll'
     'bin/cublasLt64_12.dll'
     'bin/cudart64_12.dll'

@@ -100,7 +100,9 @@ function Copy-PackageContent {
   foreach ($name in $RuntimeFiles) { Copy-Optional (Join-Path $Release $name) $name }
   Copy-Staged (Join-Path $RepoRoot 'LICENSE') 'LICENSE'
   Copy-Staged (Join-Path $RepoRoot 'README.md') 'README.md'
-  Copy-Optional (Join-Path $RepoRoot 'NOTICE') 'NOTICE'
+  $notice = Join-Path $RepoRoot 'NOTICE'
+  if (@($identity.features) -contains 'gguf') { Copy-Staged $notice 'NOTICE' }
+  else { Copy-Optional $notice 'NOTICE' }
   foreach ($k in $Docs.Keys) { Copy-Staged (Join-Path $RepoRoot $k) $Docs[$k] }
   foreach ($t in $Tools) { Copy-Staged (Join-Path $PSScriptRoot $t.Replace('/', '\')) "tools/$t" }
   Copy-Staged (Join-Path $PSScriptRoot 'templates\windows-service.txt.in') 'templates/windows-service.txt.in'

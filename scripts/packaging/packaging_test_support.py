@@ -129,6 +129,15 @@ def assert_manifest_contract(test, pkg, version, label="dev"):
     test.assertEqual((doc["commit"], doc["target"], doc["label"]), (COMMIT, host_target(), label))
     paths = [f["path"] for f in doc["files"]]
     test.assertEqual(paths, sorted(paths))
+    if "gguf" in doc["features"]:
+        test.assertIn("NOTICE", paths)
+        notice = (pkg / "NOTICE").read_bytes()
+        test.assertEqual(notice, (HERE.parents[1] / "NOTICE").read_bytes())
+        lock = (HERE.parents[1] / "core-runtime" / "Cargo.lock").read_bytes()
+        pin = b"8057364c9055b371cd81a5a37d4b3c1cf5e7df7b"
+        test.assertIn(b"llama-cpp-rs?rev=" + pin + b"#" + pin, lock)
+        test.assertIn(pin, notice)
+        test.assertIn(b"1579b02545274244eb159d204218d8dfab37baf0", notice)
     test.assertNotIn(MANIFEST, paths)
     test.assertNotIn(SUMS, paths)
     for entry in doc["files"]:

@@ -40,12 +40,16 @@ $name = "gg-core-qwen4-dev-$($BuildSha.Substring(0, 7))"
 $root = Join-Path $OutDir $name
 if (Test-Path $root) { throw "$root exists" }
 $here = $PSScriptRoot
+$sourceRoot = Split-Path -Parent (Split-Path -Parent $here)
 New-Item -ItemType Directory (Join-Path $root 'bin\models\qwen4'), (Join-Path $root 'scripts') | Out-Null
 foreach ($f in 'gg-core-cli.exe', 'cudart64_12.dll', 'cublas64_12.dll', 'cublasLt64_12.dll') {
     Copy-Item (Join-Path $StageDir "bin\$f") (Join-Path $root 'bin')
 }
 Copy-Item (Join-Path $here 'scripts\*') (Join-Path $root 'scripts')
 Copy-Item (Join-Path $here 'README.md') $root
+foreach ($document in 'LICENSE', 'NOTICE') {
+    Copy-Item -LiteralPath (Join-Path $sourceRoot $document) -Destination $root -ErrorAction Stop
+}
 $stagedReceipt = Join-Path $root 'evidence-functional-8k.json'
 Copy-Item -LiteralPath $Receipt -Destination $stagedReceipt
 Assert-GgReceipt $root $stagedReceipt
