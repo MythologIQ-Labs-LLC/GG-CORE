@@ -48,6 +48,9 @@ impl AcceleratorFacts {
 }
 
 /// `12090` -> `12.9`, `13000` -> `13.0` (CUDA's `1000 * major + 10 * minor`).
+/// Compiled only where a driver probe (or the unit test) calls it; macOS
+/// without the `cuda` feature has none.
+#[cfg(any(feature = "cuda", windows, target_os = "linux", test))]
 pub(super) fn format_driver_version(version: i32) -> String {
     format!("{}.{}", version / 1000, (version % 1000) / 10)
 }
