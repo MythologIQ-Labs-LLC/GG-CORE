@@ -150,18 +150,49 @@ def rollback_diagnostic(log, offset, status, expected, actual):
     return "unknown"
 
 
+def rollback_in_window(baseline, events, start, end):
+    """Only accept one distinct, fresh rollback after the observed downshift."""
+    prior = (baseline or {}).get("last_switch") or {}
+    at = prior.get("at_unix_ms")
+    if (type(at) is not int or not 0 < at < start < end or baseline.get("enabled") is not True
+            or baseline.get("current_tier") != "low" or prior.get("to_tier") != "low"
+            or prior.get("outcome") != "loaded_unverified"):
+        return None
+    candidate = None
+    for event in events:
+        status = event.get("status") or {}
+        last = status.get("last_switch") or {}
+        stamp = last.get("at_unix_ms")
+        if status.get("enabled") is not True or status.get("current_tier") != "low":
+            return None
+        if last == prior and candidate is None:
+            continue
+        if (type(stamp) is not int or not start < stamp <= event["t_ms"] <= end
+                or last.get("to_tier") != "high" or last.get("outcome") != "rolled_back_unverified"
+                or (candidate and last != candidate["last_switch"])):
+            return None
+        candidate = status
+    return candidate
+
+
 def tampered_upshift(d, poller, run, high, log):
     target, held = run / high["path"], run / (high["path"] + ".held")
+    before = len(poller.events)
+    baseline = poller.events[before - 1]["status"] if before else None
     offset = log.stat().st_size
     os.replace(target, held)
     try:
         with open(held, "rb") as src, open(target, "xb") as dst:
             dst.write(src.read(32 << 20))
+        start = time.time_ns() // 1000000
         actual = sha256_file(target)
-        before = len(poller.events)
-        seen = poller.wait_for(lambda s: (s.get("last_switch") or {}).get("to_tier") == "high"
-                               and s.get("current_tier") == "low" and len(poller.events) > before, 120)
-        out = {"status": seen, "low_answers_after": infer(d, "low", "qwen2.5", m.FINGERPRINT, 48)}
+        prior = (baseline or {}).get("last_switch")
+        changed = poller.wait_for(lambda s: s.get("last_switch") != prior, 120)
+        events = poller.events[before:]
+        end = time.time_ns() // 1000000
+        seen = rollback_in_window(baseline, events, start, end) if changed else None
+        out = {"status": seen, "low_answers_after": infer(d, "low", "qwen2.5", m.FINGERPRINT, 48),
+               "baseline_switch": prior, "target_ready_ms": start, "observation_end_ms": end}
         out["cause_diagnostic"] = rollback_diagnostic(log, offset, seen, high["sha256"], actual)
     finally:
         os.replace(held, target)
