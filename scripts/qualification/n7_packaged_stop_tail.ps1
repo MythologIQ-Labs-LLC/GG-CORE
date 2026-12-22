@@ -238,10 +238,12 @@ function Prefill-Cancel([int]$afterMs) {
         if ($obs) { Arm-StopObserver $obs }
         $t0 = [Diagnostics.Stopwatch]::StartNew(); $cpu0 = Cpu; $sentUnix = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         $marker = if ($CollectStopCpu300) { [long][math]::Ceiling($t0.Elapsed.TotalMilliseconds * 1000) }
+        if ($obs) { $sendStart = [Diagnostics.Stopwatch]::GetTimestamp() }
         Send-Ipc $c ([ordered]@{ type = 'cancel_request'; request_id = $req.request_id })
+        if ($obs) { $sendEnd = [Diagnostics.Stopwatch]::GetTimestamp() }
         $reply = Read-StopFrames $c $req.request_id $t0
         $q = Quiesce $t0 $cpu0 $marker
-        if ($obs) { $q.stopCpuObserver = Complete-StopObserver $obs }
+        if ($obs) { $q.stopCpuObserver = Complete-StopObserver $obs $sendStart $sendEnd }
         $reply.postTerminalRead = Probe-Late-Bytes $c 350
         $q + $reply + @{ kind = 'prefillCancel'; stopSentUnixMs = $sentUnix; tailClockOriginUnixMs = $sentUnix; afterMs = $afterMs; requestId = $req.request_id }
     } finally { if ($obs -and -not $obs.HasExited) { $obs.Kill() }; $c.Dispose() }
@@ -255,10 +257,12 @@ function Decode-Cancel([int]$afterMs) {
         if ($obs) { Arm-StopObserver $obs }
         $t0 = [Diagnostics.Stopwatch]::StartNew(); $cpu0 = Cpu; $sentUnix = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         $marker = if ($CollectStopCpu300) { [long][math]::Ceiling($t0.Elapsed.TotalMilliseconds * 1000) }
+        if ($obs) { $sendStart = [Diagnostics.Stopwatch]::GetTimestamp() }
         Send-Ipc $c ([ordered]@{ type = 'cancel_request'; request_id = $req.request_id })
+        if ($obs) { $sendEnd = [Diagnostics.Stopwatch]::GetTimestamp() }
         $reply = Read-StopFrames $c $req.request_id $t0
         $q = Quiesce $t0 $cpu0 $marker
-        if ($obs) { $q.stopCpuObserver = Complete-StopObserver $obs }
+        if ($obs) { $q.stopCpuObserver = Complete-StopObserver $obs $sendStart $sendEnd }
         $reply.postTerminalRead = Probe-Late-Bytes $c 350
         $q + $reply + @{ kind = 'decodeCancel'; stopSentUnixMs = $sentUnix; tailClockOriginUnixMs = $sentUnix; afterMs = $afterMs; requestId = $req.request_id }
     } finally { if ($obs -and -not $obs.HasExited) { $obs.Kill() }; $c.Dispose() }
@@ -332,7 +336,9 @@ function Stream-Cancel {
         $t0 = [Diagnostics.Stopwatch]::StartNew(); $cpu0 = Cpu
         $stopUnix = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         $marker = if ($CollectStopCpu300) { [long][math]::Ceiling($t0.Elapsed.TotalMilliseconds * 1000) }
+        if ($obs) { $sendStart = [Diagnostics.Stopwatch]::GetTimestamp() }
         Send-Ipc $c ([ordered]@{ type = 'cancel_request'; request_id = $req.request_id })
+        if ($obs) { $sendEnd = [Diagnostics.Stopwatch]::GetTimestamp() }
         $ack = $false; $ackCount = 0; $ackMs = $null
         $ends = 0; $terminalMs = $null; $err = ''; $terminalBeforeAck = $false
         $afterAck = 0; $afterFinal = 0; $unexpected = 0; $readOutcome = 'OK'
@@ -365,7 +371,7 @@ function Stream-Cancel {
         # bound), then probe the same IPC stream for any buffered/delayed
         # frame. The receiver is not read during the quiescence observation.
         $q = Quiesce $t0 $cpu0 $marker
-        if ($obs) { $q.stopCpuObserver = Complete-StopObserver $obs }
+        if ($obs) { $q.stopCpuObserver = Complete-StopObserver $obs $sendStart $sendEnd }
         if ($ack -and $ends -eq 1) {
             $probePhase = 'afterQuiescence'
             $post = Probe-Late-Bytes $c 350

@@ -149,10 +149,19 @@ def requests(log):
             "by_tier": dict(Counter(r["tier"] for r in log)), "errors": dict(errors)}
 
 
-def attribution(tamper):
+def attribution(tamper, accepted=False, events=()):
     """Rollback cause from the daemon's code on the accepted rollback, reported apart from
     the memory and transition checks. Absent or unrecognised codes stay unknown."""
-    code = tamper.get("cause_code") if tamper.get("status") else None
+    snapshot = tamper.get("status") or {}
+    last = snapshot.get("last_switch") or {}
+    code = snapshot.get("last_switch_cause")
+    start, end = tamper.get("target_ready_ms"), tamper.get("observation_end_ms")
+    if not (accepted and code == tamper.get("cause_code")
+            and type(start) is int and type(end) is int
+            and start < last["at_unix_ms"] <= end
+            and any(e.get("status") == snapshot and type(e.get("t_ms")) is int
+                    and last["at_unix_ms"] <= e["t_ms"] <= end for e in events)):
+        code = None
     known = code if code in ("target_hash_mismatch", "unknown") else None
     return {"cause_code": known or "unknown", "daemon_reported": known is not None,
             "target_hash_mismatch": known == "target_hash_mismatch"}
@@ -173,7 +182,8 @@ def summarise_run(out, result, rows=None):
     }
     if not run["upshift"]:
         checks["held_reason"] = (run.get("held") or {}).get("last_decision")
-    return {"checks": checks, "attribution": attribution(tamper), "switches": seen, "job": job(rows),
+    cause = attribution(tamper, checks["tampered_target_not_adopted"], run["status_events"])
+    return {"checks": checks, "attribution": cause, "switches": seen, "job": job(rows),
             "reclamation": series(rows, seen, empty.get("requested_ms")),
             "requests": requests(run["requests"]),
             "tiers": {k: {x: v.get(x) for x in ("quality_bps", "p95_inference_ms", "cold_load_ms", "runtime_sha256",

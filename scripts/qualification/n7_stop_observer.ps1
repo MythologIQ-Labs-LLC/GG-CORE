@@ -9,9 +9,15 @@ function Start-StopObserver {
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true
     $p = [Diagnostics.Process]::Start($psi)
-    $ready = $p.StandardOutput.ReadLine()
-    if ($ready -ne 'ready') { $p.WaitForExit(5000) | Out-Null; throw "Stop observer not ready: $ready" }
-    $p
+    try {
+        $line = $p.StandardOutput.ReadLineAsync()
+        if (-not $line.Wait(5000) -or $line.Result -ne 'ready') { throw 'Stop observer not ready' }
+        $p
+    } catch {
+        if (-not $p.HasExited) { $p.Kill() }
+        $p.Dispose()
+        throw
+    }
 }
 # Give the observer a target 25 ms ahead, then wait for it on the same clock.
 function Arm-StopObserver($p) {
@@ -19,9 +25,25 @@ function Arm-StopObserver($p) {
     $p.StandardInput.WriteLine([string]$target); $p.StandardInput.Flush()
     while ([Diagnostics.Stopwatch]::GetTimestamp() -lt $target) { }
 }
-function Complete-StopObserver($p) {
+function Complete-StopObserver($p, $sendStart, $sendEnd) {
     if ($null -eq $p) { return $null }
-    $text = $p.StandardOutput.ReadToEnd()
-    if (-not $p.WaitForExit(10000)) { $p.Kill(); return @{ classification = 'INVALID'; valid = $false; reasons = @('observer timeout') } }
-    try { $text | ConvertFrom-Json } catch { @{ classification = 'INVALID'; valid = $false; reasons = @('observer output unreadable') } }
+    $read = $p.StandardOutput.ReadToEndAsync()
+    if (-not $p.WaitForExit(10000) -or -not $read.Wait(1000)) {
+        if (-not $p.HasExited) { $p.Kill() }
+        return @{ classification = 'INVALID'; valid = $false; reasons = @('observer timeout') }
+    }
+    try {
+        $row = $read.Result | ConvertFrom-Json
+        $row | Add-Member -NotePropertyName sendBeforeQpc -NotePropertyValue $sendStart
+        $row | Add-Member -NotePropertyName sendAfterQpc -NotePropertyValue $sendEnd
+        $target = $row.begin.targetQpc
+        $limit = [Diagnostics.Stopwatch]::Frequency * 0.002
+        if ($p.ExitCode -ne 0 -or $row.qpcFrequency -ne [Diagnostics.Stopwatch]::Frequency -or
+            $sendStart -lt $target -or $sendEnd -lt $sendStart -or $sendEnd -gt $target + $limit) {
+            $row.valid = $false
+            $row.classification = 'INVALID'
+            $row.reasons = @($row.reasons) + 'send alignment unavailable'
+        }
+        $row
+    } catch { @{ classification = 'INVALID'; valid = $false; reasons = @('observer output unreadable') } }
 }

@@ -14,7 +14,8 @@ def read(target, offset_ms=0.0, span_ms=0.1, cpu=0):
 
 
 def obs(cpu, quantum=156250):
-    return ob.observation(read(0, cpu=1000), read(3_000_000, cpu=1000 + cpu), F, quantum)
+    o = ob.observation(read(0, cpu=1000), read(3_000_000, cpu=1000 + cpu), F, quantum)
+    return dict(o, sendBeforeQpc=0, sendAfterQpc=100, counterSamplesTicks=[i * (quantum or 0) for i in range(4)])
 
 
 def block(a1, b1, b2, a2, load=(2, 2, 2, 2)):
@@ -23,6 +24,17 @@ def block(a1, b1, b2, a2, load=(2, 2, 2, 2)):
 
 
 class Observer(unittest.TestCase):
+    def test_summary_cannot_override_raw_evidence(self):
+        for patch in (dict(begin=None), dict(end=read(3_000_000, offset_ms=3)),
+                      dict(cpuTicks=-1), dict(cpuTicks=1), dict(sendAfterQpc=21000),
+                      dict(sendBeforeQpc=None), dict(counterSamplesTicks=None),
+                      dict(counterSamplesTicks=[1, 2]), dict(counterSamplesTicks=[5, 4])):
+            bad = block(0, 0, 0, 0)
+            bad[0]["observer"].update(patch)
+            self.assertEqual(eq.compare_cell([bad]*5)["verdict"], "REVIEW")
+        bad[0] = dict(block(0, 0, 0, 0)[0], hostLoadPct=True)
+        self.assertEqual(eq.compare_cell([bad]*5)["verdict"], "REVIEW")
+
     def test_fixed_window_inside_tolerance(self):
         o = obs(50_000)
         self.assertTrue(o["valid"])

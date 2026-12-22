@@ -68,16 +68,30 @@ class Reports(unittest.TestCase):
         self.assertEqual(rollback_in_window(self.down, events(coded, coded), 14000, 17000), coded)
         self.assertIsNone(rollback_in_window(self.down, events(coded, other), 14000, 17000))
         self.assertIsNone(rollback_in_window(self.down, events(self.rollback, coded), 14000, 17000))
+        self.run["tamper"].update(target_ready_ms=14000, observation_end_ms=17000)
         for status_, code, want in [(coded, "target_hash_mismatch", (True, True)),
+                                    (other, "target_hash_mismatch", (False, False)),
+                                    (self.rollback, "target_hash_mismatch", (False, False)),
+                                    (dict(coded, last_switch=dict(coded["last_switch"], outcome="refused")),
+                                     "target_hash_mismatch", (False, False)),
                                     (other, "unknown", (False, True)),
                                     (self.rollback, None, (False, False)),
                                     (coded, "a_future_code", (False, False)),
                                     (None, "target_hash_mismatch", (False, False))]:
             with self.subTest(code=code, status=status_ is not None):
+                self.run["status_events"][-1] = dict(status=status_, t_ms=16000)
                 self.run["tamper"].update(status=status_, cause_code=code)
                 got = self.report()["attribution"]
                 self.assertEqual((got["target_hash_mismatch"], got["daemon_reported"]), want)
                 self.assertNotIn("attribution", self.report()["checks"])
+
+    def test_cause_requires_matching_poll_inside_window(self):
+        coded = dict(self.rollback, last_switch_cause="target_hash_mismatch")
+        self.run["tamper"].update(status=coded, cause_code="target_hash_mismatch",
+                                  target_ready_ms=14000, observation_end_ms=17000)
+        for snapshot, at in [(self.rollback, 16000), (coded, 18000), (coded, 14000)]:
+            self.run["status_events"][-1] = dict(status=snapshot, t_ms=at)
+            self.assertFalse(self.report()["attribution"]["daemon_reported"])
 
     def test_ordered_recovery(self):
         checks = self.report()["checks"]

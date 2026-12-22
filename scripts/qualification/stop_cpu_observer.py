@@ -70,11 +70,20 @@ def _cpu(k32, handle):
     return times[2].value + times[3].value  # kernel + user, 100 ns ticks
 
 
-def _quantum(k32):
-    adjustment, increment, disabled = ctypes.c_uint32(), ctypes.c_uint32(), ctypes.c_int32()
-    ok = k32.GetSystemTimeAdjustment(ctypes.byref(adjustment), ctypes.byref(increment),
-                                     ctypes.byref(disabled))
-    return increment.value if ok and increment.value > 0 else None
+def calibrate(k32):
+    """Measure GetProcessTimes increments on the busy observer before ready."""
+    k32.GetCurrentProcess.restype = ctypes.c_void_p
+    handle = k32.GetCurrentProcess()
+    readings = []
+    until = time.monotonic() + 0.25
+    while len(readings) < 9 and time.monotonic() < until:
+        value = _cpu(k32, handle)
+        if value is None or (readings and value < readings[-1]):
+            return [], None
+        if not readings or value != readings[-1]:
+            readings.append(value)
+    steps = [b - a for a, b in zip(readings, readings[1:])]
+    return readings, min(steps) if len(steps) >= 3 else None
 
 
 def _read(k32, handle, target, frequency):
@@ -98,11 +107,14 @@ def main():
         return 1
     frequency = ctypes.c_int64()
     k32.QueryPerformanceFrequency(ctypes.byref(frequency))
+    readings, quantum = calibrate(k32)
     print("ready", flush=True)
     target = int(sys.stdin.readline())
     begin = _read(k32, handle, target, frequency.value)
     end = _read(k32, handle, target + round(frequency.value * WINDOW_MS / 1000), frequency.value)
-    print(json.dumps(observation(begin, end, frequency.value, _quantum(k32))), flush=True)
+    result = observation(begin, end, frequency.value, quantum)
+    result["counterSamplesTicks"] = readings
+    print(json.dumps(result), flush=True)
     k32.CloseHandle(handle)
     return 0
 

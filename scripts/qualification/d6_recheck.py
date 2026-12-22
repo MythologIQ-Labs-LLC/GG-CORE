@@ -65,7 +65,7 @@ def screen(out):
     cutoff = empty.get("requested_ms")
     resident = working_set([r for r in rows if cutoff is None or r["t_ms"] < cutoff], times)
     checks["working_set_observed"] = bool(resident) and all(r.get("settle_ms") is not None for r in resident)
-    return dict(post_unload=window, working_set_mib=resident, classification="DEV-RUN", screen="CONSISTENT" if all(checks.values()) else "REVIEW",
+    return dict(attribution=report["attribution"], post_unload=window, working_set_mib=resident, classification="DEV-RUN", screen="CONSISTENT" if all(checks.values()) else "REVIEW",
                 checks=checks, job=report["job"], settle_ms=settle, requests=len(run["requests"]),
                 receipt_sha256=sha256(receipt).hexdigest(), memory_sha256=sha256(memory).hexdigest())
 

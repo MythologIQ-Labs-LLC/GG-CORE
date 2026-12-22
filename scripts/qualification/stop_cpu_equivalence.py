@@ -4,7 +4,9 @@ Usage: python -I stop_cpu_equivalence.py CELLS.json
 
 CELLS.json maps a cell name to its ordered ABBA blocks. Each block is four entries in run
 order A, B, B, A: ``{"label": "A"|"B", "observer": <stop_cpu_observer.py JSON>,
-"hostLoadPct": <external host load percent or null>}``. Rules (R3, never relaxed here):
+"hostLoadPct": <external host load percent or null>}``. Observer must include sendBeforeQpc and sendAfterQpc bracketing the write,
+plus counterSamplesTicks (raw cumulative CPU readings from a separate process-counter
+calibration). Legacy observations without those fields remain REVIEW. Rules:
 - at least 5 complete ABBA blocks; every observation valid; no interpolation;
 - external host load <= 10 % for every observation, and <= 5 percentage points between the
   two observations of a pair;
@@ -23,6 +25,36 @@ MAX_PAIR_DELTA_PCT = 5.0
 QUANTUM_CAP_TICKS = 156250  # 15.625 ms in 100 ns ticks
 
 
+def natural(n):
+    return type(n) is int and 0 <= n < 2**63
+
+
+def aligned(obs):
+    if not isinstance(obs, dict) or obs.get("valid") is not True:
+        return False
+    f = obs.get("qpcFrequency")
+    if not natural(f) or f < 1000 or not natural(obs.get("cpuTicks")):
+        return False
+    if obs.get("classification") != "DIAGNOSTIC_FIXED_WINDOW" or obs.get("windowMs") != 300:
+        return False
+    a, b = obs.get("begin"), obs.get("end")
+    for r in (a, b):
+        if not isinstance(r, dict) or not all(natural(r.get(k)) for k in
+                ("targetQpc", "beforeQpc", "afterQpc", "cpuTicks")):
+            return False
+        if abs(r["beforeQpc"] - r["targetQpc"]) * 1000 > 2 * f:
+            return False
+        if not 0 <= (r["afterQpc"] - r["beforeQpc"]) * 1000 <= 2 * f:
+            return False
+    lo, hi = obs.get("sendBeforeQpc"), obs.get("sendAfterQpc")
+    if not natural(lo) or not natural(hi) or lo < a["targetQpc"] or not 0 <= (hi - lo) * 1000 <= 2 * f:
+        return False
+    if max(abs(t - a["targetQpc"]) for t in (lo, hi)) * 1000 > 2 * f:
+        return False
+    return (b["targetQpc"] - a["targetQpc"] == round(f * 300 / 1000)
+            and b["cpuTicks"] - a["cpuTicks"] == obs["cpuTicks"])
+
+
 def block_problems(block):
     """Reasons a block cannot contribute; empty when it is complete and valid."""
     if [e.get("label") for e in block] != ["A", "B", "B", "A"]:
@@ -30,10 +62,10 @@ def block_problems(block):
     problems = []
     for i, entry in enumerate(block):
         obs = entry.get("observer") or {}
-        if obs.get("valid") is not True or type(obs.get("cpuTicks")) is not int:
+        if not aligned(obs):
             problems.append(f"observation {i} invalid")
         load = entry.get("hostLoadPct")
-        if not isinstance(load, (int, float)) or not 0 <= load <= MAX_LOAD_PCT:
+        if type(load) not in (int, float) or not 0 <= load <= MAX_LOAD_PCT:
             problems.append(f"observation {i} host load {load} outside 0-{MAX_LOAD_PCT}%")
     for x, y in ((0, 1), (2, 3)):
         a, b = block[x].get("hostLoadPct"), block[y].get("hostLoadPct")
@@ -43,7 +75,20 @@ def block_problems(block):
 
 
 def quantum(blocks):
-    seen = {(e.get("observer") or {}).get("counterQuantumTicks") for b in blocks for e in b}
+    seen = set()
+    for block in blocks:
+        for entry in block:
+            obs = entry.get("observer")
+            if not isinstance(obs, dict):
+                return None
+            raw = obs.get("counterSamplesTicks")
+            if not isinstance(raw, list) or not all(natural(x) for x in raw):
+                return None
+            steps = [y - x for x, y in zip(raw, raw[1:]) if x != y]
+            value = obs.get("counterQuantumTicks")
+            if not natural(value) or len(steps) < 3 or min(steps) <= 0 or min(steps) != value:
+                return None
+            seen.add(value)
     if len(seen) != 1:
         return None
     value = seen.pop()
