@@ -123,8 +123,15 @@ def compare_cell(blocks):
                 thresholdTicks=threshold)
 
 
+def load_cells(path):
+    """CELLS.json as UTF-8; one leading byte-order mark (Windows PowerShell 5.1
+    ``Set-Content -Encoding UTF8``) is tolerated, any other encoding is refused."""
+    with open(path, encoding="utf-8-sig") as handle:
+        return json.loads(handle.read())
+
+
 def main():
-    cells = json.loads(open(sys.argv[1], encoding="utf-8").read())
+    cells = load_cells(sys.argv[1])
     print(json.dumps({cell: compare_cell(blocks) for cell, blocks in cells.items()}, indent=1))
 
 

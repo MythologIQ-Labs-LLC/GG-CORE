@@ -1,4 +1,7 @@
 """Controls for the #184 R3 stop CPU observer and its ABBA comparison (synthetic)."""
+import json
+import os
+import tempfile
 import unittest
 
 import stop_cpu_equivalence as eq
@@ -82,6 +85,22 @@ class Observer(unittest.TestCase):
                           (b"\xef\xbb\xbf\n", None)):
             with self.subTest(raw=raw):
                 self.assertEqual(ob.parse_target(raw), want)
+
+    def test_cells_file_with_optional_bom(self):
+        cells = {"cell": [block(0, 0, 0, 0)]}
+        text = json.dumps(cells).encode("utf-8")
+        bom = b"\xef\xbb\xbf"
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "cells.json")
+            for raw, ok in ((text, True), (bom + text, True), (bom + bom + text, False),
+                            (json.dumps(cells).encode("utf-16"), False)):
+                with self.subTest(raw=raw[:8]):
+                    with open(path, "wb") as handle:
+                        handle.write(raw)
+                    if ok:
+                        self.assertEqual(eq.load_cells(path), cells)
+                    else:
+                        self.assertRaises(ValueError, eq.load_cells, path)
 
     def test_exactly_two_ms_is_accepted(self):
         self.assertTrue(ob.observation(read(0, offset_ms=2.0, span_ms=2.0),
