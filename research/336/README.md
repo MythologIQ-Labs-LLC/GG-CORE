@@ -57,3 +57,12 @@ must use host expert weights in every cell. CPU cells must use no device in
 either phase. Hybrid prefill experts on a device copy are recorded, not
 rejected. A hybrid schedule contrast therefore compares batch shape and
 prefill expert backend together.
+
+## Layer capture (7a58dfae and later)
+
+`probe336 MODEL cpu|hybrid one|split` is unchanged. Opt-in modes observe prompt chunks only:
+`... list DIR` writes every graph node to DIR/manifest.tsv; `... capture DIR REGEX` also saves
+raw bytes of nodes whose name fully matches REGEX; `probe336 selftest DIR` captures a known CPU
+graph. `capcmp.py` aligns captures by absolute position across schedules; `test_capture.py`
+holds the synthetic controls. `capture_runner.py` and `capture_summary.py` are the scripts used
+for the evidence in `capture-findings.md`.
