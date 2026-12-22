@@ -23,6 +23,8 @@ def routes(run):
             continue
         layer = int(m.group(1))
         per_pos = {k: capcmp.values(t, raw) for k, (t, _, raw, _) in capcmp.node(run, rows, last).items()}
+        if not all(isinstance(k, int) for k in per_pos):
+            continue  # the last layer is computed for the final position only: no token axis
         ids[layer] = per_pos
         counts[layer] = {int(r["chunk"]): collections.Counter(
             e for p in range(int(r["pos0"]), int(r["pos0"]) + int(r["ntok"])) for e in per_pos[p])
