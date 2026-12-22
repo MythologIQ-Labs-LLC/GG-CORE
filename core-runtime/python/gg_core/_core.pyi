@@ -202,10 +202,9 @@ class InferenceResult:
         ...
 
 class StreamingResult:
-    """A single streaming result chunk."""
+    """A single streaming result chunk (text-based)."""
 
-    token: int
-    index: int
+    text: str
     is_final: bool
     error: Optional[str]
 
