@@ -40,12 +40,56 @@ class Workload(unittest.TestCase):
         got = self.review()
         self.assertEqual(got["flood"], {
             "requests": 4, "ok": 4, "failed": 0, "served_by_requested_tier": 4, "span_ms": 4000,
-            "throughput_rps": 1.0, "peak_in_flight": 2,
+            "throughput_rps": 1.0, "peak_in_flight": 2, "tokens": None,
             "turnaround_ms": {"p50": 1000, "p95": 2000, "p99": 2000}})
-        self.assertEqual(got["tiers"]["low"], {"requests": 4, "ok": 4, "busy_ms": 400, "serial_rps": 10.0})
+        self.assertEqual(got["tiers"]["low"], {"requests": 4, "ok": 4, "busy_ms": 400, "serial_rps": 10.0,
+                                              "tokens": None, "cpu": None})
         self.assertEqual(got["tiers"]["high"]["serial_rps"], 2.0)
         self.assertEqual(got["unmeasured"], workload.UNMEASURED)
         self.assertEqual(got["classification"], "DEV-RUN")
+
+    def measured(self):
+        usage = {"prompt": 9, "completion": 5, "generated": 5}
+        self.requests = [dict(r, tokens=usage, daemon_cpu_ms=700) for r in self.requests]
+        self.results = {name: [dict(r, tokens=usage, daemon_cpu_ms=400) for r in rows]
+                        for name, rows in self.results.items()}
+
+    def test_tokens_and_cpu_are_reported_when_every_request_has_them(self):
+        self.measured()
+        self.results["high"][1].update(tokens={"prompt": None, "completion": None, "generated": None})
+        got = self.review()
+        self.assertEqual(got["flood"]["tokens"], {"basis": "completion", "tokens": 20, "tokens_per_s": 5.0})
+        self.assertEqual(got["tiers"]["low"]["tokens"], {"basis": "completion", "tokens": 20, "tokens_per_s": 50.0})
+        self.assertEqual(got["tiers"]["low"]["cpu"], {"cpu_ms": 1600, "cpu_ms_per_token": 80.0, "cpu_per_wall": 4.0})
+        # The failed high request carries no usage and is not counted.
+        self.assertEqual(got["tiers"]["high"]["cpu"], {"cpu_ms": 400, "cpu_ms_per_token": 80.0, "cpu_per_wall": 1.6})
+        self.assertEqual(got["unmeasured"], ["gpu_efficiency", "retries"])
+
+    def test_one_missing_count_keeps_the_measure_unmeasured(self):
+        for field, missing, names in (("tokens", {"prompt": 9, "completion": None, "generated": None},
+                                       ["token_throughput", "cpu_efficiency"]),
+                                      ("tokens", None, ["token_throughput", "cpu_efficiency"]),
+                                      ("tokens", {"completion": True, "generated": True},
+                                       ["token_throughput", "cpu_efficiency"]),
+                                      ("daemon_cpu_ms", None, ["cpu_efficiency"]),
+                                      ("daemon_cpu_ms", 1.5, ["cpu_efficiency"])):
+            with self.subTest(field=field, missing=missing):
+                self.measured()
+                self.results["low"][0][field] = missing
+                got = self.review()
+                self.assertEqual(got["unmeasured"], names + ["gpu_efficiency", "retries"])
+                self.assertIsNone(got["tiers"]["low"]["cpu"])
+
+    def test_generated_count_is_the_basis_when_completion_is_absent(self):
+        self.measured()
+        for row in self.requests:
+            row["tokens"] = {"prompt": None, "completion": None, "generated": 3}
+        self.assertEqual(self.review()["flood"]["tokens"]["basis"], "generated")
+
+    def test_unattributed_requests_carry_no_token_throughput(self):
+        self.measured()
+        self.requests[1].update(served_by_requested=False)
+        self.assertEqual(self.review()["flood"]["tokens"]["tokens"], 15)
 
     def test_adjacent_requests_do_not_overlap(self):
         self.assertEqual(workload.peak_in_flight([(0, 1000), (1000, 2000), (2000, 3000)]), 1)
