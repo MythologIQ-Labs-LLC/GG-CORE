@@ -1,7 +1,7 @@
 # v1.0.0 milestone gates: stop/go and rollback
 
 **Status: APPROVED by the owner on 2026-12-22 as the #155 milestone specification, with the #161 finish list as the GO/NO-GO contract (OD-1). Approval fixes the gates; it passes none of them. No gate below has passed on the candidate source.**
-Written 2026-12-22 against `int/convergence-wave1` `1cc32d00` (candidate line `int/d1-d8-convergence` `302445ec`). Agent draft only: not independent acceptance (AGENT_PRINCIPAL_NOT_ESTABLISHED).
+Drafted 2026-12-22 against `int/convergence-wave1` `1cc32d00` (candidate line `int/d1-d8-convergence` `302445ec`); the wave-1 line has moved since, and M0.2 fixes the head that counts. Agent-written and owner-approved: not independent acceptance (AGENT_PRINCIPAL_NOT_ESTABLISHED).
 
 This page is the per-milestone specification asked for by [#155](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/155), [#149](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/149) and [#157](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/157), and blocker 12 of the [#161 convergence record](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/161#issuecomment-7924575344). It invents no gate and no threshold. Every gate cites an owner decision, an issue criterion or a contract. Anything without a source is in [Open owner decisions](#open-owner-decisions).
 
@@ -53,7 +53,7 @@ It grants no merge, tag, signing or release authority. Tags and releases stay be
 
 | Gate | Requirement | Source | Evidence artifact | Blocker |
 | --- | --- | --- | --- | --- |
-| M0.1 | This specification approved by the owner | #155 output; R161 B12 | Owner decision record on #155 | B12 |
+| M0.1 | This specification approved by the owner | #155 output; R161 B12 | [Owner decision record on #155](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/155#issuecomment-7970707930) (2026-12-22). Recorded; the page is not yet on the target branch | B12 |
 | M0.2 | One integration SHA: `main` docs and governance, wave 1 and the fuzz lock merged; locked metadata and build check | R161 F2, B1 | Merge commit on the candidate line; `cargo metadata --locked` and locked build log | B1 |
 | M0.3 | Version on the 1.0.0 line | R161 B2; #157 version directive | Version commit; `gg-core-cli version --json` from the build | B2 |
 | M0.4 | D4 independent source, security and licence review of the pinned binding; cargo-deny green with no broad Git exception | D4; R161 F2, B3 | Reviewer verdict; `cargo deny --frozen check` log; `scripts/qualification/d4_native_source.py` receipt | B3 |
@@ -114,9 +114,9 @@ Entry: M3 GO. Pinned ONNX fixtures E and C re-staged with committed pins (R161 B
 | M4.1 | Typed authenticated ONNX embeddings and classification end to end; oversized batch refusal and recovery | [#171](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/171); #161 model-agnostic gate; R161 F4 | `typed_onnx_packaged_acceptance.py --stress` receipt | B5 |
 | M4.2 | Schema-constrained generation and data-only tool intent on Qwen and two non-Qwen families | [#315](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/315); MATRIX | `structured_cli_gate.py` receipt per family | B5 |
 | M4.3 | Each advanced path (multi-GPU, flash attention, SIMD, paged KV and prompt reuse, speculation, encrypted loading, experimental scheduling, A/B and rollout modes) individually proven or given an explicit owner disposition | MATRIX; R161 F1, B13 | Owner disposition record per item, or a receipt per proven item | B13 |
-| M4.4 | #48, #51, #196 itemised under D7; capability-driven selection retained; no automatic backend adoption | R161 scope decisions, B13; MATRIX | Owner disposition record | B13 |
+| M4.4 | #48, #51, #196 itemised under D7; capability-driven selection retained; no automatic backend adoption | R161 scope decisions, B13; MATRIX | Owner disposition records of 2026-12-22: #48 decided (ADR-008 accepted), #51 not planned, #196 rejected. Disposition made; selection behaviour is still unproven (M3.1, #50) | B13 |
 
-Stop: a capability advertised without a receipt; any backend adopted without disposition. M4.3 and M4.4 are owner decisions and stay BLOCKED until made (OD-4). Rollback: M3 SHA. Decides: owner.
+Stop: a capability advertised without a receipt; any backend adopted without disposition. M4.3 is an owner decision and stays BLOCKED until made (OD-4); the M4.4 dispositions were made on 2026-12-22. Rollback: M3 SHA. Decides: owner.
 
 ## M5 · SDK, embedded and standalone consumer qualification
 
@@ -174,7 +174,7 @@ Stop: any gate not PASS; any reviewer NO-GO. No partial release. Rollback: sourc
 | B10 | SIGTERM drain, seccomp, installed Kubernetes | M6.4–M6.6 |
 | B11 | Linux CUDA and macOS Metal cells | M6.1–M6.3 |
 | B12 | Per-milestone stop/go and rollback spec | M0.1 |
-| B13 | Dispositions for advanced optimizations and #48/#51/#196 | M4.3, M4.4 |
+| B13 | Dispositions for advanced optimizations (open) and #48/#51/#196 (made 2026-12-22) | M4.3, M4.4 |
 | B14 | Independent security and consumer review | M7.2 |
 | B15 | Integrated long-run, rollback, clean-Windows recheck, owner GO | M1.2, M1.3, M7.1, M7.3, M7.4 |
 
@@ -182,7 +182,7 @@ Gates M1.4–M1.7 and M2.6 have no numbered blocker. They come from finish list 
 
 ## Open owner decisions
 
-None of these is answered here. "Recommended" is a draft suggestion only.
+OD-1 is decided and OD-4 is partly decided; every other row is open. "Recommended" is a draft suggestion only.
 
 | ID | Decision needed | Where it bites | Recommended disposition |
 | --- | --- | --- | --- |
