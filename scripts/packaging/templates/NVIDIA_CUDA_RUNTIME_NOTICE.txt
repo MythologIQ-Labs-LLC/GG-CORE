@@ -1,0 +1,19 @@
+NVIDIA CUDA runtime libraries in this package
+
+This GG-CORE package was built with CUDA support and includes three runtime
+libraries from the NVIDIA CUDA Toolkit, version 12.9:
+
+  cudart64_12.dll
+  cublas64_12.dll
+  cublasLt64_12.dll
+
+They are NVIDIA's original files, unmodified, as installed by the NVIDIA-signed
+CUDA Toolkit 12.9 installer. NVIDIA does not Authenticode-sign them and GG-CORE
+does not re-sign them; the packager accepts only their pinned SHA-256 hashes,
+which are also listed in gg-core-package.json and SHA256SUMS. They are not covered by the GG-CORE licence. They are provided
+under the NVIDIA CUDA Toolkit End User License Agreement:
+
+  https://docs.nvidia.com/cuda/eula/
+
+An NVIDIA GPU driver must be installed separately; this package does not
+include one.

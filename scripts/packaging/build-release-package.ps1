@@ -37,6 +37,13 @@ $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
 $Release = (Resolve-Path -LiteralPath $ReleaseDir).Path
 $Names = Get-GgPackageNames
 $RuntimeFiles = @('msvcp140.dll', 'vcomp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'MSVC_REDISTRIBUTABLES.json')
+# NVIDIA CUDA Toolkit 12.9 runtime, carried only by a CUDA build. NVIDIA ships these files without an
+# Authenticode signature, so each is pinned by the SHA-256 it has in the NVIDIA-signed 12.9 installer.
+$CudaFiles = [ordered]@{
+  'cudart64_12.dll' = '760c38928bbe5759f7b31ed6692599eb7ec83cedd5702e84c2b72028a89837e1'
+  'cublas64_12.dll' = '90052a83efd1b57a8e3616a6590b335855f81b814a4f16eecb7b5bf6d1b1d4eb'
+  'cublasLt64_12.dll' = 'c3a05ea244c937314afec09f87b91f814c7e27977681f6c67eb51bb06ced3a4a'
+}
 $Docs = [ordered]@{
   'docs\RELEASE_SUPPORT_AND_MAINTENANCE.md'      = 'docs/RELEASE_SUPPORT_AND_MAINTENANCE.md'
   'docs\operations\OFFLINE_INSTALL_AND_ROLLBACK.md' = 'docs/OFFLINE_INSTALL_AND_ROLLBACK.md'
@@ -56,7 +63,9 @@ function Read-Identity {
   foreach ($f in @($id.features)) { if ($f -cnotmatch '^[a-z0-9-]+$') { throw "malformed feature: $f" } }
   $sde = $SourceDateEpoch
   if ($sde -lt 0) { $sde = 0; if ($env:SOURCE_DATE_EPOCH) { $sde = [long]$env:SOURCE_DATE_EPOCH } }
+  $arch = $id.PSObject.Properties['cuda_architectures']
   [pscustomobject]@{
+    cuda = ($null -ne $arch -and $arch.Value -is [string] -and $arch.Value -cne 'not-compiled')
     version = $id.version; commit = $id.commit; target = $id.target; features = @($id.features)
     label = $Label; authenticode = 'not-checked'; source_date_epoch = $sde
   }
@@ -91,6 +100,18 @@ function Copy-Optional([string]$Source, [string]$Rel) {
   if (Test-Path -LiteralPath $Source -PathType Leaf) { Copy-Staged $Source $Rel }
 }
 
+# A CUDA build cannot start without these three DLLs, so the package carries them or is refused.
+# Only the pinned, unmodified NVIDIA files are accepted.
+function Copy-CudaRuntime {
+  foreach ($name in $CudaFiles.Keys) {
+    $source = Join-Path $Release $name
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "CUDA package refused: $name missing from $Release" }
+    if ((Get-GgSha256 $source) -cne $CudaFiles[$name]) { throw "CUDA package refused: $name is not the pinned CUDA 12.9 file" }
+    Copy-Staged $source $name
+  }
+  Copy-Staged (Join-Path $PSScriptRoot 'templates\NVIDIA_CUDA_RUNTIME_NOTICE.txt') 'NVIDIA_CUDA_RUNTIME_NOTICE.txt'
+}
+
 function Copy-PackageContent {
   Copy-Staged (Join-Path $Release 'gg-core-cli.exe') 'gg-core-cli.exe'
   Copy-Optional (Join-Path $Release 'gg_core.dll') 'gg_core.dll'
@@ -98,6 +119,7 @@ function Copy-PackageContent {
   if (-not $h) { $h = Join-Path $Release 'gg_core.h' }
   Copy-Optional $h 'gg_core.h'
   foreach ($name in $RuntimeFiles) { Copy-Optional (Join-Path $Release $name) $name }
+  if ($identity.cuda) { Copy-CudaRuntime }
   Copy-Staged (Join-Path $RepoRoot 'LICENSE') 'LICENSE'
   Copy-Staged (Join-Path $RepoRoot 'README.md') 'README.md'
   $notice = Join-Path $RepoRoot 'NOTICE'
