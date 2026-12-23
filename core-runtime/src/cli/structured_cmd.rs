@@ -61,18 +61,7 @@ impl CliIpcClient {
         let exchange = async {
             let mut stream = self.connect_authenticated().await?;
             let features = self.handshake_features_on(&mut stream).await;
-            let features = features.map_err(redact_handshake)?;
-            if !features
-                .iter()
-                .any(|feature| feature == STRUCTURED_INFERENCE_FEATURE)
-            {
-                return Err(protocol_error("daemon lacks structured_inference_v1"));
-            }
-            if required
-                .is_some_and(|feature| !features.iter().any(|advertised| advertised == feature))
-            {
-                return Err(protocol_error("daemon lacks tool_intent_v1"));
-            }
+            require_features(&features.map_err(redact_handshake)?, required)?;
             let reply = self.exchange_data(&mut stream, &bytes).await?;
             decode_reply(&reply, id, max_tokens, &contract)
         };
@@ -82,6 +71,19 @@ impl CliIpcClient {
             .await
             .map_err(|_| CliError::Timeout)?
     }
+}
+
+/// Exact-name negotiation, checked before the request is written. A daemon
+/// that does not advertise the feature never receives the prompt or schema.
+fn require_features(features: &[String], required: Option<&str>) -> Result<(), CliError> {
+    let has = |name: &str| features.iter().any(|advertised| advertised == name);
+    if !has(STRUCTURED_INFERENCE_FEATURE) {
+        return Err(protocol_error("daemon lacks structured_inference_v1"));
+    }
+    if required.is_some_and(|feature| !has(feature)) {
+        return Err(protocol_error("daemon lacks tool_intent_v1"));
+    }
+    Ok(())
 }
 
 fn protocol_error(message: &str) -> CliError {
