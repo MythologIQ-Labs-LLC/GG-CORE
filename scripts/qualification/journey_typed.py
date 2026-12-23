@@ -144,6 +144,12 @@ def switch_from_onnx(journey):
                            "onnx-source-still-served")
 
 
+# Shorter than any held stream lives: with GPU offload a small model finishes the whole
+# 2000-token stream about 1.5 s after its first byte, so a 1500 ms window drained and the
+# switch rightly went ahead (observed on an RTX 5070 Ti, 2026-12-23).
+DRAIN_WAIT_MS = "250"
+
+
 def drain_refusal(journey):
     """S9 production policy: a switch that cannot drain in time is refused, A keeps serving."""
     a, b = journey.a, journey.b
@@ -151,7 +157,7 @@ def drain_refusal(journey):
     with cli.held_stream(journey.binary, journey.env, a["id"], chat_template=journey.a_template) as stream:
         op = journey.ops["drain"] = secrets.token_hex(32)
         args = ["models", "switch", a["id"], str(handle), b["path"], b["id"],
-                "--wait-ms", "1500", "--operation-id", op]
+                "--wait-ms", DRAIN_WAIT_MS, "--operation-id", op]
         res = cli.invoke(journey.binary, journey.env, args, timeout=300)
         if res.returncode != 1 or b"still serving" not in res.stdout or stream.poll() is not None:
             raise JourneyError("drain-timeout-not-refused")
