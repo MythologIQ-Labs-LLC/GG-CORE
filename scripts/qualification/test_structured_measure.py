@@ -12,21 +12,6 @@ from process_memory import Sampler
 MIB = 1024 * 1024
 
 
-def line(message, **fields):
-    return json.dumps({"fields": dict(fields, message=message), "target": "gg_core::stop"})
-
-
-def events(cancels=measure.CANCELS, deadlines=measure.DEADLINES, **change):
-    seen = [{"phase": "decode", "done": 40, "dropped": 0} for _ in range(cancels + deadlines)]
-    released = [{"cancel_flag": True, "deadline_passed": False, "run_ms": 1004, "dropped": 0}
-                for _ in range(cancels)]
-    released += [{"cancel_flag": False, "deadline_passed": True, "run_ms": 1504, "dropped": 0}
-                 for _ in range(deadlines)]
-    for (kind, index), fields in change.get("edits", {}).items():
-        {"observed": seen, "released": released}[kind][index].update(fields)
-    return {"observed": seen, "released": released}
-
-
 class FakePipe:
     def __init__(self, frames):
         self.frames, self.sent = list(frames), []
@@ -61,57 +46,6 @@ def stopped(ident, code):
             "outcome": {"status": "refused", "error_code": code, "error": "x"}}
 
 
-class Trace(unittest.TestCase):
-    def test_complete_trace_passes_and_the_schema_admits_one_document(self):
-        self.assertEqual(measure.check_trace(events())["released"][0]["run_ms"], 1004)
-        properties = measure.SCHEMA["properties"]
-        self.assertEqual({k: v["enum"] for k, v in properties.items()},
-                         {k: [v] for k, v in measure.DOCUMENT.items()})
-        self.assertEqual(measure.SCHEMA["required"], list(measure.DOCUMENT))
-
-    def test_missing_or_extra_events_fail(self):
-        for cancels, deadlines in ((9, 5), (10, 4), (11, 5)):
-            with self.assertRaisesRegex(cli.JourneyError, "stop-trace-count"):
-                measure.check_trace(events(cancels, deadlines))
-        short = events()
-        short["observed"].pop()
-        with self.assertRaisesRegex(cli.JourneyError, "stop-trace-count"):
-            measure.check_trace(short)
-
-    def test_a_stop_outside_decode_or_before_the_worker_ran_fails(self):
-        cases = {("observed", 0): {"phase": "prefill"}, ("observed", 3): {"done": 0},
-                 ("observed", 12): {"dropped": 1}}
-        for key, fields in cases.items():
-            with self.assertRaisesRegex(cli.JourneyError, "stop-not-in-decode"):
-                measure.check_trace(events(edits={key: fields}))
-        for key, fields in {("released", 0): {"run_ms": 899}, ("released", 10): {"run_ms": 1349},
-                            ("released", 2): {"run_ms": None}, ("released", 4): {"dropped": 2}}.items():
-            with self.assertRaisesRegex(cli.JourneyError, "stop-not-active"):
-                measure.check_trace(events(edits={key: fields}))
-
-    def test_a_stop_with_the_wrong_cause_fails(self):
-        cases = {("released", 0): {"cancel_flag": False}, ("released", 1): {"deadline_passed": True},
-                 ("released", 10): {"deadline_passed": False}}
-        for key, fields in cases.items():
-            with self.assertRaisesRegex(cli.JourneyError, "stop-trace-cause"):
-                measure.check_trace(events(edits={key: fields}))
-        measure.check_trace(events(edits={("released", 11): {"cancel_flag": True}}))
-
-    def test_trace_reader_keeps_order_and_refuses_a_broken_line(self):
-        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "daemon.log"
-        text = ["Stop-stage trace: enabled (gg_core::stop JSON lines on stderr)",
-                line(measure.OBSERVED, phase="decode", done=7, dropped=0), "plain text",
-                line(measure.RELEASE, cancel_flag=True, run_ms=1001, dropped=0),
-                line("another stop event", run_ms=1)]
-        path.write_text("\n".join(text), encoding="utf-8")
-        found = measure.trace(path)
-        self.assertEqual(found["observed"], [{"phase": "decode", "done": 7, "dropped": 0}])
-        self.assertEqual(found["released"], [{"cancel_flag": True, "run_ms": 1001, "dropped": 0}])
-        path.write_text('{"target":"gg_core::stop" broken', encoding="utf-8")
-        with self.assertRaisesRegex(cli.JourneyError, "stop-trace-line"):
-            measure.trace(path)
-
-
 class Exchange(unittest.TestCase):
     def stop(self, frames, cancel):
         pipe = FakePipe(frames)
@@ -123,8 +57,25 @@ class Exchange(unittest.TestCase):
         for frames in ([ack, stopped(7, "cancelled")], [stopped(7, "cancelled"), ack]):
             latency, pipe = self.stop(frames + [complete(1007)], True)
             self.assertGreaterEqual(latency, 0)
-            self.assertEqual([m["type"] for m in pipe.sent][1], "cancel_request")
+            self.assertEqual(pipe.sent[1], {"type": "cancel_request", "request_id": 7})
+            self.assertEqual(pipe.sent[0]["parameters"]["timeout_ms"], 120000)
+            self.assertEqual(pipe.feature, measure.FEATURE)
             self.assertTrue(pipe.quieted)
+        other = dict(ack, request_id=8)
+        with self.assertRaisesRegex(cli.JourneyError, "cancel-ack"):
+            self.stop([other, stopped(7, "cancelled"), complete(1007)], True)
+
+    def test_latency_is_timed_to_the_terminal_frame_and_past_the_deadline(self):
+        ack = {"type": "cancel_response", "request_id": 7, "cancelled": True}
+        frames = [stopped(7, "cancelled"), ack, complete(1007)]
+        # clock reads: request sent, cancel sent, terminal read, acknowledgement read, recovery x2
+        with patch.object(measure.time, "perf_counter", side_effect=[0, 1.0, 1.004, 1.5, 2, 3]):
+            self.assertEqual(self.stop(frames, True)[0], 4.0)
+        frames = [stopped(7, "deadline_exceeded"), complete(1007)]
+        with patch.object(measure.time, "perf_counter", side_effect=[0, 1.512, 2, 3]):
+            latency, pipe = self.stop(frames, False)
+        self.assertEqual(latency, 12.0)
+        self.assertEqual(pipe.sent[0]["parameters"]["timeout_ms"], measure.DEADLINE_MS)
 
     def test_cancel_refuses_a_finished_request_a_bad_ack_or_a_failed_recovery(self):
         ack = {"type": "cancel_response", "request_id": 7, "cancelled": True}
@@ -147,6 +98,13 @@ class Exchange(unittest.TestCase):
     def test_complete_requires_the_exact_document(self):
         self.assertEqual(measure.completed(complete(3), 3), 500)
         wrong = dict(measure.DOCUMENT, **{"field-00": "x"})
+        wide = {k: v["enum"][3] for k, v in measure.WIDE["properties"].items()}
+        self.assertEqual(measure.completed(complete(3, wide), 3, measure.WIDE), 500)
+        with self.assertRaises(cli.JourneyError):
+            measure.completed(complete(3, wide), 3)
+        short = {k: v for k, v in measure.DOCUMENT.items() if k != "field-01"}
+        with self.assertRaises(cli.JourneyError):
+            measure.completed(complete(3, short), 3)
         twice = complete(3)
         twice["outcome"]["json"] = '{"a":1,"a":2}'
         for reply, ident in ((complete(3, wrong), 3), (complete(3), 4), (complete(3, tokens=0), 3),
@@ -163,21 +121,33 @@ class Memory(unittest.TestCase):
         for missing in full:
             self.assertEqual(measure.verdict({k: v for k, v in full.items() if k != missing}), "FAIL")
 
-    def test_memory_delta_is_the_sampled_peak_above_warm_idle(self):
-        values = iter([100, 130, 110, 110 + 65, 120])
-        read = lambda: {"private": next(values) * MIB, "working_set": MIB, "peak_commit": MIB}  # noqa: E731
-        frames = [complete(i) for i in range(1, 2 + measure.MEMORY_RUNS)]
+    def memory(self, private, peak_commit, samples=100):
+        values, peaks = iter(private), iter(peak_commit)
+        read = lambda: {"private": next(values) * MIB, "working_set": MIB,  # noqa: E731
+                        "peak_commit": next(peaks) * MIB}
+        wide = {k: v["enum"][0] for k, v in measure.WIDE["properties"].items()}
+        frames = [complete(i) for i in range(1, 2 + measure.MEMORY_RUNS)] + [complete(9, wide)]
 
         class Once(Sampler):
             def _loop(self):
-                self.peak, self.count = self.read(), 1
+                self.peak, self.count = self.read(), samples
 
         with patch.object(measure, "Pipe", lambda env: FakePipe(frames)), \
                 patch.object(measure, "Sampler", Once), patch.object(measure.time, "sleep"):
-            result = measure.measure_memory({}, "m", read)
-        self.assertEqual(result["first_request_private_delta"], 30 * MIB)
-        self.assertEqual(result["private_delta_bytes"], 65 * MIB)
-        self.assertFalse(result["within_allowance"])
+            return measure.measure_memory({}, "m", read)
+
+    def test_memory_verdict_uses_the_os_peak_above_loaded_idle(self):
+        # reads: loaded idle, first-request sampler, warm idle, later-requests sampler, after
+        result = self.memory([100, 130, 110, 140, 120], [100, 130, 130, 150, 164])
+        self.assertEqual(result["os_peak_commit_above_loaded_bytes"], 64 * MIB)
+        self.assertEqual(result["sampled_peak_above_loaded_bytes"], 40 * MIB)
+        self.assertEqual(result["sampled_warm_peak_above_warm_idle_bytes"], 30 * MIB)
+        self.assertTrue(result["within_allowance"])
+        over = self.memory([100, 101, 101, 101, 101], [100, 101, 101, 101, 165])
+        self.assertFalse(over["within_allowance"])
+        with patch.object(measure.time, "perf_counter", side_effect=range(0, 1000, 10)):
+            with self.assertRaisesRegex(cli.JourneyError, "memory-sample-density"):
+                self.memory([100] * 5, [100] * 5, samples=1)
 
     def test_sampler_keeps_the_peak_and_fails_closed(self):
         values = iter([5, 9, 7] + [1] * 10000)
@@ -191,6 +161,61 @@ class Memory(unittest.TestCase):
         with self.assertRaisesRegex(cli.JourneyError, "memory-sampler"):
             with Sampler(broken):
                 pass
+
+
+class Main(unittest.TestCase):
+    def main(self, measure_fn, log_text=""):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        spec, log, seen = root / "spec.json", root / "daemon.log", {}
+        spec.write_text(json.dumps({"source_commit": "0" * 40}), encoding="utf-8")
+        log.write_text(log_text, encoding="utf-8")
+
+        class FakeJourney:
+            def __init__(self, binary, spec, stage, env):
+                seen.update(spec=spec, stopped=False)
+
+            identity = serve = lambda self: None
+
+            def stop(self):
+                seen["stopped"] = True
+
+        argv = ["x", "--spec", str(spec), "--receipt", str(root / "r.json"), "--daemon-log", str(log)]
+        names = {"verify_spec": lambda *a: "bin", "runtime_receipt": lambda *a: {},
+                 "input_record": lambda s: {}, "Journey": FakeJourney, "measure": measure_fn,
+                 "trace": lambda path: seen.setdefault("traced", {}),
+                 "check_trace": lambda *a: seen.setdefault("checked", a)}
+        with patch.multiple(measure, **names), patch("sys.argv", argv):
+            code = measure.main()
+        return code, json.loads((root / "r.json").read_text(encoding="utf-8")), seen
+
+    @staticmethod
+    def filled(within):
+        def fill(journey, receipt):
+            receipt.update(memory={"within_allowance": within, "first_request": {"tokens": 9}},
+                           cancel={}, deadline={})
+        return fill
+
+    def test_pass_needs_the_trace_check_and_review_or_error_exit_nonzero(self):
+        code, receipt, seen = self.main(self.filled(True))
+        self.assertEqual((code, receipt["status"]), (0, "PASS"))
+        self.assertEqual(seen["spec"]["daemon_env"], {"GG_CORE_STOP_TRACE": "1"})
+        self.assertEqual(seen["checked"][1:4], (measure.CANCELS, measure.DEADLINES, 9))
+        self.assertTrue(seen["stopped"])
+        code, receipt, _ = self.main(self.filled(False))
+        self.assertEqual((code, receipt["status"]), (1, "REVIEW"))
+
+        def broken(journey, receipt):
+            self.filled(True)(journey, receipt)
+            raise cli.JourneyError("structured-document")
+        code, receipt, seen = self.main(broken)
+        self.assertEqual((code, receipt["status"], receipt["error"]), (1, "FAIL", "structured-document"))
+        self.assertTrue(seen["stopped"])
+        self.assertNotIn("checked", seen)
+
+    def test_a_daemon_log_with_earlier_content_is_refused(self):
+        code, receipt, seen = self.main(self.filled(True), log_text="old run\n")
+        self.assertEqual((code, receipt["error"]), (1, "daemon-log-not-fresh"))
+        self.assertNotIn("spec", seen)
 
 
 if __name__ == "__main__":
