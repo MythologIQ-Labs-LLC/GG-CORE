@@ -197,7 +197,7 @@ All rows decided. Recorded on the #161 convergence record (2026-12-22 and 2026-1
 | OD-9 | CLI, IPC, Rust, C and Python supported for existing functionality (structured generation: IPC and CLI only); the four #112 fix plans proceed, each audited |
 | OD-10 | Windows Job Object containment accepted as a documented limitation |
 | OD-11 | GPU detection is fixed before M3 entry. GPU D6 under the CPU-keyed controller counts for reclamation only, and context is not handed off across a switch; both are v1 limitations |
-| OD-12 | Installed Kubernetes acceptance gates v1.0.0, on a single-node cluster in the offline Linux VM with pinned images |
+| OD-12 | Superseded later on 2026-12-23: Linux and Kubernetes qualification move to post-v1 (see below). Earlier: Kubernetes gated v1.0.0 on a single-node cluster in the offline Linux VM |
 | OD-13 | The #156 baseline uses the #160 matrix fixtures only |
 | OD-14 | One pre-declared warm-up cancel per invocation is discarded. A cell is valid only on an idle host: no build, download, VM or game, and other-process CPU under 10% on average. Invalid cells are kept and marked |
 | OD-15 | Zephyr chat template added to the CLI |
@@ -206,3 +206,7 @@ All rows decided. Recorded on the #161 convergence record (2026-12-22 and 2026-1
 ### macOS (owner decision, 2026-12-23)
 
 macOS is not supported in v1.0.0: no macOS qualification hardware is available. M6.2 is withdrawn, and the macOS cells of M5.1 and M6.6 are removed from the v1 gates. Hosted CI continues to build and unit-test macOS. Documentation must say macOS is built but not qualified. Rows above that still name macOS are superseded by this section.
+
+### Linux and Kubernetes (owner decision, 2026-12-23)
+
+The v1.0.0 target is Windows 11 x64, CPU and CUDA. Linux and Kubernetes qualification move to post-v1: M6.1, M6.4 and M6.5 are withdrawn, and the Linux cells of M5.1 and M6.6 are removed from the v1 gates. M6.3 (Windows CUDA) and the Windows rows of M6.6 remain. The Ubuntu structured run carried from #315 (OD-16) moves with M6.1. Hosted CI continues to build and test Linux. Documentation must say Linux and the Kubernetes chart are built but not qualified in v1.0.0; no Linux containment or Kubernetes acceptance claim is made for v1.0.0.
