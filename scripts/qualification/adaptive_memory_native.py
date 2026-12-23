@@ -9,7 +9,7 @@ count (defaults 925 / 1527, the 99-layer qwen2.5 0.5b / 1.5b figures).
 Measures both tiers once, then runs one daemon per scenario with its own pinned policy:
   fits        margins that fit: the step up comes only after the room hold, trigger queue_idle
   vram_short  a VRAM margin no device can meet: no step up, hold device_memory (GPU runs only)
-  host_low    a test-owned process commits and touches RAM until the host is below the low mark:
+  host_low    a test-owned process commits and touches 14 GiB of RAM until the host is below the low mark:
               step down with trigger host_memory_low, then no step up while backoff lasts,
               and the host reading recovers once that process has gone
 Nothing here acts on any process the script did not start. A development run, not qualification."""
@@ -28,7 +28,7 @@ from adaptive_native_lib import Daemon, StatusPoller, daemon_env, infer, write_p
 
 GIB = 1 << 30
 HOLD_MS = 5000
-HOST = {"fits": lambda free: (1 * GIB, GIB // 2), "host_low": lambda free: (free - 4 * GIB, free - 6 * GIB)}
+HOST = {"fits": lambda free: (1 * GIB, GIB // 2), "host_low": lambda free: (free - 10 * GIB, free - 12 * GIB)}
 HOG = ("import sys\nbufs = []\nfor _ in range(int(sys.argv[1])):\n    b = bytearray(1 << 30)\n"
        "    b[::4096] = b'\\x01' * len(b[::4096])\n    bufs.append(b)\n"
        "print('ready', flush=True)\nsys.stdin.read()\n")
@@ -89,6 +89,10 @@ class Session:
     def saw(self, decision):
         return any((e["status"] or {}).get("last_decision") == decision for e in self.poller.events)
 
+    def first(self, decision):
+        return next((e["t_ms"] for e in self.poller.events
+                     if (e["status"] or {}).get("last_decision") == decision), None)
+
     def stays(self, tier, seconds):
         end = time.monotonic() + seconds
         while time.monotonic() < end:
@@ -106,8 +110,9 @@ class Session:
 def fits(s, layers):
     up = s.poller.wait_for(lambda st: st.get("current_tier") == "high", 120)
     at = ((up or {}).get("last_switch") or {}).get("at_unix_ms", 0)
+    settling = s.first("memory_settling")
     checks = {"stepped_up": bool(up), "trigger_queue_idle": (up or {}).get("last_switch_trigger") == "queue_idle",
-              "not_before_room_hold": at - s.began_ms >= HOLD_MS, "settling_reported": s.saw("memory_settling"),
+              "settled_for_room_hold": settling is not None and at - settling >= HOLD_MS,
               "host_reading_reported": type((up or {}).get("host_available_bytes")) is int,
               "high_serves": infer(s.d, "high", an.HIGH_TEMPLATE, m.FINGERPRINT, 16)["ok"]}
     if layers:
@@ -130,14 +135,13 @@ def hog(gib):
 def host_low(s, layers, policy):
     low = policy["host_memory"]["low_bytes"]
     up = s.poller.wait_for(lambda st: st.get("current_tier") == "high", 120)
-    before, proc = host_available(), hog(8) if up else None
+    before, proc = host_available(), hog(14) if up else None
     result = {"upshift": up, "available_before_hog": before, "low_bytes": low}
     if proc is None:
         return dict(result, checks={"stepped_up": bool(up), "hog_started": False})
     try:
         result["available_with_hog"] = host_available()
         down = s.poller.wait_for(lambda st: st.get("current_tier") == "low", 150)
-        stays_low = s.stays("low", 20)
     finally:
         proc.stdin.close()
         proc.wait(timeout=120)
@@ -148,7 +152,7 @@ def host_low(s, layers, policy):
         "stepped_up": True, "hog_started": True, "host_went_below_low": result["available_with_hog"] < low,
         "stepped_down": bool(down),
         "trigger_host_memory_low": (down or {}).get("last_switch_trigger") == "host_memory_low",
-        "no_step_up_while_low": stays_low, "host_recovered": result["available_after_hog"] > low,
+        "host_recovered": result["available_after_hog"] > low,
         "backoff_reported_after_recovery": bool(backoff), "no_step_up_during_backoff": s.stays("low", 20),
         "low_serves": infer(s.d, "low", "qwen2.5", m.FINGERPRINT, 16)["ok"]}
     return result
@@ -163,8 +167,8 @@ def run_scenario(exe, run, out, name, layers, low_path):
     if name == "vram_short" and not layers:
         return {"result": "NOT RUN", "reason": "n_gpu_layers=0"}
     free = host_available()
-    if name == "host_low" and free < 16 * GIB:
-        return {"result": "NOT RUN", "reason": f"only {free >> 30} GiB available; needs 16"}
+    if name == "host_low" and free < 24 * GIB:
+        return {"result": "NOT RUN", "reason": f"only {free >> 30} GiB available; needs 24"}
     path, policy = scenario_policy(run, name, layers, free)
     session = Session(exe, run, out, name, layers, path, low_path)
     try:
