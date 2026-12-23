@@ -33,6 +33,8 @@ pub mod protocol_types;
 pub mod protocol_usage_types;
 pub(crate) mod reuse_scope;
 pub mod server;
+#[cfg(unix)]
+mod stale_socket;
 mod stream_bridge;
 mod switch_journal;
 mod switch_journal_archive;
@@ -53,6 +55,8 @@ pub use protocol::{
     ModelsListResponse, ProtocolError, ProtocolVersion, RequestId, StreamChunk, WarmupRequest,
     WarmupResponse,
 };
+#[cfg(unix)]
+pub use stale_socket::reclaim_stale_socket;
 pub use stream_bridge::IpcStreamBridge;
 pub use switch_journal_archive::{archive_switch_journal, SwitchJournalArchive};
 // Re-export MetricsSnapshot for IPC consumers

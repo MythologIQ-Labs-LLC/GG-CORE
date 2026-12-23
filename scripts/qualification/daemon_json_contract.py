@@ -43,21 +43,28 @@ def version_has_feature(version, commit, feature):
             and feature in features)
 
 
+def model_identity(model):
+    """The id a client addresses. `name` is only the file stem since #291, and
+    two models may share one (`model.onnx`); older daemons report `name` alone."""
+    model_id = model.get("model_id")
+    return model.get("name") if model_id is None else model_id
+
+
 def model_entries(payload):
     """Validate the whole model list, not just a convenient matching entry."""
     models = payload.get("models") if isinstance(payload, dict) else None
     if not isinstance(models, list):
         return None
-    names = set()
+    identities = set()
     for model in models:
         if not isinstance(model, dict):
             return None
-        name, state = model.get("name"), model.get("state")
-        if not isinstance(name, str) or not name or not isinstance(state, str) or not state:
+        texts = (model.get("name"), model_identity(model), model.get("state"))
+        if not all(isinstance(text, str) and text for text in texts):
             return None
-        if name in names:
+        if model_identity(model) in identities:
             return None
-        names.add(name)
+        identities.add(model_identity(model))
     return models
 
 
@@ -68,7 +75,7 @@ def healthy(payload):
 def ready_model(payload, model_id):
     models = model_entries(payload)
     return models is not None and any(
-        model["name"] == model_id and model["state"] == "ready"
+        model_identity(model) == model_id and model["state"] == "ready"
         for model in models
     )
 
@@ -76,7 +83,7 @@ def ready_model(payload, model_id):
 def absent_model(payload, model_id):
     """Refuse malformed registries; confirm the exact ID is absent in ALL states."""
     models = model_entries(payload)
-    return models is not None and all(model["name"] != model_id for model in models)
+    return models is not None and all(model_identity(model) != model_id for model in models)
 
 
 def main(argv=None):

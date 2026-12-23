@@ -1,7 +1,8 @@
 # Offline install, upgrade, rollback and recovery
 
 **Status: source tooling. Neither installation path is qualified yet.**
-The scripts in [`scripts/packaging/`](../../scripts/packaging/) and their
+A practice run of the Linux path is recorded in [Practice run](#practice-run-2026-12-22);
+it used a synthetic model and is not qualification. The scripts in [`scripts/packaging/`](../../scripts/packaging/) and their
 tests (`test_packaging.py`) are written but have **not** been run against an
 installed release on a clean Windows or Linux host. Treat every step below
 as a procedure to qualify, not as a supported installer, until a release
@@ -139,10 +140,9 @@ the Job Object does not provide.
 `templates/gg-core.service.in` runs `current/gg-core-cli serve` as the
 service user with `WorkingDirectory=<data-dir>` (the daemon base path) and
 the socket at `/run/gg-core/GG-CORE.sock` (`RuntimeDirectory`, mode `0700`).
-It sets `KillSignal=SIGINT`. On Unix the daemon starts its graceful stop on
-SIGINT and on SIGTERM; the unit keeps SIGINT because that is the signal
-validated live under the seccomp filter, and the SIGTERM path has unit tests
-only. Hardening: `NoNewPrivileges`, an empty capability
+It sets `KillSignal=SIGINT`. On Unix the daemon drains on SIGINT and on
+SIGTERM; both were observed live under the seccomp filter on 2026-12-22 with
+a synthetic model (see "Practice run"). Hardening: `NoNewPrivileges`, an empty capability
 set, `PrivateNetwork`, `IPAddressDeny=any`, `RestrictAddressFamilies=AF_UNIX`,
 `ProtectSystem=strict` with only `state/` writable, `ProtectHome`,
 `PrivateTmp`, `PrivateDevices`, kernel/cgroup/clock/hostname protection,
@@ -214,3 +214,29 @@ then remove `/etc/systemd/system/gg-core.service` and run
 holds operator-owned models and the switch journal history. Archive or
 delete it deliberately, never as part of a rollback. Remove the environment
 file containing `CORE_AUTH_TOKEN` and rotate the token in the consuming host.
+
+## Practice run (2026-12-22)
+
+Ubuntu 24.04 x86_64, systemd 255 in a private namespace with no network, on a
+throwaway copy of the host. Packages were built with `--label release` from
+trial merge `3c04edcd` (`c09224da` plus `f4c6cc2e`), and a second one from the
+same source with only the version string changed to `1.0.0-rc.1`. The model was
+a synthetic random-weight GGUF. This exercises the procedure; it is not an
+installed release, a real model or an independent acceptance.
+
+| Step | Result |
+| --- | --- |
+| Two builds with the same inputs | Byte-identical archives |
+| Wrong manifest pin; `--start` without a token | Refused; nothing installed, service not started |
+| `systemd-analyze verify` on the installed unit | No findings |
+| Start, load, infer, wrong token | Serves as the service user with no capabilities, seccomp mode 2 and its own network namespace; wrong token refused |
+| `systemctl stop`, and SIGTERM, with a request in flight | The request completed, then the daemon exited 0 |
+| Upgrade, reinstall, rollback | `current`/`previous` switch as documented; switch status persists across both |
+| Rollback to an altered version | Refused; `current` unchanged |
+| Journal archive while running, then stopped | Refused, then archived; old operation IDs are released |
+| `SIGKILL` | systemd restarted the service and it served again |
+| Install under `umask 077` | **Failed before the fix in this change:** reported success, but the service user could not run the binary (`203/EXEC`) |
+
+Two packages that carry the same version cannot be installed side by side, so
+an upgrade from the published `0.10.0-rc.1` needs the candidate's version
+string to change first (gate M0.3).

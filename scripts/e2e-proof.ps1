@@ -87,13 +87,16 @@ if ($null -eq $modelResponse -or $null -eq $modelResponse.models -or
     $modelResponse.models -isnot [System.Array]) {
     Fail "daemon model-list response lacks a models array"
 }
-# The wire contract uses ModelInfo.name and ModelInfo.state. A substring
-# match can falsely accept another model whose name merely contains the ID.
+# Clients address ModelInfo.model_id; name is the file stem, and older daemons
+# report name alone. A substring match can falsely accept another model whose
+# name merely contains the ID.
 $readyModels = @($modelResponse.models | Where-Object {
-    $_.name -ceq $ModelId -and $_.state -ceq "ready"
+    $hasId = $_.PSObject.Properties['model_id'] -and $null -ne $_.model_id
+    $identity = if ($hasId) { $_.model_id } else { $_.name }
+    $identity -ceq $ModelId -and $_.state -ceq "ready"
 })
 if ($readyModels.Count -eq 0) {
-    Fail "model '$ModelId' not listed with exact name and ready state"
+    Fail "model '$ModelId' not listed with exact id and ready state"
 }
 Write-Output "INFO: Daemon responds and lists exact ready model; artifact custody remains unverified."
 

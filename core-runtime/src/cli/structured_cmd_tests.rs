@@ -113,3 +113,43 @@ fn only_canonical_budget_refusal_is_rendered_as_token_limit() {
         assert!(!message.contains(reason));
     }
 }
+
+fn names(values: &[&str]) -> Vec<String> {
+    values.iter().map(|v| v.to_string()).collect()
+}
+
+#[test]
+fn features_are_negotiated_by_exact_name_before_any_request() {
+    let both = names(&[STRUCTURED_INFERENCE_FEATURE, TOOL_INTENT_FEATURE]);
+    assert!(require_features(&both, None).is_ok());
+    assert!(require_features(&both, Some(TOOL_INTENT_FEATURE)).is_ok());
+    let schema_only = names(&[STRUCTURED_INFERENCE_FEATURE]);
+    assert!(require_features(&schema_only, None).is_ok());
+    assert!(require_features(&schema_only, Some(TOOL_INTENT_FEATURE)).is_err());
+    for absent in [
+        names(&[]),
+        names(&[TOOL_INTENT_FEATURE]),
+        names(&["typed_inference_v1"]),
+        names(&["structured_inference_v10"]),
+        names(&["Structured_Inference_V1"]),
+        names(&[" structured_inference_v1"]),
+    ] {
+        assert!(require_features(&absent, None).is_err(), "{absent:?}");
+        assert!(require_features(&absent, Some(TOOL_INTENT_FEATURE)).is_err());
+    }
+}
+
+#[test]
+fn error_and_malformed_frames_are_refused_without_daemon_text() {
+    let contract = StructuredContract::compile(SCHEMA).unwrap();
+    let frame = IpcMessage::Error {
+        code: 401,
+        message: "secret-daemon-text".into(),
+    };
+    let bytes = encode_message(&frame).unwrap();
+    let error = decode_reply(&bytes, RequestId(1), 8, &contract).unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains("401"), "{message}");
+    assert!(!message.contains("secret-daemon-text"), "{message}");
+    assert!(decode_reply(b"not a frame", RequestId(1), 8, &contract).is_err());
+}

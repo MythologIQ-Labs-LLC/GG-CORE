@@ -145,6 +145,7 @@ async fn run_serve(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    runtime_init::reclaim_stale_socket();
     // RC hardening (SECURITY.md Known Gap 1): apply the process sandbox after
     // preload (model files are mmapped already) and before the IPC server
     // starts. A requested sandbox that cannot apply aborts startup.

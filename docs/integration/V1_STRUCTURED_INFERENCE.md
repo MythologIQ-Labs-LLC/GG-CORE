@@ -2,7 +2,12 @@
 
 GG-CORE can constrain GGUF generation to a restricted JSON Schema and return only a complete, validated document. It can also return a data-only tool proposal chosen from a host-supplied manifest. This page describes the contract as implemented in source.
 
-**Status.** The candidate (`ea65f32`) compiled natively with `clippy -D warnings` and passed the library tests. The review fixes described here are written but have not yet been compiled or run. Grammar-constrained generation through the IPC and CLI path has not been qualified against a real model, and nothing here is a frozen public support commitment.
+**Status (2026-12-22).** Implemented and integrated; not release-qualified. Recorded on #315:
+
+- Hosted Windows installed package at `28ef4147`: the 12-cell CLI gate passed on Qwen2.5-0.5B and SmolLM2-360M (24/24), with wire cancellation, deadline, adversarial and paired constrained/unconstrained observations. That run predates the token-limit refusal reason and the stricter refusal checker described in [STRUCTURED_CLI_GATE.md](STRUCTURED_CLI_GATE.md), so it does not qualify the current source or its negative cells.
+- Linux development host at `467ced45`: 59 structured library tests passed with the real Qwen fixture (`GG_CORE_REQUIRE_REAL_MODEL=1`). This is in-tree evidence, not an installed package.
+
+No installed run exists for the current source, for TinyLlama, or on Ubuntu or macOS. Nothing here is a frozen public support commitment.
 
 ## Schema contract
 
@@ -107,7 +112,8 @@ A completed proposal is a suggestion only. It is not authorization, not an invoc
 
 ## Outstanding
 
-- A native compile and test run of these fixes, including the real-model grammar tests in `engine/gguf/execute_structured_tests.rs`.
-- Qualification of constrained generation through IPC and the CLI against a real model, with measured peak native memory and cancellation latency.
+- A fresh locked build of the current source and an installed 12-cell gate run with the corrected checker, including the `TokenLimit` cell and the request that follows it.
+- Installed evidence for each cell of the approved matrix in #160 (three GGUF families on Windows, Ubuntu and macOS), and independent acceptance.
+- Measured peak native memory and active-native cancellation latency. The 64 MiB scratch allowance is not a measured bound.
 - Known quality limits: repetition penalty also applies to JSON punctuation, and field order is alphabetical.
-- Chat-template integration and the C and Python SDKs.
+- The structured CLI sends the prompt as raw text. Chat-template rendering is the host's responsibility on this path; there are no C or Python bindings for structured requests.

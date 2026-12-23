@@ -20,7 +20,7 @@ EnvironmentFile=@ENV_FILE@
 Environment=GG_CORE_SOCKET_PATH=/run/gg-core/GG-CORE.sock
 # `current` is resolved at each start, so rollback + restart switches binary.
 ExecStart=@INSTALL_ROOT@/current/gg-core-cli serve
-# Graceful shutdown is SIGINT on Unix (SIGTERM is not a graceful stop).
+# The daemon drains on SIGINT and on SIGTERM; the unit keeps SIGINT.
 KillSignal=SIGINT
 TimeoutStopSec=45
 Restart=on-failure

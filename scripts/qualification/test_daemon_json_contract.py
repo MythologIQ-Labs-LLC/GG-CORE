@@ -87,6 +87,22 @@ class DaemonJsonContract(unittest.TestCase):
                     0 if expected else 1,
                 )
 
+    def test_model_id_decides_identity_and_name_is_only_the_file_stem(self):
+        """The list `gg-core-cli models list --json` prints for --model-id qwen."""
+        entry = {"model_id": "qwen", "name": "qwen2.5-0.5b-instruct-q4_k_m", "state": "ready"}
+        self.assertTrue(ready_model({"models": [entry]}, "qwen"))
+        self.assertFalse(ready_model({"models": [entry]}, entry["name"]))
+        # A model registered as "fake" from rc-fake.gguf is present, not absent.
+        fake = {"model_id": "fake", "name": "rc-fake", "state": "ready"}
+        self.assertFalse(absent_model({"models": [fake]}, "fake"))
+        self.assertTrue(absent_model({"models": [dict(fake, model_id="x", name="fake")]}, "fake"))
+        # Two ONNX models share the stem of model.onnx; two equal ids are malformed.
+        twins = [dict(entry, model_id=i, name="model") for i in ("a", "b")]
+        self.assertTrue(ready_model({"models": twins}, "b"))
+        self.assertFalse(ready_model({"models": [entry, dict(entry, name="other")]}, "qwen"))
+        for bad in ("", 7):
+            self.assertFalse(ready_model({"models": [dict(entry, model_id=bad)]}, "qwen"))
+
     def test_mixed_valid_and_malformed_registry_fails_closed(self):
         cases = [
             {"models": [{"name": "qwen", "state": "ready"}, {"name": 42, "state": "ready"}]},
