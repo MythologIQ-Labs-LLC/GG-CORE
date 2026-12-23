@@ -2,6 +2,11 @@
 //!
 //! The host can detect CPU architecture and available execution threads, but
 //! Cargo features and installed GPU drivers do NOT prove a serving accelerator.
+//! CUDA availability is therefore not a constant: it is read from the
+//! `accelerator_availability` cache, which a daemon fills at most once at
+//! boot and only when GPU offload is configured. Everywhere else (in-process
+//! callers, CPU-configured daemons, builds without the CUDA path) it stays
+//! `unknown`. This module never probes.
 //! Unreserved memory is deliberately unknown until an owner of the real
 //! admission/reservation accounting provides a trustworthy snapshot.
 //!
@@ -42,16 +47,19 @@ pub struct HardwareProfile {
 impl HardwareProfile {
     /// Capture only facts available through standard-library local probes.
     ///
-    /// GPU presence, accelerator memory and allocatable host memory remain
-    /// unknown, even in CUDA/Metal-enabled builds.
+    /// Accelerator memory and allocatable host memory remain unknown, even in
+    /// CUDA/Metal-enabled builds. GPU presence is only read from the
+    /// boot-time `accelerator_availability` cache (unknown when unwarmed);
+    /// this function never probes a device.
     pub fn detect_local() -> Self {
+        let accelerators = super::accelerator_availability::cached();
         Self {
             schema_version: HARDWARE_PROFILE_SCHEMA_VERSION,
             cpu_architecture: std::env::consts::ARCH.to_string(),
             available_cpu_threads: std::thread::available_parallelism().ok().map(|n| n.get()),
             cpu: TargetAvailability::VerifiedAvailable,
-            cuda: TargetAvailability::Unknown,
-            metal: TargetAvailability::Unknown,
+            cuda: accelerators.cuda,
+            metal: accelerators.metal,
             unreserved_ram_bytes: None,
             unreserved_vram_bytes: None,
         }

@@ -9,11 +9,16 @@
 //! version and digests of loaded native inference/accelerator modules
 //! (`environment_identity_gpu.rs`), the daemon sandbox mode, and a digest
 //! of the effective resource config. Not covered: GPU device inventory and
-//! VRAM (the accelerator probe initializes drivers and must not run at
-//! boot), the CUDA driver version when no `cuda` feature is compiled and the
+//! VRAM, the CUDA driver version when no `cuda` feature is compiled and the
 //! driver is not already loaded (`not-loaded`), native modules loaded after
-//! boot (for example a driver llama.cpp opens at first model load), and
-//! macOS module digests. Computed once at daemon boot, before the syscall
+//! boot (for example a driver llama.cpp opens at first model load on a
+//! daemon that was not GPU-configured at boot), and macOS module digests.
+//! The accelerator availability probe (`accelerator_availability.rs`) runs
+//! at most once at daemon boot, only when GPU offload is configured, before
+//! this identity is recorded; never on a request, and in-process callers
+//! stay unknown. A layers>0 daemon without a preloaded model therefore now
+//! records the loaded CUDA driver here.
+//! Computed once at daemon boot, before the syscall
 //! filter (`uname`, `RtlGetVersion`, CPUID, `/proc/self/maps`, module file
 //! reads), and cached; request paths only read the cache. The selection trace emits only the digest, never these fields
 //! (it must not disclose the CPU architecture).

@@ -1,22 +1,15 @@
 //! Restrict native inference placement to compiled local GPU registries.
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::model::params::{LlamaModelParams, LlamaSplitMode};
-use llama_cpp_2::{
-    list_llama_ggml_backend_devices, max_devices, LlamaBackendDevice, LlamaBackendDeviceType,
-};
+use llama_cpp_2::{list_llama_ggml_backend_devices, max_devices, LlamaBackendDevice};
+// Test fixtures reach this through `use super::*`.
+#[cfg(test)]
+use llama_cpp_2::LlamaBackendDeviceType;
 
+use super::super::device_eligibility::eligible;
 use super::super::offload_moe_policy::MOE_EXPERT_TENSOR_PATTERN;
 use super::super::MoeExpertPlacement;
 use crate::engine::InferenceError;
-
-fn eligible(device: &LlamaBackendDevice, cuda: bool, metal: bool) -> bool {
-    matches!(
-        device.device_type,
-        LlamaBackendDeviceType::Gpu | LlamaBackendDeviceType::IntegratedGpu
-    ) && ((cuda && device.backend.eq_ignore_ascii_case("CUDA"))
-        // ggml registry names: GGML_CUDA_NAME "CUDA", GGML_METAL_NAME "MTL".
-        || (metal && device.backend.eq_ignore_ascii_case("MTL")))
-}
 
 fn local_devices(
     devices: Vec<LlamaBackendDevice>,

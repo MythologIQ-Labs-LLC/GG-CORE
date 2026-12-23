@@ -2,8 +2,10 @@
 //!
 //! Enumeration describes devices registered with llama.cpp in this process.
 //! It is not a model-placement receipt, physical device identity, driver
-//! attestation, proof of inference, or available admission budget. Do not
-//! call this automatically during daemon startup or selection requests.
+//! attestation, proof of inference, or available admission budget. Never
+//! call this on a selection or any other request. The only automatic caller
+//! is `accelerator_availability`: at most once at daemon boot, only when GPU
+//! offload is configured, before the environment identity is recorded.
 
 use serde::Serialize;
 

@@ -2,6 +2,7 @@
 //!
 //! Handles model loading, registry tracking, manifest parsing, and hot-swap operations.
 
+pub mod accelerator_availability;
 pub mod accelerator_observation;
 pub(crate) mod adaptive_controller;
 pub(crate) mod adaptive_executor;

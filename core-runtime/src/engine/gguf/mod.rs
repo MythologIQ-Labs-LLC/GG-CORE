@@ -14,6 +14,8 @@ pub(crate) mod context_pool;
 pub(crate) mod context_refill;
 mod detokenize;
 #[cfg(feature = "gguf")]
+pub(crate) mod device_eligibility;
+#[cfg(feature = "gguf")]
 mod execute;
 #[cfg(feature = "gguf")]
 mod execute_structured;
