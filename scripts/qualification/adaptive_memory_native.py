@@ -189,6 +189,8 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
     tiers = an.stage(run, low, high)
     receipts = {t["id"]: m.measure(exe, run, out, t, an.TOTAL) for t in tiers}
+    if any(r.get("private_bytes_after_load") is None for r in receipts.values()):
+        raise SystemExit("measurement failed: no memory sample after a tier loaded")
     an.write_policy(run, tiers, receipts)
     report = {"exe": exe, "exe_sha256": an.sha256_file(exe), "n_gpu_layers": layers, "tiers": tiers,
               "classification": "DEV-RUN", "scenarios": {}}

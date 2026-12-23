@@ -85,10 +85,15 @@ def measure(exe, run_dir, out_dir, tier, total_bytes):
                             "tokens": r["tokens"], "daemon_cpu_ms": r["daemon_cpu_ms"]})
     prints = [infer(d, tier["id"], tier["template"], FINGERPRINT, 48) for _ in range(3)]
     stop = d.stop()
-    return summarise(tier, load_ms, trace, results, prints, stop, out_dir)
+    return summarise(tier, load_ms, trace, results, prints, stop, out_dir, d.started * 1000 + load_ms)
 
 
-def summarise(tier, load_ms, trace, results, prints, stop, out_dir):
+def private_after(samples, loaded_at_ms):
+    """Private bytes at the first sample taken once the tier had loaded, however long the load took."""
+    return next((s["private_bytes"] for s in samples if s["t_ms"] >= loaded_at_ms), None)
+
+
+def summarise(tier, load_ms, trace, results, prints, stop, out_dir, loaded_at_ms):
     latencies = sorted(r["ms"] for r in results if r["ok"])
     first = results[: len(QUESTIONS)]
     samples = [json.loads(l) for l in (Path(out_dir) / f"memory-measure-{tier['id']}.jsonl").read_text().splitlines() if l.strip()]
@@ -105,7 +110,7 @@ def summarise(tier, load_ms, trace, results, prints, stop, out_dir):
         "median_inference_ms": statistics.median(latencies) if latencies else None,
         "fingerprint": prints[0]["output"], "fingerprint_stable": len({p["output"] for p in prints}) == 1,
         "private_bytes_peak": max(private) if private else None,
-        "private_bytes_after_load": private[min(len(private) - 1, 8)] if private else None,
+        "private_bytes_after_load": private_after(samples, loaded_at_ms),
         "job_limit_bytes": samples[-1]["job_limit_bytes"] if samples else None,
         "job_peak_bytes": samples[-1]["job_peak_bytes"] if samples else None,
         "stop": stop, "results": results,
