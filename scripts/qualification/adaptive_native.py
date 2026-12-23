@@ -110,11 +110,13 @@ def adaptive_run(exe, run, out, tiers, receipts, policy_path):
     env = dict(daemon_env("run", TOTAL, layers), GG_CORE_ADAPTIVE_POLICY=policy_path)
     d = Daemon(run, exe, env, "adaptive")
     d.start(tiers[0]["path"], "low", out)
+    poller = StatusPoller(d)
+    # Sampled from process start: the idle upshift can come before a sampler started after
+    # the load has its first reading, which leaves that switch without a "before" sample.
+    vram = gpu.start_vram(d.proc.pid, poller.halt, layers)
     R = {"load_ms": d.wait_loaded("low")}
     R["identity"] = d.json("models", "select", "--task", "text_generation")
-    poller = StatusPoller(d)
     poller.start()
-    vram = gpu.start_vram(d.proc.pid, poller.halt, layers)
     prints = {t["id"]: receipts[t["id"]]["fingerprint"] for t in tiers}
     up = poller.wait_for(lambda s: s.get("current_tier") == "high", 120)
     R["upshift"] = up
