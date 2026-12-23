@@ -12,6 +12,10 @@ either template, so role names, whitespace, the system form and default system
 text are not compared, and a marker built by string concatenation is not seen.
 It cannot tell ``qwen2.5`` from ``chatml``, or ``qwen4`` from ``qwen4-nothink``
 or any other ChatML template that mentions ``<think>``.
+
+``zephyr`` writes a literal ``</s>`` after every turn, so for that ID the model's
+own template must also close turns with its end-of-sequence token and the GGUF's
+end-of-sequence token text must be exactly ``</s>``.
 """
 import os
 import re
@@ -27,8 +31,13 @@ MARKERS = {
     "qwen2.5": CHATML, "chatml": CHATML, "qwen4": CHATML + ("<think>",),
     "qwen4-nothink": CHATML + ("<think>",), "phi3": ("<|user|>", "<|assistant|>", "<|end|>"),
     "llama3": ("<|start_header_id|>", "<|end_header_id|>", "<|eot_id|>"),
-    "gemma": ("<start_of_turn>", "<end_of_turn>"),
+    "gemma": ("<start_of_turn>", "<end_of_turn>"), "zephyr": ("<|user|>", "<|assistant|>"),
 }
+# Turn closers an ID needs one of; never foreign to that ID.
+CLOSERS = {"zephyr": ("eos_token", "</s>")}
+# The end-of-sequence token text an ID writes literally.
+EOS_TEXT = {"zephyr": "</s>"}
+EOS_ID, TOKENS = "tokenizer.ggml.eos_token_id", "tokenizer.ggml.tokens"
 # Markers of families the CLI has no template for.
 UNSUPPORTED = ("<|im_sep|>", "[INST]", "</s>")
 
@@ -37,12 +46,13 @@ def foreign(template_id):
     """Every marker that belongs to another family and not to ``template_id``."""
     own = MARKERS[template_id]
     other = {marker for markers in MARKERS.values() for marker in markers}
-    return sorted((other | set(UNSUPPORTED)) - set(own))
+    return sorted((other | set(UNSUPPORTED)) - set(own) - set(CLOSERS.get(template_id, ())))
 
 
 JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.S)
 SCALAR = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
-STRING, ARRAY, MAX_STRING, MAX_KEYS, MAX_STRINGS = 8, 9, 1 << 24, 1 << 16, 1 << 22
+UINT32, STRING, ARRAY, MAX_STRING, MAX_KEYS, MAX_STRINGS = 4, 8, 9, 1 << 24, 1 << 16, 1 << 22
+KINDS = {KEY: STRING, EOS_ID: UINT32, TOKENS: ARRAY}
 
 
 def _take(data, size):
@@ -85,24 +95,48 @@ def _skip(data, kind, size):
         raise JourneyError("gguf-unknown-type")
 
 
-def embedded_template(path):
-    """The GGUF's own chat template text, or ``None`` when it carries none."""
-    size = os.path.getsize(path)
+def _value(data, kind):
+    if kind == STRING:
+        return _string(data).decode("utf-8", "replace")
+    if kind == UINT32:
+        return struct.unpack("<I", _take(data, 4))[0]
+    inner, count = struct.unpack("<IQ", _take(data, 12))
+    if inner != STRING or count > MAX_STRINGS:
+        raise JourneyError("gguf-template-type")
+    return [_string(data) for _ in range(count)]
+
+
+def metadata(path, wanted):
+    """The values of the ``wanted`` keys the GGUF carries; a repeated key fails."""
+    size, found = os.path.getsize(path), {}
     with open(path, "rb") as data:
         magic, version, _tensors, keys = struct.unpack("<4sIQQ", _take(data, 24))
         if magic != b"GGUF" or version not in (2, 3) or keys > MAX_KEYS:
             raise JourneyError("gguf-header")
-        found = []
         for _ in range(keys):
-            key = _string(data)
+            key = _string(data).decode("utf-8", "replace")
             kind = struct.unpack("<I", _take(data, 4))[0]
-            if key.decode("utf-8", "replace") != KEY:
+            if key not in wanted:
                 _skip(data, kind, size)
-            elif kind != STRING or found:
+            elif kind != KINDS[key] or key in found:
                 raise JourneyError("gguf-template-type")
             else:
-                found.append(_string(data).decode("utf-8", "replace"))
-    return found[0] if found else None
+                found[key] = _value(data, kind)
+    return found
+
+
+def embedded_template(path):
+    """The GGUF's own chat template text, or ``None`` when it carries none."""
+    return metadata(path, (KEY,)).get(KEY)
+
+
+def eos_text(path):
+    """The text of the GGUF's end-of-sequence token."""
+    found = metadata(path, (EOS_ID, TOKENS))
+    tokens, index = found.get(TOKENS), found.get(EOS_ID)
+    if tokens is None or index is None or index >= len(tokens):
+        raise JourneyError("gguf-eos-unknown")
+    return tokens[index].decode("utf-8", "replace")
 
 
 def require_marker_family(path, template_id):
@@ -113,9 +147,13 @@ def require_marker_family(path, template_id):
     if embedded is None:
         raise JourneyError("chat-template-not-embedded")
     active = JINJA_COMMENT.sub("", embedded)
+    closers = CLOSERS.get(template_id)
     if (not all(marker in active for marker in MARKERS[template_id])
-            or any(marker in active for marker in foreign(template_id))):
+            or any(marker in active for marker in foreign(template_id))
+            or (closers and not any(closer in active for closer in closers))):
         raise JourneyError("chat-template-mismatch")
+    if template_id in EOS_TEXT and eos_text(path) != EOS_TEXT[template_id]:
+        raise JourneyError("chat-template-eos-mismatch")
 
 
 def chat_template(journey):

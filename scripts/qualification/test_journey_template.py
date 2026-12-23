@@ -13,6 +13,8 @@ import journey_template as template
 
 CHATML = "{% for m in messages %}<|im_start|>{{ m.role }}\n{{ m.content }}<|im_end|>\n{% endfor %}"
 ZEPHYR = "{% for m in messages %}<|user|>\n{{ m.content }}</s>\n{% endfor %}"
+TINYLLAMA = ("{% for m in messages %}{{ '<|' + m.role + '|>' }}{% if m.role == 'user' %}"
+             "{{ '<|user|>\n' + m.content + eos_token }}{% endif %}{% endfor %}{{ '<|assistant|>' }}")
 
 
 def text(value):
@@ -80,6 +82,36 @@ class Embedded(unittest.TestCase):
         template.require_marker_family(self.model(llama3), "llama3")
         template.require_marker_family(self.model(gemma), "gemma")
 
+    def zephyr_model(self, chat, tokens=("<s>", "</s>"), eos=1):
+        vocab = struct.pack("<IIQ", 9, 8, len(tokens)) + b"".join(text(t) for t in tokens)
+        pairs = [("tokenizer.ggml.tokens", vocab), (template.KEY, string(chat))]
+        if eos is not None:
+            pairs.append((template.EOS_ID, struct.pack("<II", 4, eos)))
+        return self.write(gguf(SCALARS + pairs))
+
+    def test_zephyr_needs_its_markers_a_closer_and_the_sequence_token(self):
+        template.require_marker_family(self.zephyr_model(TINYLLAMA), "zephyr")
+        template.require_marker_family(self.zephyr_model(ZEPHYR + "<|assistant|>"), "zephyr")
+        phi3 = "<|user|>\n{{ m.content }}<|end|>\n<|assistant|>\n{{ eos_token }}"
+        mistral = "[INST] {{ m.content }} [/INST]<|user|><|assistant|>{{ eos_token }}"
+        for chat in (phi3, mistral, "<|user|>\n{{ m.content }}\n<|assistant|>\n", CHATML):
+            with self.assertRaisesRegex(cli.JourneyError, "chat-template-mismatch"):
+                template.require_marker_family(self.zephyr_model(chat), "zephyr")
+        for other in ("phi3", "chatml", "llama3", "gemma"):
+            with self.assertRaisesRegex(cli.JourneyError, "chat-template-mismatch"):
+                template.require_marker_family(self.zephyr_model(TINYLLAMA), other)
+
+    def test_zephyr_refuses_a_model_whose_sequence_token_is_not_the_one_written(self):
+        other = self.zephyr_model(TINYLLAMA, tokens=("<s>", "<|endoftext|>"))
+        with self.assertRaisesRegex(cli.JourneyError, "chat-template-eos-mismatch"):
+            template.require_marker_family(other, "zephyr")
+        for path in (self.zephyr_model(TINYLLAMA, eos=None), self.zephyr_model(TINYLLAMA, eos=2)):
+            with self.assertRaisesRegex(cli.JourneyError, "gguf-eos-unknown"):
+                template.require_marker_family(path, "zephyr")
+        wrong_kind = gguf([(template.KEY, string(TINYLLAMA)), (template.EOS_ID, string("1"))])
+        with self.assertRaisesRegex(cli.JourneyError, "gguf-template-type"):
+            template.require_marker_family(self.write(wrong_kind), "zephyr")
+
     def test_duplicate_template_keys_fail(self):
         twice = gguf([(template.KEY, string(CHATML)), (template.KEY, string(ZEPHYR))])
         with self.assertRaisesRegex(cli.JourneyError, "gguf-template-type"):
@@ -88,7 +120,7 @@ class Embedded(unittest.TestCase):
     def test_every_cli_template_id_has_markers(self):
         source = Path(__file__).resolve().parents[2] / "core-runtime/src/chat_template.rs"
         ids = set(re.findall(r'"([^"]+)" => Ok\(Self::', source.read_text(encoding="utf-8")))
-        self.assertGreaterEqual(len(ids), 7)
+        self.assertGreaterEqual(len(ids), 8)
         self.assertEqual(ids, set(template.MARKERS))
 
     def test_non_string_template_id_is_a_coded_failure(self):

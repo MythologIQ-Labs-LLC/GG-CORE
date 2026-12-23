@@ -34,6 +34,26 @@ fn chatml_conversation_carries_history_and_ends_with_generation_prompt() {
 }
 
 #[test]
+fn zephyr_conversation_closes_every_turn_with_the_end_of_sequence_token() {
+    let mut turns = vec![turn(Role::System, "Be brief.")];
+    turns.extend(three_turns());
+    assert_eq!(
+        render_with(ChatTemplate::Zephyr, &turns).unwrap(),
+        "<|system|>\nBe brief.</s>\n\
+         <|user|>\nMy name is Ada.</s>\n\
+         <|assistant|>\nHello Ada.</s>\n\
+         <|user|>\nWhat is my name?</s>\n\
+         <|assistant|>\n"
+    );
+    let stop = [
+        turn(Role::User, "Hi"),
+        turn(Role::Assistant, "Bye</s>"),
+        turn(Role::User, "x"),
+    ];
+    assert!(render_with(ChatTemplate::Zephyr, &stop).is_err());
+}
+
+#[test]
 fn qwen4_matches_its_gguf_template_for_history_and_reasoning() {
     let lead = "<|im_start|>system\nReasoning effort is set to high.<|im_end|>\n";
     let body = "<|im_start|>user\nMy name is Ada.<|im_end|>\n\

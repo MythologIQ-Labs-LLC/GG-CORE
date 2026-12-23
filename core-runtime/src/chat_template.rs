@@ -33,6 +33,9 @@ pub enum ChatTemplate {
     Qwen4,
     /// Qwen4 with reasoning off (effort "off"): the reply is the answer.
     Qwen4NoThink,
+    /// Zephyr-style chat whose turns end with the `</s>` end-of-sequence
+    /// token (for example TinyLlama 1.1B Chat and Zephyr 7B).
+    Zephyr,
 }
 
 /// Control-token syntax refused inside chat content for every template.
@@ -62,6 +65,16 @@ const CHATML: Markup = Markup {
     assistant: "<|im_start|>assistant\n",
     reserved: &[],
 };
+/// Zephyr closes every turn with the end-of-sequence token, so `</s>` and
+/// `<s>` in content would become real control tokens.
+const ZEPHYR: Markup = Markup {
+    lead: "",
+    system: Some(("<|system|>\n", "</s>\n")),
+    user: ("<|user|>\n", "</s>\n"),
+    history: "<|assistant|>\n",
+    assistant: "<|assistant|>\n",
+    reserved: &["</s>", "<s>"],
+};
 /// Qwen4's own template always opens with the reasoning-effort system
 /// block and renders earlier assistant turns with an empty think span.
 const fn qwen4(lead: &'static str, assistant: &'static str) -> Markup {
@@ -85,8 +98,9 @@ impl ChatTemplate {
             "gemma" => Ok(Self::Gemma),
             "qwen4" => Ok(Self::Qwen4),
             "qwen4-nothink" => Ok(Self::Qwen4NoThink),
+            "zephyr" => Ok(Self::Zephyr),
             _ => Err("unsupported chat template; supported values: \
-                      qwen2.5, chatml, phi3, llama3, gemma, qwen4, qwen4-nothink"),
+                      qwen2.5, chatml, phi3, llama3, gemma, qwen4, qwen4-nothink, zephyr"),
         }
     }
 
@@ -103,6 +117,7 @@ impl ChatTemplate {
                 reserved: &[],
             }),
             Self::Llama3 => Some(llama3()),
+            Self::Zephyr => Some(ZEPHYR),
             Self::Gemma => Some(Markup {
                 lead: "",
                 system: None,
