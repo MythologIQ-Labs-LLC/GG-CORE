@@ -237,6 +237,6 @@ installed release, a real model or an independent acceptance.
 | `SIGKILL` | systemd restarted the service and it served again |
 | Install under `umask 077` | **Failed before the fix in this change:** reported success, but the service user could not run the binary (`203/EXEC`) |
 
-Two packages that carry the same version cannot be installed side by side, so
-an upgrade from the published `0.10.0-rc.1` needs the candidate's version
-string to change first (gate M0.3).
+Two packages that carry the same version cannot be installed side by side. The
+candidate line has carried `1.0.0-rc.1` since `5c658ea6` (gate M0.3), so it can
+be installed beside the published `0.10.0-rc.1`; that upgrade was not run.
