@@ -180,25 +180,29 @@ Stop: any gate not PASS; any reviewer NO-GO. No partial release. Rollback: sourc
 
 Gates M1.4–M1.7 and M2.6 have no numbered blocker. They come from finish list items F3 and F4 and from D1, and are marked so in their tables.
 
-## Open owner decisions
+## Owner decisions
 
-OD-1 is decided and OD-4 is partly decided; every other row is open. "Recommended" is a draft suggestion only.
+All rows decided. Recorded on the #161 convergence record (2026-12-22 and 2026-12-23). A decision passes no gate.
 
-| ID | Decision needed | Where it bites | Recommended disposition |
-| --- | --- | --- | --- |
-| OD-1 | Approve this page as the #155 milestone specification, and the R161 finish list as the GO/NO-GO contract | M0.1 | **Decided 2026-12-22: approved** |
-| OD-2 | CPU/GPU parity tolerance (#154) | M3.5 | Set after the matched runs, from their measured variance; REVIEW until then |
-| OD-3 | Numerical quality floors and performance budgets (left unchosen by #150 Q1 and #152 Q3) | M3.1, M3.5 | Claim functional support only; set a budget only where a claim is to be published |
-| OD-4 | Per-item disposition of the advanced paths and of #48, #51, #196 | M4.3, M4.4 | **Partly decided 2026-12-22:** ADR-008 accepted (#48 closed as decided, #51 as not planned); #196 rejected on the unrecoverable pinned source. The advanced paths still need a per-item disposition under D7 before M4 entry |
-| OD-5 | Who the independent security and consumer reviewers are | Rule 6, M7.2 | Name them before M1 so they can verify each milestone |
-| OD-6 | Exact version string for M0.3, and how many `v1.0.0-rc.N` candidates (#157 lists this as undecided) | M0.3, M7.4 | Bump once inside the M0.2 convergence so no evidence is taken on a source that changes only for version |
-| OD-7 | Whether M1–M6 internal evidence may be taken on unsigned development builds, labelled Development-qualified, with signing required only for M7 | M1.1 | Allow it; Q152 Q4 requires deliberate owner authorization for unsigned use, and M7.1 re-establishes everything on signed artifacts |
-| OD-8 | Duration and size of the M7.3 long-run, and repeat counts for switch cycles (S153 asks for "repeated" cycles without a number) | M3.2, M7.3 | Owner sets them; the existing endurance profile (250 requests, D1) is the only precedent |
-| OD-9 | #112 supported public surface and the four pending fix plans | M5 entry | Decide before M5 entry |
-| OD-10 | Containment required, or limitation accepted, on Windows and macOS (#161: resolve per claimed platform before full-RC qualification) | M6 entry | Decide before M6; no silent downgrade |
-| OD-11 | #50: accept GPU detection `unknown` for v1; whether GPU D6 under a CPU-keyed controller counts for reclamation only; context handoff | M3.1 | Decide before M3 entry |
-| OD-12 | #164: whether installed Kubernetes acceptance gates v1.0.0 or the chart ships as unqualified source; whether to authorize an image definition | M6.5 | MATRIX lists secured Kubernetes observability as required delivery, so gate it unless the owner rescopes |
-| OD-13 | #156 candidate model set for the fit runs | M3.4 | Decide before M3 entry |
-| OD-14 | #184 harness rules: definition of external host load; one pre-declared discarded warm-up cancel per invocation | M2 entry | Decide before M2 entry; neither changes a D2 limit |
+| ID | Decision |
+| --- | --- |
+| OD-1 | This page approved as the #155 milestone specification; the R161 finish list is the GO/NO-GO contract |
+| OD-2 | CPU/GPU parity tolerance is set after the matched runs, from their measured variance, for owner approval; M3.5 is REVIEW until then |
+| OD-3 | Functional support only; measurements are observations, not budgets |
+| OD-4 | ADR-008 accepted (#48 decided, #51 not planned); #196 rejected. Multi-GPU, flash attention, SIMD tokenizer, paged KV and prompt reuse, speculative decoding, encrypted loading, experimental scheduling, A/B and canary rollout ship experimental and unqualified, outside the v1 support promise |
+| OD-5 | Reviews by separate agent sessions, never described as an independent organization; the owner gives final acceptance per gate; no independent-assurance claim |
+| OD-6 | Version `1.0.0-rc.1`, bumped before further evidence; later candidates `rc.N` as needed |
+| OD-7 | M1 to M6 evidence may be taken on development builds, labelled development-qualified; M7 re-establishes everything on release-signed artifacts |
+| OD-8 | Long-run: 250 requests per generation fixture; 10 switch cycles per transition pair |
+| OD-9 | CLI, IPC, Rust, C and Python supported for existing functionality (structured generation: IPC and CLI only); the four #112 fix plans proceed, each audited |
+| OD-10 | Windows Job Object containment accepted as a documented limitation |
+| OD-11 | GPU detection is fixed before M3 entry. GPU D6 under the CPU-keyed controller counts for reclamation only, and context is not handed off across a switch; both are v1 limitations |
+| OD-12 | Installed Kubernetes acceptance gates v1.0.0, on a single-node cluster in the offline Linux VM with pinned images |
+| OD-13 | The #156 baseline uses the #160 matrix fixtures only |
+| OD-14 | One pre-declared warm-up cancel per invocation is discarded. A cell is valid only on an idle host: no build, download, VM or game, and other-process CPU under 10% on average. Invalid cells are kept and marked |
+| OD-15 | Zephyr chat template added to the CLI |
+| OD-16 | #315 closed on Windows evidence; Ubuntu structured run carried under M6.1 |
 
-OD-9 and OD-11 to OD-14 restate owner actions already listed on those issues' 2026-12-22 records.
+### macOS (owner decision, 2026-12-23)
+
+macOS is not supported in v1.0.0: no macOS qualification hardware is available. M6.2 is withdrawn, and the macOS cells of M5.1 and M6.6 are removed from the v1 gates. Hosted CI continues to build and unit-test macOS. Documentation must say macOS is built but not qualified. Rows above that still name macOS are superseded by this section.
