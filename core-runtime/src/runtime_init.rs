@@ -154,6 +154,17 @@ where
     }
 }
 
+/// Clear a socket left by a killed daemon. Call before the sandbox. Failure is
+/// only reported: `bind` still decides whether the path can be served.
+pub fn reclaim_stale_socket() {
+    #[cfg(unix)]
+    match gg_core::ipc::reclaim_stale_socket(&get_socket_path()) {
+        Ok(true) => eprintln!("Removed the stale IPC socket of a daemon that did not shut down"),
+        Ok(false) => {}
+        Err(e) => eprintln!("Stale IPC socket check failed: {e}"),
+    }
+}
+
 /// Run the IPC server with the given runtime.
 pub async fn run_ipc_server(runtime: Runtime) -> Result<(), Box<dyn std::error::Error>> {
     let socket_path = get_socket_path();
