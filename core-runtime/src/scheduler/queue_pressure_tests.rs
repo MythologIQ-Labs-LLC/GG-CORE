@@ -12,6 +12,7 @@ fn tier() -> AdaptiveTier {
         path: "models/tier.gguf".into(),
         sha256: "a".repeat(64),
         artifact_manifest: None,
+        vram_bytes: None,
     }
 }
 

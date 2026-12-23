@@ -23,6 +23,7 @@ fn rolled(kind: Option<LoadCause>) -> StepOutcome {
     StepOutcome::Attempted {
         to_tier: 1,
         outcome,
+        trigger: SwitchTrigger::QueueIdle,
     }
 }
 
@@ -35,6 +36,7 @@ fn failed(kind: Option<LoadCause>) -> StepOutcome {
     StepOutcome::Attempted {
         to_tier: 1,
         outcome,
+        trigger: SwitchTrigger::QueueIdle,
     }
 }
 
@@ -53,6 +55,7 @@ fn switched() -> StepOutcome {
     StepOutcome::Attempted {
         to_tier: 1,
         outcome,
+        trigger: SwitchTrigger::QueueIdle,
     }
 }
 
@@ -89,6 +92,7 @@ fn holds_preserve_and_later_attempts_replace_the_cause() {
     let step = StepOutcome::Attempted {
         to_tier: 1,
         outcome: refused,
+        trigger: SwitchTrigger::QueueIdle,
     };
     cell.record_step(&step, None, now);
     assert_eq!(cause(&cell), None, "a refusal has no target failure");

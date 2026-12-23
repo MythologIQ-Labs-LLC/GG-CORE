@@ -94,6 +94,11 @@ C9. **Razor.** `start_from_env` (38 lines) gets a helper for layer resolution, r
 C10. **Docs.** The amendment to the no-probe rule is also made in `accelerator_observation.rs`.
 C11. **Pre-emption.** When the low streak is active but the memory step down holds `NoMemoryGain`, evaluation falls through to the queue signals.
 
+Errata from the code review (2026-12-23):
+- C1: "when there is no step-up target" clears the **room** streak only. Clearing the low streak there would stop a memory step down from the top tier.
+- C2: with the VRAM gate off at zero layers and no `host_memory` block, no memory rule applies at all (no settle time, no backoff).
+- Device reads happen only on a tick where an idle step up can be decided, and at most once per second.
+
 Known and accepted: a gate that is looser than the load preflight costs one unload, failed load and rollback per window (growing backoff is a later design choice); with three or more tiers a second memory step down waits out the window.
 
 ## Not verified by this plan

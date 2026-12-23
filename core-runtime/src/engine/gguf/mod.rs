@@ -161,6 +161,16 @@ pub fn load_gguf_model(
     ))
 }
 
+/// Raw `(free, total)` of the one local offload device for the adaptive VRAM
+/// gate (`engine::gpu_admission::device_headroom`, which holds the allocation
+/// gate). The process backend is obtained first; any failure, zero devices
+/// or several devices read `None`.
+#[cfg(feature = "gguf")]
+pub(crate) fn single_offload_device_memory() -> Option<(usize, usize)> {
+    backend::process_backend().ok()?;
+    offload::single_device_memory().ok().flatten()
+}
+
 /// Validate that a file has the GGUF magic bytes.
 pub fn is_valid_gguf(path: &Path) -> Result<bool, std::io::Error> {
     use std::fs::File;

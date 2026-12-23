@@ -9,6 +9,12 @@
 //! caller, builds without the compiled CUDA path and CPU-configured daemons,
 //! read `unknown`.
 //!
+//! The device registry is not read after boot, except by the adaptive VRAM
+//! gate, when the operator enabled it and offload is configured: that gate
+//! reads one device's free memory per evaluation through
+//! `engine::gpu_admission::device_headroom` (#137). It never updates this
+//! cache, and a CPU-configured daemon never takes that path.
+//!
 //! This is presence evidence only: not a placement receipt, an admission
 //! budget or a serving qualification. Model loading keeps its own fail-closed
 //! device checks (`engine/gguf/offload_devices.rs`); nothing here authorizes

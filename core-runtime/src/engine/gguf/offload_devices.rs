@@ -44,6 +44,34 @@ fn discover() -> Result<Vec<LlamaBackendDevice>, InferenceError> {
     )
 }
 
+/// Raw `(free, total)` of the one eligible local offload device; `None` for
+/// zero or several. No capacity check: exhausted memory is a reading, not an
+/// error (`DeviceBinding::capture` would turn "short" into "unknown").
+pub(in crate::engine::gguf) fn single_device_memory(
+) -> Result<Option<(usize, usize)>, InferenceError> {
+    single_of(
+        list_llama_ggml_backend_devices(),
+        cfg!(feature = "gguf-cuda"),
+        cfg!(all(feature = "gguf-metal", target_os = "macos")),
+    )
+}
+
+/// Zero eligible devices are filtered here (`local_devices` errors on none).
+fn single_of(
+    devices: Vec<LlamaBackendDevice>,
+    cuda: bool,
+    metal: bool,
+) -> Result<Option<(usize, usize)>, InferenceError> {
+    if !devices.iter().any(|d| eligible(d, cuda, metal)) {
+        return Ok(None);
+    }
+    let selected = local_devices(devices, cuda, metal)?;
+    Ok(match selected.as_slice() {
+        [one] => Some((one.memory_free, one.memory_total)),
+        _ => None,
+    })
+}
+
 /// Keep routed MoE expert tensors in host memory (`MoeExpertPlacement::Cpu`)
 /// with one llama.cpp CPU buffer-type override; `Gpu` adds nothing.
 ///

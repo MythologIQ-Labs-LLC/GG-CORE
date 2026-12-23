@@ -16,7 +16,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::adaptive_controller::{
-    decide_explained, AdaptiveSignals, AdaptiveState, Decision, Hold, PlanningFacts, ResidentView,
+    decide_explained, AdaptiveSignals, AdaptiveState, Decision, Hold, MemoryInputs, PlanningFacts,
+    ResidentView, SwitchTrigger,
 };
 use super::adaptive_policy::LoadedAdaptivePolicy;
 use super::backend_capabilities::{BackendKind, ExecutionTarget, RuntimeBackendCapabilities};
@@ -40,12 +41,18 @@ pub(crate) struct AdaptiveContext {
     pub(crate) compiled: Vec<RuntimeBackendCapabilities>,
     pub(crate) runtime_sha256: Option<String>,
     pub(crate) environment_sha256: Option<String>,
+    /// Memory readings source; called only for a gate the policy enables.
+    pub(crate) readings: SharedReadings,
+    /// GPU layer count the load path resolved at start; `None` if it failed.
+    pub(crate) gpu_layers: Option<u32>,
 }
 
 /// Controller memory plus the last attempted resident binding. Only one tier
 /// can be observed at a time; obsolete model handles need not be retained.
 pub(crate) struct ExecutorState {
     pub(crate) control: AdaptiveState,
+    /// Memory streaks, backoff and the last readings (#137).
+    pub(crate) memory: MemoryState,
     bind_attempted: Option<ModelHandle>,
 }
 
@@ -53,6 +60,7 @@ impl ExecutorState {
     pub(crate) fn new(now: Instant) -> Self {
         Self {
             control: AdaptiveState::new(now),
+            memory: MemoryState::default(),
             bind_attempted: None,
         }
     }
@@ -73,6 +81,7 @@ pub(crate) enum StepOutcome {
     Attempted {
         to_tier: usize,
         outcome: SwitchOutcome,
+        trigger: SwitchTrigger,
     },
 }
 
@@ -93,32 +102,35 @@ pub(crate) async fn adaptive_step(
             oldest_wait_ms: 0,
             other_pending: 0,
             active_work: 0,
+            memory: MemoryInputs::default(),
         },
         None,
     )
     .await
 }
 
-/// Evaluate using a local scheduler snapshot. No client can supply this state.
+/// Evaluate using a local scheduler snapshot. No client can supply this
+/// state: `signals.memory` is replaced by this evaluation's own readings.
 pub(crate) async fn adaptive_step_signals(
     ctx: &AdaptiveContext,
     state: &mut ExecutorState,
-    signals: AdaptiveSignals,
+    mut signals: AdaptiveSignals,
     queue: Option<&RequestQueue>,
 ) -> StepOutcome {
     let now = signals.now;
     let (id, handle, source) = match observe_resident(ctx).await {
         Ok(found) => found,
-        Err(hold) => return StepOutcome::Held(hold),
+        Err(hold) => return state.memory.unobserved(hold),
     };
     let source = ensure_bound(ctx, state, &id, handle, source).await;
-    let custody_verified = source.as_ref().is_some_and(ModelSource::identity_verified);
     let resident = ResidentView {
         model_id: &id,
         handle,
-        custody_verified,
+        custody_verified: source.as_ref().is_some_and(ModelSource::identity_verified),
     };
     let evidence = tier_evidence(ctx, &id, source.as_ref());
+    let kept = (&mut state.memory, &state.control);
+    signals.memory = memory::observe(ctx, kept, (&id, handle), &evidence, &signals).await;
     let hardware = switch_headroom(&ctx.lifecycle, &id).await;
     let facts = PlanningFacts {
         evidence: &evidence,
@@ -128,40 +140,8 @@ pub(crate) async fn adaptive_step_signals(
         require_streaming: ctx.loaded.workload.is_streaming(),
     };
     let policy = &ctx.loaded.policy;
-    match decide_explained(policy, &state.control, signals, resident, &facts) {
-        Decision::Hold(hold) => StepOutcome::Held(hold),
-        Decision::Switch { request, to_tier } => {
-            let downshift = policy
-                .tiers
-                .iter()
-                .position(|tier| tier.id == id)
-                .is_some_and(|from| to_tier < from);
-            let guard = if let Some(queue) = queue {
-                match queue.try_adaptive_switch(&id, !downshift).await {
-                    Some(guard)
-                        if ctx
-                            .lifecycle
-                            .resource_limits()
-                            .is_some_and(|limits| limits.current_concurrent() == 0) =>
-                    {
-                        Some(guard)
-                    }
-                    _ => {
-                        if downshift {
-                            state.control.defer_downshift(handle, now, policy.window());
-                            return StepOutcome::Held(Hold::PendingPinnedWork);
-                        }
-                        return StepOutcome::Held(Hold::BusyOtherWork);
-                    }
-                }
-            } else {
-                None
-            };
-            state.control.record_attempt(now);
-            let outcome = execute(ctx, request, &id, &policy.tiers[to_tier].id, guard).await;
-            StepOutcome::Attempted { to_tier, outcome }
-        }
-    }
+    let decision = decide_explained(policy, &state.control, signals, resident, &facts);
+    attempt::resolve(ctx, state, queue, (&id, handle), decision, now).await
 }
 
 /// Only the existing coordinator: operator authority, then the switch task.
@@ -223,6 +203,17 @@ async fn observe_resident(ctx: &AdaptiveContext) -> Result<Resident, Hold> {
 #[path = "adaptive_executor_facts.rs"]
 mod facts;
 use facts::{budget_bytes, ensure_bound, switch_headroom, tier_evidence};
+
+#[path = "adaptive_executor_attempt.rs"]
+mod attempt;
+
+#[path = "adaptive_executor_memory.rs"]
+mod memory;
+pub(crate) use memory::{MemoryReport, MemoryState};
+
+#[path = "adaptive_readings.rs"]
+pub(crate) mod readings;
+use readings::SharedReadings;
 
 #[cfg(all(test, feature = "gguf"))]
 #[path = "adaptive_real_tests.rs"]

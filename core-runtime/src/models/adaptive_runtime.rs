@@ -11,7 +11,8 @@ use std::time::Instant;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use super::adaptive_controller::AdaptiveSignals;
+use super::adaptive_controller::{AdaptiveSignals, MemoryInputs};
+use super::adaptive_executor::readings::host_readings;
 use super::adaptive_executor::{adaptive_step_signals, AdaptiveContext, ExecutorState};
 use super::adaptive_policy::{load_adaptive_policy_from_env, AdaptivePolicyError};
 use super::backend_capabilities::compiled_backend_capabilities;
@@ -37,8 +38,7 @@ pub fn start_from_env(
         return Ok(None);
     };
     let tier_ids = loaded.policy.tiers.iter().map(|t| t.id.clone()).collect();
-    let cooldown = loaded.policy.cooldown();
-    status::daemon_status().configure(loaded.policy.enabled, tier_ids, cooldown);
+    status::daemon_status().configure(loaded.policy.enabled, tier_ids, loaded.policy.cooldown());
     if !loaded.policy.enabled {
         tracing::info!(target: "gg_core::adaptive", "adaptive policy loaded but disabled");
         return Ok(None);
@@ -47,6 +47,8 @@ pub fn start_from_env(
         loader: Arc::clone(loader),
         workers: ResourceLimits::worker_loops(lifecycle.resource_limits()),
     });
+    let readings = host_readings();
+    let gpu_layers = memory::at_start(&loaded.policy, &readings);
     let ctx = AdaptiveContext {
         loaded,
         lifecycle: Arc::clone(lifecycle),
@@ -55,13 +57,12 @@ pub fn start_from_env(
         compiled: compiled_backend_capabilities(),
         runtime_sha256: cached_runtime_sha256().map(str::to_string),
         environment_sha256: cached_environment_sha256().map(str::to_string),
+        readings,
+        gpu_layers,
     };
     tracing::info!(target: "gg_core::adaptive", "adaptive tier selection enabled");
-    Ok(Some(tokio::spawn(run_loop(
-        ctx,
-        Arc::clone(queue),
-        shutdown,
-    ))))
+    let evaluation = run_loop(ctx, Arc::clone(queue), shutdown);
+    Ok(Some(tokio::spawn(evaluation)))
 }
 
 impl crate::Runtime {
@@ -104,13 +105,18 @@ async fn run_loop(ctx: AdaptiveContext, queue: Arc<RequestQueue>, shutdown: Canc
             oldest_wait_ms: pressure.oldest_wait_ms,
             other_pending: pressure.other_pending,
             active_work,
+            memory: MemoryInputs::default(),
         };
         let outcome = adaptive_step_signals(&ctx, &mut state, signals, Some(&queue)).await;
         let resident = status::resident_tier(&ctx).await;
-        status::daemon_status().record_step(&outcome, resident, now);
+        let memory = state.memory.report();
+        status::daemon_status().record_step_with(&outcome, resident, now, memory);
         tracing::debug!(target: "gg_core::adaptive", ?outcome, queue_depth = pressure.matching, oldest_wait_ms = pressure.oldest_wait_ms, other_pending = pressure.other_pending, active_work, "adaptive evaluation");
     }
 }
+
+#[path = "adaptive_runtime_memory.rs"]
+mod memory;
 
 #[path = "adaptive_status.rs"]
 pub mod status;

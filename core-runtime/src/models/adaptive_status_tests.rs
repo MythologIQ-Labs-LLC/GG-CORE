@@ -51,6 +51,7 @@ fn an_attempt_records_outcome_time_and_cooldown() {
     let step = StepOutcome::Attempted {
         to_tier: 1,
         outcome: SwitchOutcome::Refused(SwitchRefusal::Busy),
+        trigger: SwitchTrigger::QueueIdle,
     };
     cell.record_step(&step, Some("small".into()), at);
     let status = cell.snapshot(at + Duration::from_millis(400));

@@ -545,10 +545,23 @@ answers the unknown frame with `error{code:400}`). Unauthenticated callers get
 | enabled | bool | The evaluation loop runs (`GG_CORE_ADAPTIVE_POLICY` loaded with `"enabled": true`). `false` with no policy or a disabled one. |
 | tiers | string[] | Policy tier IDs, lowest first; empty without a policy. IDs only: no paths or digests. |
 | current_tier | string? | The single resident policy tier at the last evaluation; omitted when none or ambiguous. |
-| last_decision | string? | `switch_attempted` or a hold reason: `disabled`, `no_resident_tier`, `ambiguous_resident`, `unverified_custody`, `dwell`, `cooldown`, `window_budget`, `steady`, `at_top_tier`, `at_bottom_tier`, `missing_evidence`, `no_quality_gain`, `below_improvement`, `planner`. |
+| last_decision | string? | `switch_attempted` or a hold reason: `disabled`, `no_resident_tier`, `ambiguous_resident`, `unverified_custody`, `dwell`, `cooldown`, `window_budget`, `steady`, `at_top_tier`, `at_bottom_tier`, `missing_evidence`, `no_quality_gain`, `below_improvement`, `busy_other_work`, `candidate_latency`, `pending_pinned_work`, `planner`. With a memory gate in the policy, also `host_memory` and `device_memory` (not enough room for the next tier), `host_memory_unknown` and `device_memory_unknown` (the reading is unavailable; no step up), `memory_settling` (room has not yet been sustained), `memory_backoff` (a step up to this tier is paused for one window) and `no_memory_gain` (host memory is low but the lower tier would free nothing; it is also reported in place of the queue hold reason when the queue signals then hold as well). With a `host_memory` gate, `window_budget` can also mean that the window's last switch slot is kept for a memory step down, so an idle step up waits. A client must accept reasons it does not know. |
 | last_switch | object? | Last attempt: `to_tier`, `outcome` (switch phase vocabulary: `loaded_unverified`, `refused`, `release_pending`, `rolled_back_unverified`, `rollback_failed`, `unknown`), `at_unix_ms` (wall clock). |
 | cooldown_remaining_ms | u64 | Time before the controller's cooldown permits another attempt (0 when none applies). |
+| last_switch_trigger | string? | What made the controller propose `last_switch`: `queue_idle` (step up), `queue_pressure` (step down) or `host_memory_low` (step down on sustained host memory shortage). Omitted without a last switch and by older daemons; a client must treat an unrecognised value as `unknown`. `last_switch_cause` is unchanged by it. |
+| host_available_bytes | u64? | Host physical memory available at the last evaluation. Only with the policy's `host_memory` gate and a known reading; omitted otherwise (never `null`). |
+| device_free_bytes | u64? | Free memory of the one offload device, less the driver reserve, at the last evaluation. Only when the policy's `vram` gate read it; omitted otherwise. |
+| memory_low_ms | u64? | How long host availability has stayed below the policy's `low_bytes`; omitted when it is not below it. |
 | last_switch_cause | string? | Only when `last_switch.outcome` is `rolled_back_unverified` or `rollback_failed`: `target_hash_mismatch` (the target's bytes failed the daemon's own digest comparison) or `unknown` (any other or unattributed target failure). Read with `last_switch` under one lock; never an error text, path, digest or identifier. Omitted otherwise and by older daemons; a client must treat an unrecognised value as `unknown`. |
+
+The memory fields are additive and optional: an older client ignores them.
+A daemon without a memory gate in its policy never sends the three readings
+(`host_available_bytes`, `device_free_bytes`, `memory_low_ms`);
+`last_switch_trigger` is sent by any daemon that has it, after a switch
+attempt, with or without a memory gate. `device_free_bytes` is present only
+on an evaluation that read the device: an idle queue with no other work,
+past dwell, cooldown and backoff, read at most once per second. The readings
+are advisory point-in-time values, not a reservation or a guarantee.
 
 The frame reads state only. It cannot enable, disable, steer or trigger a
 switch; adaptive switches remain operator-authority cold switches on the

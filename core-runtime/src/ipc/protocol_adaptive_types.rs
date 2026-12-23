@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::models::adaptive_runtime::status::{
-    AdaptiveStatusSnapshot, LastSwitch, LastSwitchCause,
+    AdaptiveStatusSnapshot, LastSwitch, LastSwitchCause, SwitchTrigger,
 };
 
 /// Protocol feature advertised in `handshake_ack.features`.
@@ -38,8 +38,8 @@ pub struct AdaptiveStatusResponse {
     pub tiers: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_tier: Option<String>,
-    /// A hold reason (`steady`, `dwell`, `cooldown`, ...) or
-    /// `switch_attempted`.
+    /// A hold reason (`steady`, `dwell`, `cooldown`, `host_memory`,
+    /// `memory_settling`, ...) or `switch_attempted`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_decision: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -52,6 +52,60 @@ pub struct AdaptiveStatusResponse {
     /// text, path, digest or identifier.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_switch_cause: Option<AdaptiveSwitchCause>,
+    /// Host physical memory available at the last evaluation (#137); only
+    /// with the policy's `host_memory` gate and a known reading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_available_bytes: Option<u64>,
+    /// Offload device free memory less its reserve at the last evaluation;
+    /// only when the policy's `vram` gate read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_free_bytes: Option<u64>,
+    /// How long host availability has stayed below the policy's low mark;
+    /// omitted when it is not below it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_low_ms: Option<u64>,
+    /// What triggered `last_switch`; omitted without one and by daemons
+    /// that predate it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_switch_trigger: Option<AdaptiveSwitchTrigger>,
+}
+
+/// `last_switch_trigger` vocabulary. An unrecognised future code reads as
+/// `unknown`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AdaptiveSwitchTrigger {
+    /// The matching queue was idle: a step up.
+    QueueIdle,
+    /// Queue depth or age reached the pressure threshold: a step down.
+    QueuePressure,
+    /// Host memory stayed below the low mark: a step down.
+    HostMemoryLow,
+    #[serde(other)]
+    Unknown,
+}
+
+impl From<SwitchTrigger> for AdaptiveSwitchTrigger {
+    fn from(trigger: SwitchTrigger) -> Self {
+        match trigger {
+            SwitchTrigger::QueueIdle => Self::QueueIdle,
+            SwitchTrigger::QueuePressure => Self::QueuePressure,
+            SwitchTrigger::HostMemoryLow => Self::HostMemoryLow,
+        }
+    }
+}
+
+impl AdaptiveSwitchTrigger {
+    /// The wire code.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::QueueIdle => "queue_idle",
+            Self::QueuePressure => "queue_pressure",
+            Self::HostMemoryLow => "host_memory_low",
+            Self::Unknown => "unknown",
+        }
+    }
 }
 
 /// `last_switch_cause` vocabulary. An unrecognised future code reads as
@@ -103,9 +157,13 @@ impl From<AdaptiveStatusSnapshot> for AdaptiveStatusResponse {
             tiers: s.tiers,
             current_tier: s.current_tier,
             last_decision: s.last_decision,
+            last_switch_trigger: s.last_switch.as_ref().map(|last| last.trigger.into()),
             last_switch: s.last_switch.map(AdaptiveLastSwitch::from),
             cooldown_remaining_ms: s.cooldown_remaining_ms,
             last_switch_cause: None,
+            host_available_bytes: s.host_available_bytes,
+            device_free_bytes: s.device_free_bytes,
+            memory_low_ms: s.memory_low_ms,
         }
     }
 }

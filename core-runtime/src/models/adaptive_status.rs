@@ -2,15 +2,17 @@
 //! IPC (`adaptive_status_request`). The daemon's single evaluation loop
 //! publishes here after every step; readers get a copy. Nothing here can
 //! start, stop or steer a switch, and no paths, digests or evidence are
-//! kept: tier IDs, a decision reason, the last switch outcome and timing.
+//! kept: tier IDs, a decision reason, the last switch outcome, its trigger
+//! and timing, and the last memory readings of an enabled gate (#137).
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use super::super::adaptive_controller::Hold;
-use super::super::adaptive_executor::{AdaptiveContext, StepOutcome};
-use super::super::load_cause::LoadCause;
-use super::super::transition::SwitchOutcome;
+pub use super::super::adaptive_controller::SwitchTrigger;
+use super::super::adaptive_executor::{AdaptiveContext, MemoryReport, StepOutcome};
+// Test modules reach these through `use super::*`.
+#[cfg(test)]
+use super::super::{adaptive_controller::Hold, load_cause::LoadCause, transition::SwitchOutcome};
 
 /// The most recent adaptive switch attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +24,8 @@ pub struct LastSwitch {
     pub outcome: String,
     /// Wall-clock time of the attempt (Unix milliseconds).
     pub at_unix_ms: u64,
+    /// What made the controller propose it.
+    pub trigger: SwitchTrigger,
 }
 
 /// A point-in-time copy of the adaptive status.
@@ -38,6 +42,14 @@ pub struct AdaptiveStatusSnapshot {
     pub last_switch: Option<LastSwitch>,
     /// Time left before the controller's cooldown permits another attempt.
     pub cooldown_remaining_ms: u64,
+    /// Host physical memory available at the last evaluation; `None` when
+    /// the host gate is off or the reading was unknown.
+    pub host_available_bytes: Option<u64>,
+    /// Device free memory less its reserve at the last evaluation; `None`
+    /// when it was not read or unknown.
+    pub device_free_bytes: Option<u64>,
+    /// How long host availability has stayed below the low mark.
+    pub memory_low_ms: Option<u64>,
 }
 
 /// Closed diagnostic category of the last attempt's target failure (#137
@@ -96,27 +108,44 @@ impl AdaptiveStatusCell {
         *self.lock() = None;
     }
 
-    /// Record one evaluation at `now` and the tier resident after it.
+    /// [`Self::record_step_with`] for an evaluation that took no reading.
+    #[cfg(test)]
     pub(crate) fn record_step(&self, step: &StepOutcome, resident: Option<String>, now: Instant) {
+        self.record_step_with(step, resident, now, MemoryReport::default());
+    }
+
+    /// Record one evaluation at `now`, the tier resident after it and the
+    /// memory readings it took.
+    pub(crate) fn record_step_with(
+        &self,
+        step: &StepOutcome,
+        resident: Option<String>,
+        now: Instant,
+        memory: MemoryReport,
+    ) {
         let mut guard = self.lock();
         let Some(state) = guard.as_mut() else {
             return;
         };
         state.snapshot.current_tier = resident;
+        state.snapshot.host_available_bytes = memory.host_available_bytes;
+        state.snapshot.device_free_bytes = memory.device_free_bytes;
+        state.snapshot.memory_low_ms = memory.memory_low_ms;
         let decision = match step {
             StepOutcome::Held(hold) => hold_reason(hold),
-            StepOutcome::Attempted { to_tier, outcome } => {
+            StepOutcome::Attempted {
+                to_tier,
+                outcome,
+                trigger,
+            } => {
                 state.last_attempt = Some(now);
                 state.cause = switch_cause(outcome);
+                let tier = state.snapshot.tiers.get(*to_tier).cloned();
                 state.snapshot.last_switch = Some(LastSwitch {
-                    to_tier: state
-                        .snapshot
-                        .tiers
-                        .get(*to_tier)
-                        .cloned()
-                        .unwrap_or_default(),
+                    to_tier: tier.unwrap_or_default(),
                     outcome: outcome_name(outcome).into(),
                     at_unix_ms: unix_ms(),
+                    trigger: *trigger,
                 });
                 "switch_attempted"
             }
@@ -188,50 +217,9 @@ pub(crate) async fn resident_tier(ctx: &AdaptiveContext) -> Option<String> {
     }
 }
 
-fn hold_reason(hold: &Hold) -> &'static str {
-    match hold {
-        Hold::Disabled => "disabled",
-        Hold::NoResidentTier => "no_resident_tier",
-        Hold::AmbiguousResident => "ambiguous_resident",
-        Hold::UnverifiedCustody => "unverified_custody",
-        Hold::Dwell => "dwell",
-        Hold::Cooldown => "cooldown",
-        Hold::WindowBudget => "window_budget",
-        Hold::Steady => "steady",
-        Hold::AtTopTier => "at_top_tier",
-        Hold::AtBottomTier => "at_bottom_tier",
-        Hold::MissingEvidence => "missing_evidence",
-        Hold::NoQualityGain => "no_quality_gain",
-        Hold::BelowImprovement => "below_improvement",
-        Hold::BusyOtherWork => "busy_other_work",
-        Hold::CandidateLatency => "candidate_latency",
-        Hold::PendingPinnedWork => "pending_pinned_work",
-        Hold::Planner(_) => "planner",
-    }
-}
-
-fn outcome_name(outcome: &SwitchOutcome) -> &'static str {
-    match outcome {
-        SwitchOutcome::Switched { .. } => "loaded_unverified",
-        SwitchOutcome::Refused(_) => "refused",
-        SwitchOutcome::ReleasePending { .. } => "release_pending",
-        SwitchOutcome::RolledBack { .. } => "rolled_back_unverified",
-        SwitchOutcome::RollbackFailed { .. } => "rollback_failed",
-        SwitchOutcome::Unknown { .. } => "unknown",
-    }
-}
-
-/// The target's category for a rollback outcome; nothing for any other.
-fn switch_cause(outcome: &SwitchOutcome) -> Option<LastSwitchCause> {
-    let kind = match outcome {
-        SwitchOutcome::RolledBack { kind, .. } | SwitchOutcome::RollbackFailed { kind, .. } => kind,
-        _ => return None,
-    };
-    Some(match kind {
-        Some(LoadCause::DigestMismatch) => LastSwitchCause::TargetHashMismatch,
-        None => LastSwitchCause::Unknown,
-    })
-}
+#[path = "adaptive_status_codes.rs"]
+mod codes;
+use codes::{hold_reason, outcome_name, switch_cause};
 
 #[cfg(test)]
 #[path = "adaptive_status_tests.rs"]
@@ -240,3 +228,7 @@ mod tests;
 #[cfg(test)]
 #[path = "adaptive_status_cause_tests.rs"]
 mod cause_tests;
+
+#[cfg(test)]
+#[path = "adaptive_status_memory_tests.rs"]
+mod memory_tests;

@@ -63,20 +63,36 @@ pub fn format_status(s: &AdaptiveStatusResponse) -> String {
         let cause = s
             .last_switch_cause
             .map_or(String::new(), |c| format!(" (cause: {})", c.as_str()));
+        let trigger = s
+            .last_switch_trigger
+            .map_or(String::new(), |t| format!(" (trigger: {})", t.as_str()));
         format!(
-            "{} -> {} at unix_ms {}{cause}",
+            "{} -> {} at unix_ms {}{cause}{trigger}",
             l.to_tier, l.outcome, l.at_unix_ms
         )
     });
     let state = if s.enabled { "enabled" } else { "disabled" };
     format!(
         "adaptive:           {state}\ntiers:              {}\ncurrent tier:       {}\n\
-         last decision:      {}\nlast switch:        {last}\ncooldown remaining: {} ms",
+         last decision:      {}\nlast switch:        {last}\ncooldown remaining: {} ms{}",
         s.tiers.join(", "),
         or_none(&s.current_tier),
         or_none(&s.last_decision),
-        s.cooldown_remaining_ms
+        s.cooldown_remaining_ms,
+        memory_lines(s)
     )
+}
+
+/// One line per memory reading the daemon reported; nothing otherwise.
+fn memory_lines(s: &AdaptiveStatusResponse) -> String {
+    let rows = [
+        ("host available:    ", s.host_available_bytes, "bytes"),
+        ("device free:       ", s.device_free_bytes, "bytes"),
+        ("memory low for:    ", s.memory_low_ms, "ms"),
+    ];
+    rows.iter()
+        .filter_map(|(label, value, unit)| Some(format!("\n{label} {} {unit}", (*value)?)))
+        .collect()
 }
 
 /// Run `models adaptive-status [--json]`. Exit codes: 0 status read, 1

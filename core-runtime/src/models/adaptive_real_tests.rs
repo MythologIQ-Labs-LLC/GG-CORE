@@ -135,6 +135,8 @@ fn context(
         compiled: crate::models::backend_capabilities::compiled_backend_capabilities(),
         runtime_sha256: runtime_identity::runtime_sha256().map(str::to_string),
         environment_sha256: environment_identity::cached_environment_sha256().map(str::to_string),
+        readings: crate::models::adaptive_executor::readings::host_readings(),
+        gpu_layers: None,
     };
     (ctx, limits, loader)
 }

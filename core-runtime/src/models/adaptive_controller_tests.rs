@@ -69,6 +69,7 @@ impl Case {
             oldest_wait_ms: 0,
             other_pending: 0,
             active_work: 0,
+            memory: MemoryInputs::default(),
         };
         decide_explained(&self.policy, state, signals, who, &facts)
     }
@@ -88,7 +89,10 @@ fn held(decision: Decision) -> Hold {
 
 #[test]
 fn idle_queue_steps_up_one_tier_with_a_pinned_drain_first_request() {
-    let Decision::Switch { request, to_tier } = Case::new().decide(0, "low") else {
+    let Decision::Switch {
+        request, to_tier, ..
+    } = Case::new().decide(0, "low")
+    else {
         panic!("expected a switch")
     };
     assert_eq!(to_tier, 1);
@@ -235,6 +239,7 @@ fn decide_is_the_explained_decision_without_the_reason() {
         oldest_wait_ms: 0,
         other_pending: 0,
         active_work: 0,
+        memory: MemoryInputs::default(),
     };
     let up = decide(&case.policy, &state, signals(0), resident("low"), &facts);
     assert_eq!(up.map(|r| r.to_id), Some("mid".to_string()));

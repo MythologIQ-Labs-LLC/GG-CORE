@@ -25,6 +25,7 @@ fn rolled_back(kind: Option<LoadCause>) -> Value {
     let step = StepOutcome::Attempted {
         to_tier: 1,
         outcome,
+        trigger: crate::models::adaptive_runtime::status::SwitchTrigger::QueueIdle,
     };
     cell.record_step(&step, Some("low".into()), Instant::now());
     serde_json::to_value(adaptive_status_response(&cell, Instant::now())).unwrap()

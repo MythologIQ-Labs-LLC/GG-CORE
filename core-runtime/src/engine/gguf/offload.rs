@@ -24,7 +24,7 @@ use super::GgufConfig;
 
 #[path = "offload_devices.rs"]
 mod devices;
-pub(super) use devices::DeviceBinding;
+pub(super) use devices::{single_device_memory, DeviceBinding};
 #[path = "offload_moe.rs"]
 mod moe;
 #[path = "offload_preflight.rs"]

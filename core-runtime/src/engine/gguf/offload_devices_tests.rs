@@ -99,3 +99,20 @@ fn invalid_or_exhausted_capacity_cannot_become_split_share() {
     d.memory_free = d.memory_total + 1;
     assert!(DeviceBinding::from_devices(vec![d]).is_err());
 }
+
+#[test]
+fn single_device_memory_is_raw_and_unknown_for_zero_or_several() {
+    use LlamaBackendDeviceType::{Cpu, Gpu};
+    let mut one = device(2, "CUDA", Gpu);
+    one.memory_free = 0; // exhausted is still a reading
+    let cpu = device(0, "CPU", Cpu);
+    assert_eq!(
+        single_of(vec![cpu.clone(), one.clone()], true, false).unwrap(),
+        Some((0, 1024))
+    );
+    assert_eq!(single_of(vec![cpu.clone()], true, false).unwrap(), None);
+    assert_eq!(single_of(vec![one.clone()], false, false).unwrap(), None);
+    let two = vec![one.clone(), device(3, "CUDA", Gpu)];
+    assert_eq!(single_of(two, true, false).unwrap(), None);
+    assert!(single_of(vec![one.clone(), one], true, false).is_err());
+}

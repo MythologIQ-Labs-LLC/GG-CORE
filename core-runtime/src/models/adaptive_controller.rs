@@ -7,6 +7,8 @@
 //! queue age; unrelated or in-flight work prevents idle escalation. Dwell,
 //! cooldown and a per-window attempt budget prevent flapping. No prompt
 //! content or caller-provided benchmark identity steers the controller.
+//! Optional host and device memory gates (#137) are advisory inputs the
+//! executor supplies (`adaptive_memory_gate.rs`, `adaptive_direction.rs`).
 
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -73,7 +75,7 @@ impl AdaptiveState {
         self.attempts.back().copied()
     }
 
-    fn attempts_within(&self, now: Instant, window: std::time::Duration) -> usize {
+    pub(super) fn attempts_within(&self, now: Instant, window: std::time::Duration) -> usize {
         self.attempts
             .iter()
             .filter(|at| now.saturating_duration_since(**at) < window)
@@ -89,6 +91,8 @@ pub(crate) struct AdaptiveSignals {
     pub(crate) oldest_wait_ms: u64,
     pub(crate) other_pending: usize,
     pub(crate) active_work: usize,
+    /// Memory readings and streaks (#137); the default takes no memory path.
+    pub(crate) memory: MemoryInputs,
 }
 
 /// The single resident tier as the lifecycle observed it.
@@ -127,6 +131,13 @@ pub(crate) enum Hold {
     BusyOtherWork,
     CandidateLatency,
     PendingPinnedWork,
+    HostMemory,
+    HostMemoryUnknown,
+    DeviceMemory,
+    DeviceMemoryUnknown,
+    MemorySettling,
+    MemoryBackoff,
+    NoMemoryGain,
     Planner(String),
 }
 
@@ -135,6 +146,7 @@ pub(crate) enum Decision {
     Switch {
         request: ColdSwitchRequest,
         to_tier: usize,
+        trigger: SwitchTrigger,
     },
     Hold(Hold),
 }
@@ -162,16 +174,13 @@ pub(crate) fn decide_explained(
     resident: ResidentView<'_>,
     facts: &PlanningFacts<'_>,
 ) -> Decision {
-    let planned = gate(policy, state, signals, resident).and_then(|current| {
-        let deferred = state.deferred_for(resident.handle, signals.now, policy.window());
-        let target = direction(policy, signals, current, deferred)?;
-        plan_target(policy, resident, facts, current, target)?;
-        Ok(target)
-    });
+    let planned = gate(policy, state, signals, resident)
+        .and_then(|current| choose(policy, state, signals, resident, facts, current));
     match planned {
-        Ok(to_tier) => Decision::Switch {
-            request: request_for(policy, resident, to_tier),
-            to_tier,
+        Ok(step) => Decision::Switch {
+            request: request_for(policy, resident, step.target),
+            to_tier: step.target,
+            trigger: step.trigger,
         },
         Err(hold) => Decision::Hold(hold),
     }
@@ -211,36 +220,20 @@ fn gate(
     Ok(current)
 }
 
-fn direction(
-    policy: &AdaptiveSelectionPolicy,
-    signals: AdaptiveSignals,
-    current: usize,
-    deferred: bool,
-) -> Result<usize, Hold> {
-    let latency_pressure = signals.queue_depth > 0
-        && policy
-            .pressure_queue_wait_ms
-            .is_some_and(|limit| signals.oldest_wait_ms >= limit);
-    if signals.queue_depth >= policy.pressure_queue_depth || latency_pressure || deferred {
-        return current.checked_sub(1).ok_or(Hold::AtBottomTier);
-    }
-    if signals.queue_depth <= policy.idle_queue_depth {
-        if signals.other_pending > 0 || signals.active_work > 0 {
-            return Err(Hold::BusyOtherWork);
-        }
-        let up = current + 1;
-        return if up < policy.tiers.len() {
-            Ok(up)
-        } else {
-            Err(Hold::AtTopTier)
-        };
-    }
-    Err(Hold::Steady)
-}
+#[path = "adaptive_direction.rs"]
+mod direction;
+use direction::choose;
+#[cfg(test)]
+use direction::direction;
+pub use direction::SwitchTrigger;
+
+#[path = "adaptive_memory_gate.rs"]
+pub(crate) mod memory_gate;
+pub(crate) use memory_gate::MemoryInputs;
 
 #[path = "adaptive_controller_plan.rs"]
 mod plan;
-use plan::{plan_target, request_for};
+use plan::request_for;
 
 #[cfg(test)]
 #[path = "adaptive_controller_tests.rs"]

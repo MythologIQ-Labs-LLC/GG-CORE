@@ -226,6 +226,10 @@ mod adaptive_tests;
 #[path = "adaptive_prebound_tests.rs"]
 mod adaptive_prebound_tests;
 
+#[cfg(test)]
+#[path = "adaptive_executor_memory_tests.rs"]
+mod adaptive_memory_tests;
+
 #[cfg(all(test, feature = "gguf", feature = "onnx"))]
 #[path = "transition_real_fixtures.rs"]
 pub(crate) mod real_fixtures;

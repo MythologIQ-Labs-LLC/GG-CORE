@@ -45,6 +45,7 @@ fn evaluate(
             oldest_wait_ms: age,
             other_pending: other,
             active_work: active,
+            memory: MemoryInputs::default(),
         },
         resident,
         &facts,
@@ -137,6 +138,7 @@ fn deferred_pressure_replans_downward_at_idle() {
         oldest_wait_ms: 0,
         other_pending: 0,
         active_work: 0,
+        memory: MemoryInputs::default(),
     };
     assert_eq!(direction(&policy, signals, 1, false), Ok(2));
     assert_eq!(direction(&policy, signals, 1, true), Ok(0));

@@ -8,6 +8,8 @@
 //! tier is a CPU GGUF text-generation model pinned by path and SHA-256.
 //! A switch is only ever the existing authenticated cold-switch coordinator
 //! (operator authority, drain before unload, verified rollback).
+//! Optional `host_memory`, `vram` and per-tier `vram_bytes` add advisory
+//! memory gates (`adaptive_policy_memory.rs`); without them nothing changes.
 
 use std::time::Duration;
 
@@ -23,6 +25,9 @@ use super::selection_workload::WorkloadError;
 #[path = "adaptive_policy_load.rs"]
 mod load;
 pub use load::{load_adaptive_policy, load_adaptive_policy_from_env, LoadedAdaptivePolicy};
+#[path = "adaptive_policy_memory.rs"]
+mod memory;
+pub use memory::{HostMemoryPolicy, VramPolicy};
 
 pub const ADAPTIVE_POLICY_ENV: &str = "GG_CORE_ADAPTIVE_POLICY";
 pub const MAX_POLICY_BYTES: usize = 65_536;
@@ -47,6 +52,9 @@ pub struct AdaptiveTier {
     pub sha256: String,
     #[serde(default)]
     pub artifact_manifest: Option<PinnedFile>,
+    /// Measured per-process VRAM at `vram.measured_gpu_layers` (with `vram`).
+    #[serde(default)]
+    pub vram_bytes: Option<u64>,
 }
 
 fn yes() -> bool {
@@ -87,6 +95,12 @@ pub struct AdaptiveSelectionPolicy {
     pub evaluate_every_ms: u64,
     pub evidence_catalog: PinnedFile,
     pub workload: PinnedFile,
+    /// Optional host RAM gate (#137); absent means no host reading is taken.
+    #[serde(default)]
+    pub host_memory: Option<HostMemoryPolicy>,
+    /// Optional device memory gate (#137); absent means no device reading.
+    #[serde(default)]
+    pub vram: Option<VramPolicy>,
 }
 
 #[derive(Debug, Error)]
@@ -133,6 +147,7 @@ impl AdaptiveSelectionPolicy {
         }
         self.validate_limits()?;
         self.validate_tiers()?;
+        self.validate_memory()?;
         let pins = [&self.evidence_catalog, &self.workload];
         if pins
             .iter()

@@ -6,13 +6,16 @@
 //! quality baseline; the target must pass every planner check (qualification,
 //! custody, task/target, compiled path, quality floor, memory and headroom).
 //! A step up raises the floor to the target's measured quality and is the only
-//! case that consents to quality escalation; a step down must meet the
-//! operator's minimum p95 improvement.
+//! case that consents to quality escalation; a queue-pressure step down
+//! must meet the operator's minimum p95 improvement. A queue-idle step up
+//! also passes the memory gate (`adaptive_memory_gate.rs`) when configured.
 
+use super::direction::{Step, SwitchTrigger};
+use super::memory_gate::{frees_memory, step_up_gate};
 use super::{
-    plan_with_catalog_hardware_and_preference, AdaptiveSelectionPolicy, ColdSwitchRequest,
-    DegradedModelPreference, EvidenceRecord, ExecutionTarget, Hold, ModelAction, ModelOffer,
-    PlanningFacts, ResidentView, SelectionPolicy,
+    plan_with_catalog_hardware_and_preference, AdaptiveSelectionPolicy, AdaptiveSignals,
+    ColdSwitchRequest, DegradedModelPreference, EvidenceRecord, ExecutionTarget, Hold, ModelAction,
+    ModelOffer, PlanningFacts, ResidentView, SelectionPolicy,
 };
 
 /// Custody of the target is the operator pin enforced at load: bytes with
@@ -21,24 +24,36 @@ pub(super) fn plan_target(
     policy: &AdaptiveSelectionPolicy,
     resident: ResidentView<'_>,
     facts: &PlanningFacts<'_>,
-    current: usize,
-    target: usize,
+    signals: &AdaptiveSignals,
+    step: Step,
 ) -> Result<(), Hold> {
     let evidence = |tier: usize| facts.evidence.get(tier).copied().flatten();
-    let (Some(now), Some(next)) = (evidence(current), evidence(target)) else {
+    let (Some(now), Some(next)) = (evidence(step.current), evidence(step.target)) else {
         return Err(Hold::MissingEvidence);
     };
-    let up = target > current;
-    check_gain(policy, now, next, up)?;
+    check_gain(policy, now, next, step)?;
     if policy
         .max_candidate_p95_ms
         .is_some_and(|cap| next.p95_inference_ms > cap)
     {
         return Err(Hold::CandidateLatency);
     };
+    step_up_gate(policy, signals, resident.handle, step, next)?;
+    planner_accepts(policy, resident, facts, step, (now, next))
+}
+
+/// The full planner over the incumbent and the target, as the only offers.
+fn planner_accepts(
+    policy: &AdaptiveSelectionPolicy,
+    resident: ResidentView<'_>,
+    facts: &PlanningFacts<'_>,
+    step: Step,
+    (now, next): (&EvidenceRecord, &EvidenceRecord),
+) -> Result<(), Hold> {
+    let up = step.target > step.current;
     let (from_id, to_id) = (
-        policy.tiers[current].id.as_str(),
-        policy.tiers[target].id.as_str(),
+        policy.tiers[step.current].id.as_str(),
+        policy.tiers[step.target].id.as_str(),
     );
     let handle = Some(resident.handle.id());
     let offers = [
@@ -64,16 +79,25 @@ pub(super) fn plan_target(
     }
 }
 
-/// A step up must gain measured quality; a step down must gain the
-/// operator's minimum relative p95.
+/// A step up must gain measured quality; a queue-pressure step down must
+/// gain the operator's minimum relative p95; a memory step down must
+/// instead strictly shrink the measured host footprint.
 fn check_gain(
     policy: &AdaptiveSelectionPolicy,
     now: &EvidenceRecord,
     next: &EvidenceRecord,
-    up: bool,
+    step: Step,
 ) -> Result<(), Hold> {
+    let up = step.target > step.current;
     if up && next.quality_bps <= now.quality_bps {
         return Err(Hold::NoQualityGain);
+    }
+    if step.trigger == SwitchTrigger::HostMemoryLow {
+        return if frees_memory(now, next) {
+            Ok(())
+        } else {
+            Err(Hold::NoMemoryGain)
+        };
     }
     let faster = improves(
         now.p95_inference_ms,

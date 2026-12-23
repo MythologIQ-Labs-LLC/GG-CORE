@@ -6,6 +6,11 @@
 //! call this on a selection or any other request. The only automatic caller
 //! is `accelerator_availability`: at most once at daemon boot, only when GPU
 //! offload is configured, before the environment identity is recorded.
+//!
+//! Nothing lists devices after boot, except the adaptive VRAM gate, when the
+//! operator enabled it and offload is configured (#137). That gate does not
+//! call this probe: it reads one device's free memory through
+//! `engine::gpu_admission::device_headroom`, as an advisory reading only.
 
 use serde::Serialize;
 

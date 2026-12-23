@@ -82,6 +82,35 @@ pub(crate) fn admit_gpu_working_set(
     Ok(())
 }
 
+/// Advisory free memory of the one local offload device, less its
+/// driver/runtime reserve. `None` (unknown) when the gate is busy or
+/// poisoned, when there is not exactly one device, when the reading is
+/// inconsistent, or without the `gguf` feature. Never blocks: the gate is
+/// only tried, and it is taken before any native call.
+pub(crate) fn device_headroom() -> Option<u64> {
+    let _gate = GPU_ALLOCATION_GATE.try_lock().ok()?;
+    let (free, total) = single_device()?;
+    headroom_of(free, total)
+}
+
+/// `free - device_reserve(total)`, saturating; inconsistent readings are unknown.
+fn headroom_of(free_bytes: usize, total_bytes: usize) -> Option<u64> {
+    if total_bytes == 0 || free_bytes > total_bytes {
+        return None;
+    }
+    u64::try_from(free_bytes.saturating_sub(device_reserve(total_bytes))).ok()
+}
+
+#[cfg(feature = "gguf")]
+fn single_device() -> Option<(usize, usize)> {
+    crate::engine::gguf::single_offload_device_memory()
+}
+
+#[cfg(not(feature = "gguf"))]
+fn single_device() -> Option<(usize, usize)> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,6 +147,31 @@ mod tests {
         let held = lock_gpu_allocation().expect("gate");
         let contender = std::thread::spawn(|| GPU_ALLOCATION_GATE.try_lock().is_err());
         assert!(contender.join().expect("thread"));
+        drop(held);
+    }
+
+    #[test]
+    fn headroom_keeps_the_reserve_and_refuses_inconsistent_readings() {
+        assert_eq!(
+            headroom_of(12 * GIB, 16 * GIB),
+            Some((12 * GIB - 16 * GIB / 10) as u64)
+        );
+        assert_eq!(
+            headroom_of(100 * MIB, GIB),
+            Some(0),
+            "below the reserve saturates"
+        );
+        assert_eq!(headroom_of(GIB, GIB), Some((GIB - 256 * MIB) as u64));
+        assert_eq!(headroom_of(0, 0), None);
+        assert_eq!(headroom_of(GIB + 1, GIB), None);
+    }
+
+    /// A held gate reads unknown at once; a blocking lock would hang here.
+    #[test]
+    fn device_headroom_is_unknown_without_blocking_while_the_gate_is_held() {
+        let held = lock_gpu_allocation().expect("gate");
+        let reader = std::thread::spawn(device_headroom);
+        assert_eq!(reader.join().expect("thread"), None);
         drop(held);
     }
 }

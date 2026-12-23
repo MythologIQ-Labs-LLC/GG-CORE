@@ -41,6 +41,27 @@ pub(crate) fn policy_value(tiers: Vec<Value>) -> Value {
     })
 }
 
+/// Add a host RAM gate: margin 100 B, low 50 B, both holds 5000 ms.
+pub(crate) fn with_host_memory(mut value: Value) -> Value {
+    value["host_memory"] = json!({
+        "margin_bytes": 100, "low_bytes": 50, "low_hold_ms": 5000, "room_hold_ms": 5000
+    });
+    value
+}
+
+/// Add a VRAM gate measured at 99 layers (margin 10 B, hold 5000 ms); tier
+/// `i` is given `(i + 1) * 100` measured bytes.
+pub(crate) fn with_vram(mut value: Value) -> Value {
+    value["vram"] = json!({
+        "margin_bytes": 10, "measured_gpu_layers": 99, "room_hold_ms": 5000
+    });
+    let tiers = value["tiers"].as_array_mut().expect("tiers");
+    for (index, tier) in tiers.iter_mut().enumerate() {
+        tier["vram_bytes"] = json!((index + 1) * 100);
+    }
+    value
+}
+
 pub(crate) fn policy(value: &Value) -> AdaptiveSelectionPolicy {
     AdaptiveSelectionPolicy::from_json(&serde_json::to_vec(value).unwrap()).expect("valid policy")
 }
@@ -99,3 +120,6 @@ pub(crate) fn binding(digest: char) -> ArtifactSetBinding {
         manifest: Arc::from(&b"{}"[..]),
     }
 }
+
+#[path = "adaptive_memory_test_fixtures.rs"]
+pub(crate) mod memory;

@@ -85,6 +85,8 @@ pub(super) fn context(
         compiled: gguf_catalog(),
         runtime_sha256: Some(fill('b')),
         environment_sha256: Some(fill('c')),
+        readings: crate::models::adaptive_executor::readings::host_readings(),
+        gpu_layers: None,
     }
 }
 
