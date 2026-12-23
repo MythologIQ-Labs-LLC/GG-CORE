@@ -17,7 +17,7 @@ AUTH_REFUSAL = b"invalid handshake token"
 
 def auth_refused(result):
     """Non-zero exit whose stderr names the authentication refusal."""
-    return result.returncode != 0 and AUTH_REFUSAL in (result.stderr or b"").lower()
+    return result.returncode == 1 and AUTH_REFUSAL in (result.stderr or b"").lower()
 
 
 class NegativeError(Exception):

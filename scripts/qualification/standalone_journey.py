@@ -53,7 +53,7 @@ class Journey:
             self.results[name] = outcome if isinstance(outcome, str) else "PASS"
         except JourneyError as exc:
             self.results[name] = "FAIL:" + str(exc)
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError) as exc:
             self.results[name] = "FAIL:malformed-" + type(exc).__name__
         except (OSError, subprocess.SubprocessError) as exc:
             self.results[name] = "FAIL:os-" + type(exc).__name__
@@ -230,7 +230,8 @@ def main(argv=None):
             finally:
                 journey.stop()
         receipt["verdict"] = verdict(receipt["steps"])
-    except (JourneyError, KeyError, ValueError, TypeError, AttributeError, OSError) as exc:
+    except (JourneyError, KeyError, ValueError, TypeError, AttributeError, OverflowError,
+            OSError, subprocess.SubprocessError) as exc:
         receipt["verdict"] = "FAIL"
         receipt["error"] = str(exc) if isinstance(exc, JourneyError) else type(exc).__name__
     args.receipt.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")

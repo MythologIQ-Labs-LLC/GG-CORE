@@ -1,13 +1,17 @@
 """Chat template marker-family check for the standalone journey (#161, M1.4).
 
 The packaged CLI formats a prompt from an operator-chosen template ID. This
-checks that the GGUF's own embedded ``tokenizer.chat_template`` uses that ID's
-turn markers and none of the separators that mark a different family. It reads
-the hash-pinned file's metadata only; it never loads the model.
+checks that the GGUF's own embedded ``tokenizer.chat_template`` contains every
+turn marker of that ID and no marker of any other family (families are mutually
+exclusive: a marker anywhere outside a Jinja comment counts as present, even in
+a dead branch). It reads the hash-pinned file's metadata only; it never loads
+the model.
 
 Limit: a marker-family match is necessary, not sufficient. It does not render
 either template, so role names, whitespace, the system form and default system
-text are not compared. It cannot tell ``qwen2.5`` from ``chatml``.
+text are not compared, and a marker built by string concatenation is not seen.
+It cannot tell ``qwen2.5`` from ``chatml``, or ``qwen4`` from ``qwen4-nothink``
+or any other ChatML template that mentions ``<think>``.
 """
 import os
 import re
@@ -25,9 +29,17 @@ MARKERS = {
     "llama3": ("<|start_header_id|>", "<|end_header_id|>", "<|eot_id|>"),
     "gemma": ("<start_of_turn>", "<end_of_turn>"),
 }
-# Separators of a different family that share an ID's own markers.
-FOREIGN = {"qwen2.5": ("<|im_sep|>", "<think>"), "chatml": ("<|im_sep|>", "<think>"),
-           "qwen4": ("<|im_sep|>",), "qwen4-nothink": ("<|im_sep|>",)}
+# Markers of families the CLI has no template for.
+UNSUPPORTED = ("<|im_sep|>", "[INST]", "</s>")
+
+
+def foreign(template_id):
+    """Every marker that belongs to another family and not to ``template_id``."""
+    own = MARKERS[template_id]
+    other = {marker for markers in MARKERS.values() for marker in markers}
+    return sorted((other | set(UNSUPPORTED)) - set(own))
+
+
 JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.S)
 SCALAR = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
 STRING, ARRAY, MAX_STRING, MAX_KEYS, MAX_STRINGS = 8, 9, 1 << 24, 1 << 16, 1 << 22
@@ -80,16 +92,17 @@ def embedded_template(path):
         magic, version, _tensors, keys = struct.unpack("<4sIQQ", _take(data, 24))
         if magic != b"GGUF" or version not in (2, 3) or keys > MAX_KEYS:
             raise JourneyError("gguf-header")
+        found = []
         for _ in range(keys):
             key = _string(data)
             kind = struct.unpack("<I", _take(data, 4))[0]
             if key.decode("utf-8", "replace") != KEY:
                 _skip(data, kind, size)
-            elif kind != STRING:
+            elif kind != STRING or found:
                 raise JourneyError("gguf-template-type")
             else:
-                return _string(data).decode("utf-8", "replace")
-    return None
+                found.append(_string(data).decode("utf-8", "replace"))
+    return found[0] if found else None
 
 
 def require_marker_family(path, template_id):
@@ -101,7 +114,7 @@ def require_marker_family(path, template_id):
         raise JourneyError("chat-template-not-embedded")
     active = JINJA_COMMENT.sub("", embedded)
     if (not all(marker in active for marker in MARKERS[template_id])
-            or any(marker in active for marker in FOREIGN.get(template_id, ()))):
+            or any(marker in active for marker in foreign(template_id))):
         raise JourneyError("chat-template-mismatch")
 
 

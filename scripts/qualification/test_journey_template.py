@@ -1,4 +1,4 @@
-"""Negative controls for the model-correct chat template check (no model needed)."""
+"""Negative controls for the chat template marker-family check (no model needed)."""
 import re
 import struct
 import subprocess
@@ -64,6 +64,26 @@ class Embedded(unittest.TestCase):
                 with self.assertRaisesRegex(cli.JourneyError, "chat-template-mismatch"):
                     template.require_marker_family(self.model(chat), declared)
         template.require_marker_family(self.model(reasoning), "qwen4")
+
+    def test_families_are_mutually_exclusive(self):
+        llama3 = "<|start_header_id|>{{ m.role }}<|end_header_id|>{{ m.content }}<|eot_id|>"
+        gemma = "<start_of_turn>{{ m.role }}\n{{ m.content }}<end_of_turn>"
+        dead = "{% if false %}<|im_start|><|im_end|>{% endif %}"
+        literal = "{% set unused = '<|im_start|><|im_end|>' %}"
+        for chat in (llama3 + dead, llama3 + literal, gemma + dead):
+            for declared in ("chatml", "qwen2.5", "qwen4"):
+                with self.assertRaisesRegex(cli.JourneyError, "chat-template-mismatch"):
+                    template.require_marker_family(self.model(chat), declared)
+        zephyr = ZEPHYR + "<|assistant|>{% set stop = '<|end|>' %}"
+        with self.assertRaisesRegex(cli.JourneyError, "chat-template-mismatch"):
+            template.require_marker_family(self.model(zephyr), "phi3")
+        template.require_marker_family(self.model(llama3), "llama3")
+        template.require_marker_family(self.model(gemma), "gemma")
+
+    def test_duplicate_template_keys_fail(self):
+        twice = gguf([(template.KEY, string(CHATML)), (template.KEY, string(ZEPHYR))])
+        with self.assertRaisesRegex(cli.JourneyError, "gguf-template-type"):
+            template.embedded_template(self.write(twice))
 
     def test_every_cli_template_id_has_markers(self):
         source = Path(__file__).resolve().parents[2] / "core-runtime/src/chat_template.rs"

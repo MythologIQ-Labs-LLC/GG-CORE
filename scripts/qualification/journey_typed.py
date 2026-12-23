@@ -148,12 +148,12 @@ def drain_refusal(journey):
     """S9 production policy: a switch that cannot drain in time is refused, A keeps serving."""
     a, b = journey.a, journey.b
     handle = cli.list_models(journey.binary, journey.env)[a["id"]][0]
-    with cli.held_stream(journey.binary, journey.env, a["id"], chat_template=journey.a_template):
+    with cli.held_stream(journey.binary, journey.env, a["id"], chat_template=journey.a_template) as stream:
         op = journey.ops["drain"] = secrets.token_hex(32)
         args = ["models", "switch", a["id"], str(handle), b["path"], b["id"],
                 "--wait-ms", "1500", "--operation-id", op]
         res = cli.invoke(journey.binary, journey.env, args, timeout=300)
-        if res.returncode != 1 or b"still serving" not in res.stdout:
+        if res.returncode != 1 or b"still serving" not in res.stdout or stream.poll() is not None:
             raise JourneyError("drain-timeout-not-refused")
         listed = cli.list_models(journey.binary, journey.env)
         if listed.get(a["id"], (None,))[0] != handle or b["id"] in listed:

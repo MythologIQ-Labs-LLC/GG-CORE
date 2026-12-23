@@ -73,6 +73,21 @@ class StressControls(unittest.TestCase):
             with self.assertRaisesRegex(cli.JourneyError, "daemon-unauthenticated-typed-not-refused"):
                 stress.validate_daemon_batch_limit(over, within, bad)
 
+    def test_exercise_reports_the_daemon_side_proof_it_ran(self):
+        from unittest.mock import Mock, patch
+        ok = subprocess.CompletedProcess([], 0, b"{}", b"")
+        names = ("validate_status", "validate_embedding", "validate_classification",
+                 "require_batch", "specific_refusals")
+        for name in names:
+            self.enterContext(patch.object(stress, name))
+        self.enterContext(patch.object(stress, "invoke_json", return_value={"label": "POSITIVE"}))
+        self.enterContext(patch.object(cli, "invoke", return_value=ok))
+        spec = {"embedding": {"id": "e"}, "classification": {"id": "c"}}
+        with patch.object(stress, "daemon_batch_limit", return_value=1) as proof:
+            checks = stress.exercise(None, {"k": "v"}, spec, Mock(poll=lambda: None))
+        proof.assert_called_once_with({"k": "v"}, "e")
+        self.assertEqual(checks["daemon_side_batch_refusal"], 1)
+
     def test_raw_transport_failure_is_a_failure_not_a_refusal(self):
         from unittest.mock import patch
         with patch.object(stress.raw_ipc, "session", side_effect=stress.raw_ipc.RawIpcError("raw-ipc-timeout")):

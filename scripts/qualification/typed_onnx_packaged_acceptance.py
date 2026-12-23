@@ -233,7 +233,8 @@ def main(argv=None):
         receipt["checks"] = run_checks(binary, spec, args.stage.resolve(), args.startup_timeout,
                                        args.stress, args.daemon_log, args.receipt)
         receipt["status"] = "PASS"
-    except (AcceptanceError, JourneyError, OverflowError, ValueError, KeyError, OSError, TypeError) as exc:
+    except (AcceptanceError, JourneyError, OverflowError, ValueError, KeyError, OSError, TypeError,
+            subprocess.SubprocessError) as exc:
         receipt["error_code"] = (str(exc) if isinstance(exc, (AcceptanceError, JourneyError))
                                  else "invalid-input-or-environment")
     # Operator chooses a protected receipt directory.

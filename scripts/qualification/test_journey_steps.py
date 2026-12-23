@@ -65,15 +65,47 @@ class StepWiring(unittest.TestCase):
     def test_switch_requires_source_refused_as_not_loaded(self):
         j = self.journey()
         gone = (1, b"", b"Error: Protocol error: Model not loaded: qa")
-        for reply, ok in ((gone, True), ((3221225477, b"", b""), False), ((0, b"text", b""), False)):
-            fake = FakeCli({"switch": (0, b"", b""), "qa": reply})
-            with patch.object(cli, "invoke", fake), patch.object(cli, "wait_ready"), \
+        self.switch_with(j, gone)
+        for reply in ((3221225477, b"", b""), (0, b"text", b"")):
+            with self.assertRaisesRegex(cli.JourneyError, "source-still-served"):
+                self.switch_with(j, reply)
+
+    def switch_with(self, j, reply):
+        fake = FakeCli({"switch": (0, b"", b""), "qa": reply})
+        with patch.object(cli, "invoke", fake), patch.object(cli, "wait_ready"), \
+                patch.object(cli, "list_models", return_value={"qa": (1, "ready")}):
+            j.switch(j.a, j.b, "forward")
+
+    def test_model_a_is_driven_through_its_declared_template(self):
+        j = self.journey()
+        j.a_template = "chatml"
+        fake = FakeCli({})
+        with patch.object(cli, "invoke", fake):
+            j.serves_a("x", stream=True)
+            j.concurrency()
+        self.assertEqual(len(fake.calls), 4)
+        for args, _ in fake.calls:
+            self.assertEqual(args[args.index("--chat-template") + 1], "chatml")
+
+    def test_drain_refusal_needs_the_reason_and_a_live_stream(self):
+        import contextlib
+        from types import SimpleNamespace
+        import journey_typed as typed
+        j = self.journey()
+        j.serves_a = lambda code, **kw: None
+        for reply, alive, ok in (((1, b"still serving", b""), True, True),
+                                 ((1, b"other refusal", b""), True, False),
+                                 ((0, b"still serving", b""), True, False),
+                                 ((1, b"still serving", b""), False, False)):
+            held = contextlib.nullcontext(SimpleNamespace(poll=lambda: None if alive else 0))
+            with patch.object(cli, "invoke", FakeCli({"switch": reply})), \
+                    patch.object(cli, "held_stream", return_value=held), \
                     patch.object(cli, "list_models", return_value={"qa": (1, "ready")}):
                 if ok:
-                    j.switch(j.a, j.b, "forward")
-                else:
-                    with self.assertRaisesRegex(cli.JourneyError, "source-still-served"):
-                        j.switch(j.a, j.b, "forward")
+                    typed.drain_refusal(j)
+                    continue
+                with self.assertRaisesRegex(cli.JourneyError, "drain-timeout-not-refused"):
+                    typed.drain_refusal(j)
 
 
 class DaemonLog(unittest.TestCase):
