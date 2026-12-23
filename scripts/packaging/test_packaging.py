@@ -9,6 +9,7 @@ binaries: no network, no root, no service is installed or started.
 
 import os
 import shutil
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -104,6 +105,30 @@ class BashPackagingTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(self.pointer("current"), "1.0.0")
         self.assertTrue((self.prefix / "gg-core" / "service" / "gg-core.service").is_file())
+
+    def test_install_is_usable_by_the_service_user_under_a_private_umask(self):
+        pkg = self.built("1.0.0")
+        for path in [pkg, *pkg.rglob("*")]:  # as extracted under umask 077
+            path.chmod(path.stat().st_mode & 0o700)
+        previous = os.umask(0o077)
+        try:
+            res = self.install(pkg)
+        finally:
+            os.umask(previous)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        root = self.prefix / "gg-core"
+        for path in (self.prefix, root, root / "1.0.0", root / "1.0.0" / "gg-core-cli"):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o755, path)
+        self.assertEqual((root / "1.0.0" / "LICENSE").stat().st_mode & 0o777, 0o644)
+        self.assertEqual((self.data / "state").stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.conf / "gg-core.env").stat().st_mode & 0o077, 0)
+
+    def test_install_refuses_unsafe_member_ahead_of_a_long_listing(self):
+        archive = self.tmp / "unsafe.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            for name in ["../escape", *(f"pkg/{i:05d}-{'x' * 40}" for i in range(4000))]:
+                tar.addfile(tarfile.TarInfo(name))
+        self.assert_install_refused(archive, "unsafe paths")
 
     def assert_install_refused(self, pkg, needle, *extra):
         self.assert_refused(self.install(pkg, *extra), needle)
