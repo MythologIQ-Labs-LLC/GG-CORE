@@ -163,13 +163,15 @@ def main(argv=None):
     p.add_argument("--n-ctx", type=int, default=8192)
     p.add_argument("--max-total-memory", type=int, default=48 << 30)
     p.add_argument("--reps", type=int, default=3)
+    p.add_argument("--moe-experts", choices=("cpu", "gpu"), default="cpu")
+    p.add_argument("--n-gpu-layers", type=int, default=99)
     p.add_argument("--long-tokens", type=int, help="approximate long-prompt size (default: half the "
                    "context, at most 6000 tokens)")
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--daemon-log", required=True, type=Path)
     a = p.parse_args(argv)
-    if min(a.reps, a.n_ctx, a.max_total_memory) < 1:
-        p.error("repetitions, context and memory must be positive")
+    if min(a.reps, a.n_ctx, a.max_total_memory, a.n_gpu_layers) < 1:
+        p.error("repetitions, context, memory and GPU layers must be positive")
     a.long_target = a.long_tokens if a.long_tokens is not None else min(a.n_ctx * 0.5, 6000)
     if not 0 < a.long_target < a.n_ctx - 64:
         p.error("--long-tokens must leave room in the context")

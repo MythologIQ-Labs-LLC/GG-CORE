@@ -28,8 +28,8 @@ PHASE = re.compile(r"^load-phase: (\S+) (\d+) ms(?: (\d+) bytes (\d+) MiB/s)?")
 
 def daemon_env(a):
     return {"GG_CORE_N_CTX": str(a.n_ctx), "GG_CORE_MAX_CONTEXT": str(a.n_ctx),
-            "GG_CORE_MAX_CONTEXT_TOKENS": str(a.n_ctx), "GG_CORE_N_GPU_LAYERS": "99",
-            "GG_CORE_MOE_EXPERTS": "cpu", "GG_CORE_MAX_CONCURRENT": "1",
+            "GG_CORE_MAX_CONTEXT_TOKENS": str(a.n_ctx), "GG_CORE_N_GPU_LAYERS": str(getattr(a, "n_gpu_layers", 99)),
+            "GG_CORE_MOE_EXPERTS": getattr(a, "moe_experts", "cpu"), "GG_CORE_MAX_CONCURRENT": "1",
             "GG_CORE_N_THREADS": "0", "GG_CORE_MAX_TOTAL_MEMORY": str(a.max_total_memory)}
 
 
