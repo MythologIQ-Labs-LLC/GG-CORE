@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 import journey_cli as cli
 import journey_template as template
 import journey_typed as typed
-from journey_spec import input_record, verify_spec
+from journey_spec import gpu_layers, input_record, verify_spec
 from journey_cli import JourneyError
 
 SEQUENCE = ("identity", "ready", "probes", "infer", "stream", "chat_template", "concurrency",
@@ -222,6 +222,7 @@ def main(argv=None):
         receipt["runtime_custody"] = runtime_receipt(args, binary, spec["source_commit"])
         receipt["binary_sha256"] = spec["binary_sha256"]
         receipt["inputs"] = input_record(spec)  # verified against the staged files above
+        receipt["n_gpu_layers"] = gpu_layers(spec)
         with tempfile.TemporaryDirectory(prefix="ggjourney-") as temp:
             journey = Journey(binary, spec, stage, client_env(temp))
             journey.daemon_log, journey.receipt_path = args.daemon_log, args.receipt

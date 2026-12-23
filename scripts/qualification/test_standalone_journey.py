@@ -1,6 +1,9 @@
 """Negative controls for the standalone journey harness (no binary needed)."""
 import json
+import os
+from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -226,6 +229,34 @@ class Gating(unittest.TestCase):
         r = self.journey().run_all()
         self.assertEqual(list(r), list(sj.SEQUENCE))
         self.assertEqual(sj.verdict(r), "PASS")
+
+
+class GpuLayers(unittest.TestCase):
+    """A CUDA cell must show from its receipt that the daemon was given GPU layers."""
+
+    def receipt(self, module, runner, spec, **env):
+        with tempfile.TemporaryDirectory() as temp:
+            path, out = Path(temp) / "spec.json", Path(temp) / "receipt.json"
+            path.write_text(json.dumps(spec), encoding="utf-8")
+            with patch.object(module, "verify_spec", return_value=Path("cli")), \
+                    patch.object(module, "runtime_receipt", return_value={}), \
+                    patch.object(*runner), patch.object(sj.Journey, "stop"), \
+                    patch.dict(os.environ, env), patch("builtins.print"):
+                module.main(["--spec", str(path), "--receipt", str(out)])
+            return json.loads(out.read_text(encoding="utf-8"))
+
+    def test_the_count_comes_from_the_spec_only(self):
+        import structured_cli_gate as gate
+        spec = {"source_commit": "a" * 40, "binary_sha256": "b" * 64,
+                "model_a": {"id": "a", "path": "a.gguf", "sha256": "c" * 64},
+                "model_b": {"id": "b", "path": "b.gguf", "sha256": "d" * 64}}
+        for module, runner in ((sj, (sj.Journey, "run_all", lambda self: {})),
+                               (gate, (gate.Gate, "run", lambda self: {}))):
+            with self.subTest(module=module.__name__):
+                gpu = dict(spec, daemon_env={"GG_CORE_N_GPU_LAYERS": 99})
+                self.assertEqual(self.receipt(module, runner, gpu)["n_gpu_layers"], "99")
+                shell = self.receipt(module, runner, spec, GG_CORE_N_GPU_LAYERS="99")
+                self.assertEqual(shell["n_gpu_layers"], "0")
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 import journey_cli as cli
-from journey_spec import verify_spec
+from journey_spec import gpu_layers, verify_spec
 from standalone_journey import Journey, client_env
 
 SCHEMA = {"type": "object", "properties": {"color": {"type": "string", "enum": ["blue"]}},
@@ -158,7 +158,7 @@ def main(argv=None):
         receipt["runtime_custody"] = runtime_receipt(args, binary, spec["source_commit"])
         receipt.update(source_commit=spec["source_commit"],
                        binary_sha256=spec["binary_sha256"],
-                       model_sha256=spec["model_a"]["sha256"])
+                       model_sha256=spec["model_a"]["sha256"], n_gpu_layers=gpu_layers(spec))
         with tempfile.TemporaryDirectory(prefix="ggstructured-") as temp:
             journey = Journey(binary, spec, stage, client_env(temp))
             journey.daemon_log, journey.receipt_path = args.daemon_log, args.receipt
