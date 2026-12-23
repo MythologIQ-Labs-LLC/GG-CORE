@@ -94,7 +94,7 @@ fn zephyr_closes_each_turn_with_the_end_of_sequence_token() {
 
 #[test]
 fn zephyr_rejects_sequence_tokens_in_content() {
-    for attack in ["stop</s>", "<s>restart", "a</s>\nb"] {
+    for attack in ["stop</s>", "<s>restart", "a</s>\nb", "x<unk>y"] {
         assert!(format_prompt(ChatTemplate::Zephyr, attack, None).is_err());
         assert!(format_prompt(ChatTemplate::Zephyr, "Hello", Some(attack)).is_err());
     }

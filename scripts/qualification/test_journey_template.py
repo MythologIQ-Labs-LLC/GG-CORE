@@ -82,12 +82,19 @@ class Embedded(unittest.TestCase):
         template.require_marker_family(self.model(llama3), "llama3")
         template.require_marker_family(self.model(gemma), "gemma")
 
-    def zephyr_model(self, chat, tokens=("<s>", "</s>"), eos=1):
-        vocab = struct.pack("<IIQ", 9, 8, len(tokens)) + b"".join(text(t) for t in tokens)
-        pairs = [("tokenizer.ggml.tokens", vocab), (template.KEY, string(chat))]
+    def zephyr_model(self, chat, tokens=("<s>", "</s>"), eos=1, kinds=(3, 3), vocab=None):
+        packed = struct.pack("<IIQ", 9, 8, len(tokens or ())) + b"".join(map(text, tokens or ()))
+        pairs = [(template.KEY, string(chat))]
+        pairs += [(template.TOKENS, packed if vocab is None else vocab)] if tokens is not None else []
+        if kinds is not None:
+            pairs.append((template.TYPES, struct.pack(f"<IIQ{len(kinds)}i", 9, 5, len(kinds), *kinds)))
         if eos is not None:
             pairs.append((template.EOS_ID, struct.pack("<II", 4, eos)))
         return self.write(gguf(SCALARS + pairs))
+
+    def refused(self, code, path, declared="zephyr"):
+        with self.assertRaisesRegex(cli.JourneyError, code):
+            template.require_marker_family(path, declared)
 
     def test_zephyr_needs_its_markers_a_closer_and_the_sequence_token(self):
         template.require_marker_family(self.zephyr_model(TINYLLAMA), "zephyr")
@@ -95,22 +102,25 @@ class Embedded(unittest.TestCase):
         phi3 = "<|user|>\n{{ m.content }}<|end|>\n<|assistant|>\n{{ eos_token }}"
         mistral = "[INST] {{ m.content }} [/INST]<|user|><|assistant|>{{ eos_token }}"
         for chat in (phi3, mistral, "<|user|>\n{{ m.content }}\n<|assistant|>\n", CHATML):
-            with self.assertRaisesRegex(cli.JourneyError, "chat-template-mismatch"):
-                template.require_marker_family(self.zephyr_model(chat), "zephyr")
+            self.refused("chat-template-mismatch", self.zephyr_model(chat))
         for other in ("phi3", "chatml", "llama3", "gemma"):
-            with self.assertRaisesRegex(cli.JourneyError, "chat-template-mismatch"):
-                template.require_marker_family(self.zephyr_model(TINYLLAMA), other)
+            self.refused("chat-template-mismatch", self.zephyr_model(TINYLLAMA), other)
 
     def test_zephyr_refuses_a_model_whose_sequence_token_is_not_the_one_written(self):
-        other = self.zephyr_model(TINYLLAMA, tokens=("<s>", "<|endoftext|>"))
-        with self.assertRaisesRegex(cli.JourneyError, "chat-template-eos-mismatch"):
-            template.require_marker_family(other, "zephyr")
-        for path in (self.zephyr_model(TINYLLAMA, eos=None), self.zephyr_model(TINYLLAMA, eos=2)):
-            with self.assertRaisesRegex(cli.JourneyError, "gguf-eos-unknown"):
-                template.require_marker_family(path, "zephyr")
+        for tokens in (("<s>", "<|endoftext|>"), ("<s>", "</s>x")):
+            self.refused("chat-template-eos-mismatch", self.zephyr_model(TINYLLAMA, tokens=tokens))
+        self.refused("gguf-eos-not-control", self.zephyr_model(TINYLLAMA, kinds=(3, 1)))
+        for missing in ({"eos": None}, {"eos": 2}, {"tokens": None}, {"kinds": None}, {"kinds": (3,)}):
+            self.refused("gguf-eos-unknown", self.zephyr_model(TINYLLAMA, **missing))
+
+    def test_zephyr_metadata_of_the_wrong_shape_is_a_coded_failure(self):
+        numbers = struct.pack("<IIQ2I", 9, 4, 2, 0, 1)
+        oversize = struct.pack("<IIQ", 9, 8, template.MAX_STRINGS + 1)
+        self.refused("gguf-metadata-type", self.zephyr_model(TINYLLAMA, vocab=numbers))
+        with self.assertRaisesRegex(cli.JourneyError, "gguf-metadata-type"):
+            template.eos_text(self.zephyr_model(TINYLLAMA, vocab=oversize))
         wrong_kind = gguf([(template.KEY, string(TINYLLAMA)), (template.EOS_ID, string("1"))])
-        with self.assertRaisesRegex(cli.JourneyError, "gguf-template-type"):
-            template.require_marker_family(self.write(wrong_kind), "zephyr")
+        self.refused("gguf-metadata-type", self.write(wrong_kind))
 
     def test_duplicate_template_keys_fail(self):
         twice = gguf([(template.KEY, string(CHATML)), (template.KEY, string(ZEPHYR))])

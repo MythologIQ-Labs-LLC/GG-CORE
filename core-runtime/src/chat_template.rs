@@ -65,15 +65,15 @@ const CHATML: Markup = Markup {
     assistant: "<|im_start|>assistant\n",
     reserved: &[],
 };
-/// Zephyr closes every turn with the end-of-sequence token, so `</s>` and
-/// `<s>` in content would become real control tokens.
+/// Zephyr closes every turn with the end-of-sequence token, so `</s>`,
+/// `<s>` and `<unk>` in content would become real control tokens.
 const ZEPHYR: Markup = Markup {
     lead: "",
     system: Some(("<|system|>\n", "</s>\n")),
     user: ("<|user|>\n", "</s>\n"),
     history: "<|assistant|>\n",
     assistant: "<|assistant|>\n",
-    reserved: &["</s>", "<s>"],
+    reserved: &["</s>", "<s>", "<unk>"],
 };
 /// Qwen4's own template always opens with the reasoning-effort system
 /// block and renders earlier assistant turns with an empty think span.

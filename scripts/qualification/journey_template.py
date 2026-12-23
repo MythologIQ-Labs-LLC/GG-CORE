@@ -15,7 +15,7 @@ or any other ChatML template that mentions ``<think>``.
 
 ``zephyr`` writes a literal ``</s>`` after every turn, so for that ID the model's
 own template must also close turns with its end-of-sequence token and the GGUF's
-end-of-sequence token text must be exactly ``</s>``.
+end-of-sequence token must be a control token whose text is exactly ``</s>``.
 """
 import os
 import re
@@ -37,8 +37,9 @@ MARKERS = {
 CLOSERS = {"zephyr": ("eos_token", "</s>")}
 # The end-of-sequence token text an ID writes literally.
 EOS_TEXT = {"zephyr": "</s>"}
-EOS_ID, TOKENS = "tokenizer.ggml.eos_token_id", "tokenizer.ggml.tokens"
-# Markers of families the CLI has no template for.
+EOS_ID, TOKENS, TYPES = "tokenizer.ggml.eos_token_id", "tokenizer.ggml.tokens", "tokenizer.ggml.token_type"
+CONTROL = 3  # llama.cpp token type of a control token
+# Markers foreign to every ID that does not list them as its own closer.
 UNSUPPORTED = ("<|im_sep|>", "[INST]", "</s>")
 
 
@@ -51,8 +52,9 @@ def foreign(template_id):
 
 JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.S)
 SCALAR = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
-UINT32, STRING, ARRAY, MAX_STRING, MAX_KEYS, MAX_STRINGS = 4, 8, 9, 1 << 24, 1 << 16, 1 << 22
-KINDS = {KEY: STRING, EOS_ID: UINT32, TOKENS: ARRAY}
+UINT32, INT32, STRING, ARRAY, MAX_STRING, MAX_KEYS, MAX_STRINGS = 4, 5, 8, 9, 1 << 24, 1 << 16, 1 << 22
+KINDS = {KEY: STRING, EOS_ID: UINT32, TOKENS: ARRAY, TYPES: ARRAY}
+INNER = {TOKENS: STRING, TYPES: INT32}
 
 
 def _take(data, size):
@@ -95,14 +97,16 @@ def _skip(data, kind, size):
         raise JourneyError("gguf-unknown-type")
 
 
-def _value(data, kind):
-    if kind == STRING:
+def _value(data, key):
+    if KINDS[key] == STRING:
         return _string(data).decode("utf-8", "replace")
-    if kind == UINT32:
+    if KINDS[key] == UINT32:
         return struct.unpack("<I", _take(data, 4))[0]
     inner, count = struct.unpack("<IQ", _take(data, 12))
-    if inner != STRING or count > MAX_STRINGS:
-        raise JourneyError("gguf-template-type")
+    if inner != INNER[key] or count > MAX_STRINGS:
+        raise JourneyError("gguf-metadata-type")
+    if inner == INT32:
+        return struct.unpack(f"<{count}i", _take(data, 4 * count))
     return [_string(data) for _ in range(count)]
 
 
@@ -119,9 +123,9 @@ def metadata(path, wanted):
             if key not in wanted:
                 _skip(data, kind, size)
             elif kind != KINDS[key] or key in found:
-                raise JourneyError("gguf-template-type")
+                raise JourneyError("gguf-template-type" if key == KEY else "gguf-metadata-type")
             else:
-                found[key] = _value(data, kind)
+                found[key] = _value(data, key)
     return found
 
 
@@ -131,11 +135,13 @@ def embedded_template(path):
 
 
 def eos_text(path):
-    """The text of the GGUF's end-of-sequence token."""
-    found = metadata(path, (EOS_ID, TOKENS))
-    tokens, index = found.get(TOKENS), found.get(EOS_ID)
-    if tokens is None or index is None or index >= len(tokens):
+    """The text of the GGUF's end-of-sequence token, which must be a control token."""
+    found = metadata(path, (EOS_ID, TOKENS, TYPES))
+    tokens, kinds, index = found.get(TOKENS), found.get(TYPES), found.get(EOS_ID)
+    if tokens is None or kinds is None or index is None or index >= min(len(tokens), len(kinds)):
         raise JourneyError("gguf-eos-unknown")
+    if kinds[index] != CONTROL:
+        raise JourneyError("gguf-eos-not-control")
     return tokens[index].decode("utf-8", "replace")
 
 
