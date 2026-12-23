@@ -202,6 +202,7 @@ All rows decided. Recorded on the #161 convergence record (2026-12-22 and 2026-1
 | OD-14 | One pre-declared warm-up cancel per invocation is discarded. A cell is valid only on an idle host: no build, download, VM or game, and other-process CPU under 10% on average. Invalid cells are kept and marked |
 | OD-15 | Zephyr chat template added to the CLI |
 | OD-16 | #315 closed on Windows evidence; Ubuntu structured run carried under M6.1 |
+| OD-17 | The qualified v1 launch configuration sets `OMP_WAIT_POLICY=PASSIVE` in the environment that spawns the daemon (the daemon reports the inherited policy and never sets it). M2 is measured on that configuration; the default policy is not qualified for the decode and stream stop limits with more than one thread |
 
 ### macOS (owner decision, 2026-12-23)
 
