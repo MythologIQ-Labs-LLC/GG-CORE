@@ -17,7 +17,7 @@ import subprocess
 from daemon_json_contract import strict_document, version_has_feature
 import tempfile
 
-from journey_cli import JourneyError
+from journey_cli import JourneyError, finish_daemon, open_log
 from typed_onnx_negative import NegativeError, unauthenticated_refused
 from typed_onnx_readiness import wait_typed_ready
 
@@ -168,7 +168,7 @@ def exercise_models(binary, env, spec):
     denied_env = dict(env, CORE_AUTH_TOKEN=secrets.token_hex(32))
     denied = invoke(binary, denied_env, ["embed", "--model", embed, "--text", "Example."],
                     timeout=30)
-    required_refusal(denied, "authentication failed", "wrong-auth")
+    required_refusal(denied, "invalid handshake token", "wrong-auth")
     try:
         unauthenticated_refused(invoke, binary, env, embed)
     except NegativeError as exc:
@@ -179,7 +179,7 @@ def exercise_models(binary, env, spec):
             "missing_auth": "pass"}
 
 
-def run_checks(binary, spec, stage, timeout, stress=False):
+def run_checks(binary, spec, stage, timeout, stress=False, daemon_log=None, receipt=None):
     # A fresh endpoint/token tie the client to the daemon; no resource/sandbox overrides.
     env = {k: v for k, v in os.environ.items() if k != "CORE_AUTH_TOKEN" and not k.startswith("GG_CORE_")}
     env["CORE_AUTH_TOKEN"] = secrets.token_hex(32)
@@ -192,8 +192,8 @@ def run_checks(binary, spec, stage, timeout, stress=False):
         for task in ("embedding", "classification"):
             m = spec[task]
             args.extend(["--model", m["model"], "--model-id", m["id"]])
-        daemon = subprocess.Popen(args, cwd=stage, env=env, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL)
+        log = open_log(daemon_log, receipt)
+        daemon = subprocess.Popen(args, cwd=stage, env=env, stdout=log, stderr=log)
         try:
             failure = wait_typed_ready(_invoke_probe, binary, env, daemon, timeout)
             if failure is not None:
@@ -204,12 +204,7 @@ def run_checks(binary, spec, stage, timeout, stress=False):
                 checks["stress"] = typed_onnx_stress.exercise(binary, env, spec, daemon)
             return checks
         finally:
-            daemon.terminate()
-            try:
-                daemon.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                daemon.kill()
-                daemon.wait(timeout=10)
+            finish_daemon(daemon, 10, daemon_log, env["CORE_AUTH_TOKEN"])
 
 
 def main(argv=None):
@@ -218,6 +213,7 @@ def main(argv=None):
         parser.add_argument(flag, type=Path, required=True)
     parser.add_argument("--startup-timeout", type=int, default=180)
     parser.add_argument("--stress", action="store_true")
+    parser.add_argument("--daemon-log", type=Path, help="local daemon output (not in receipt)")
     add_runtime_args(parser)
     args = parser.parse_args(argv)
     receipt = {"schema": 1, "status": "FAIL", "scope": "offline_packaged_typed_onnx_functional",
@@ -234,9 +230,11 @@ def main(argv=None):
                        platform=platform.system())
         if args.stress:
             receipt["scope"] = "hosted_or_local_packaged_typed_onnx_bounded_stress"
-        receipt["checks"] = run_checks(binary, spec, args.stage.resolve(), args.startup_timeout, args.stress)
+        receipt["checks"] = run_checks(binary, spec, args.stage.resolve(), args.startup_timeout,
+                                       args.stress, args.daemon_log, args.receipt)
         receipt["status"] = "PASS"
-    except (AcceptanceError, JourneyError, OverflowError, ValueError, KeyError, OSError, TypeError) as exc:
+    except (AcceptanceError, JourneyError, OverflowError, ValueError, KeyError, OSError, TypeError,
+            subprocess.SubprocessError) as exc:
         receipt["error_code"] = (str(exc) if isinstance(exc, (AcceptanceError, JourneyError))
                                  else "invalid-input-or-environment")
     # Operator chooses a protected receipt directory.

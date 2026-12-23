@@ -6,7 +6,7 @@ from unittest import mock
 
 from cli_contract import CliContractError, check_public_cli
 
-VERSION = "0.10.0-rc.1"
+VERSION = "1.0.0-rc.1"
 
 
 def fake_result(args, **kwargs):

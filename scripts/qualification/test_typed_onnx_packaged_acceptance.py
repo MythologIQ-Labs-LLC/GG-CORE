@@ -40,9 +40,9 @@ class TestAcceptanceProbe(unittest.TestCase):
 
     def test_refusal_rejects_output_usage_exit_and_signal(self):
         for code, output in [(1, b"partial"), (2, b""), (-9, b"")]:
-            refused = subprocess.CompletedProcess([], code, output, b"authentication failed")
+            refused = subprocess.CompletedProcess([], code, output, b"invalid handshake token")
             with self.subTest(code=code), self.assertRaises(a.AcceptanceError):
-                a.required_refusal(refused, "authentication failed", "wrong-auth")
+                a.required_refusal(refused, "invalid handshake token", "wrong-auth")
 
     def test_embedding_requires_positive_integer_dimensions(self):
         for actual, expected in [(384.0, 384), (True, 1), (0, 0)]:
@@ -121,11 +121,11 @@ class TestAcceptanceProbe(unittest.TestCase):
                                        "confidence": 0.91}, "POSITIVE")
 
     def test_negative_cases_require_specific_error_evidence(self):
-        a.required_refusal(subprocess.CompletedProcess([], 1, b"", b"authentication failed"),
-                           "authentication failed", "wrong-auth")
+        a.required_refusal(subprocess.CompletedProcess([], 1, b"", b"invalid handshake token"),
+                           "invalid handshake token", "wrong-auth")
         with self.assertRaises(a.AcceptanceError):
             a.required_refusal(subprocess.CompletedProcess([], 1, b"", b"connection refused"),
-                               "authentication failed", "wrong-auth")
+                               "invalid handshake token", "wrong-auth")
         with self.assertRaises(a.AcceptanceError):
             a.required_refusal(subprocess.CompletedProcess([], 0, b"", b"not supported"),
                                "not supported", "wrong-task")

@@ -2,12 +2,13 @@
 
 GG-CORE can constrain GGUF generation to a restricted JSON Schema and return only a complete, validated document. It can also return a data-only tool proposal chosen from a host-supplied manifest. This page describes the contract as implemented in source.
 
-**Status (2026-12-22).** Implemented and integrated; not release-qualified. Recorded on #315:
+**Status (2026-12-23).** Implemented and integrated; not release-qualified. Recorded on #315:
 
-- Hosted Windows installed package at `28ef4147`: the 12-cell CLI gate passed on Qwen2.5-0.5B and SmolLM2-360M (24/24), with wire cancellation, deadline, adversarial and paired constrained/unconstrained observations. That run predates the token-limit refusal reason and the stricter refusal checker described in [STRUCTURED_CLI_GATE.md](STRUCTURED_CLI_GATE.md), so it does not qualify the current source or its negative cells.
-- Linux development host at `467ced45`: 59 structured library tests passed with the real Qwen fixture (`GG_CORE_REQUIRE_REAL_MODEL=1`). This is in-tree evidence, not an installed package.
+- Windows x64 CPU, signed development build of `9e62e861`, installed from the offline package: the 12-cell CLI gate passed on Qwen2.5-0.5B, SmolLM2-360M and TinyLlama-1.1B (Q4_K_M), with the corrected refusal checker and the token-limit cell.
+- Same build, `structured_measure.py`: peak commit above loaded idle was 30.7, 13.9 and 10.7 MiB on those three models against the 64 MiB scratch allowance, over two schemas and sequential requests. A caller saw the refusal a median 5.5 to 5.8 ms after writing a cancel and 8.1 to 10.4 ms past a 1500 ms deadline, each stop confirmed in the daemon's stop trace as inside native decode. The method reads with a 5 ms poll. These are observations on one host, not guaranteed bounds.
+- Earlier evidence (hosted Windows at `28ef4147`, Linux in-tree at `467ced45`) predates the current source.
 
-No installed run exists for the current source, for TinyLlama, or on Ubuntu or macOS. Nothing here is a frozen public support commitment.
+No installed run exists on Ubuntu or macOS. Nothing here is a frozen public support commitment.
 
 ## Schema contract
 
@@ -112,8 +113,7 @@ A completed proposal is a suggestion only. It is not authorization, not an invoc
 
 ## Outstanding
 
-- A fresh locked build of the current source and an installed 12-cell gate run with the corrected checker, including the `TokenLimit` cell and the request that follows it.
-- Installed evidence for each cell of the approved matrix in #160 (three GGUF families on Windows, Ubuntu and macOS), and independent acceptance.
-- Measured peak native memory and active-native cancellation latency. The 64 MiB scratch allowance is not a measured bound.
+- Installed evidence on Ubuntu and macOS for the approved matrix in #160, and independent acceptance.
+- The 64 MiB scratch allowance is supported by the Windows measurements above for small and mid-size grammars; it is still an accounting allowance, not a proven ceiling for every schema.
 - Known quality limits: repetition penalty also applies to JSON punctuation, and field order is alphabetical.
 - The structured CLI sends the prompt as raw text. Chat-template rendering is the host's responsibility on this path; there are no C or Python bindings for structured requests.

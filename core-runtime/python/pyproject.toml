@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "gg-core"
-# Taken from core-runtime/Cargo.toml by maturin (0.10.0-rc.1 -> 0.10.0rc1),
+# Taken from core-runtime/Cargo.toml by maturin (1.0.0-rc.1 -> 1.0.0rc1),
 # so the wheel version matches the native module's __version__ (PEP 440 form).
 dynamic = ["version"]
 description = "Python bindings for GG-CORE - Greatest Good - Contained Offline Restricted Execution"

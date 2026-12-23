@@ -18,7 +18,7 @@ def done(code=0, payload=None):
 
 
 def denied():
-    return subprocess.CompletedProcess([], 1, b"", b"Error: Protocol error: authentication failed: x")
+    return subprocess.CompletedProcess([], 1, b"", b"Error: Protocol error: authentication failed: Authentication error: Invalid handshake token")
 
 
 def unrelated():

@@ -191,7 +191,7 @@ OPTIONS:
     --max-tokens <N>     Maximum tokens to generate (default: 256)
     --temperature <T>    Sampling temperature 0-2 (0 = greedy; default 0.7)
     --chat-template ID   Opt-in model prompt format: qwen2.5, chatml, phi3,
-                         llama3, gemma, qwen4, qwen4-nothink
+                         llama3, gemma, qwen4, qwen4-nothink, zephyr
                          (must match the loaded model)
     --system TEXT        System instructions (requires --chat-template)
     --messages FILE      Conversation instead of --prompt/--system: a JSON

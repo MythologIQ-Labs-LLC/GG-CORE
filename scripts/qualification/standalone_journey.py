@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Integrated standalone operator journey through the packaged CLI (#161, C2).
 
-serve, infer/stream, concurrency, client-abort reclaim, auth/path refusals, typed ONNX
-embed/classify, A->B->A switch, hard kill + restart, persisted status, reused-operation
-refusal, GGUF->ONNX->GGUF cross-backend switch, S9 drain-timeout refusal. Offline,
-hash-pinned inputs; redacted receipt (codes only). Missing optional fixture = NOT_RUN.
+serve, infer/stream, chat-template marker family, concurrency, client-abort reclaim,
+auth/path refusals (each must name its reason), typed ONNX embed/classify, A->B->A switch,
+hard kill + restart, persisted status, reused-operation refusal, GGUF->ONNX->GGUF
+cross-backend switch, S9 drain-timeout refusal. Offline, hash-pinned inputs; redacted
+receipt (codes and input hashes only). Missing optional fixture or undeclared template =
+NOT_RUN. ``--daemon-log`` is unredacted local daemon output, never part of the receipt.
 """
 import argparse
 from installed_runtime_pin import add_runtime_args, runtime_receipt
@@ -20,12 +22,14 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 import journey_cli as cli
+import journey_template as template
 import journey_typed as typed
-from journey_spec import verify_spec
+from journey_spec import input_record, verify_spec
 from journey_cli import JourneyError
 
-SEQUENCE = ("identity", "ready", "probes", "infer", "stream", "concurrency", "abort_reclaim",
-            "auth_refusals", "path_refusals", "typed_onnx", "typed_classify", "switch_forward",
+SEQUENCE = ("identity", "ready", "probes", "infer", "stream", "chat_template", "concurrency",
+            "abort_reclaim", "auth_refusals", "path_refusals", "typed_onnx", "typed_classify",
+            "switch_forward",
             "switch_back", "restart_status", "reused_operation", "switch_to_onnx",
             "switch_from_onnx", "drain_refusal")
 
@@ -34,7 +38,14 @@ class Journey:
     def __init__(self, binary, spec, stage, env):
         self.binary, self.spec, self.stage, self.env = binary, spec, stage, env
         self.results, self.daemon, self.ops, self.daemon_log = {}, None, {}, None
+        self.receipt_path = None
         self.a, self.b = spec["model_a"], spec["model_b"]
+        # A model may answer a raw prompt with nothing; its declared template is the contract.
+        self.a_template = self.a.get("chat_template")
+
+    def serves_a(self, code, **kw):
+        cli.require_infer(self.binary, self.env, self.a["id"], code,
+                          chat_template=self.a_template, **kw)
 
     def run(self, name, fn):
         try:
@@ -42,7 +53,7 @@ class Journey:
             self.results[name] = outcome if isinstance(outcome, str) else "PASS"
         except JourneyError as exc:
             self.results[name] = "FAIL:" + str(exc)
-        except (ValueError, KeyError, IndexError) as exc:
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError) as exc:
             self.results[name] = "FAIL:malformed-" + type(exc).__name__
         except (OSError, subprocess.SubprocessError) as exc:
             self.results[name] = "FAIL:os-" + type(exc).__name__
@@ -51,7 +62,7 @@ class Journey:
         args = [str(self.binary), "serve", "--model", self.a["path"], "--model-id", self.a["id"]]
         extra = {k: str(v) for k, v in self.spec.get("daemon_env", {}).items()
                  if k.startswith("GG_CORE_") and k != "GG_CORE_SOCKET_PATH"}
-        log = open(self.daemon_log, "ab") if self.daemon_log else subprocess.DEVNULL
+        log = cli.open_log(self.daemon_log, self.receipt_path)
         self.daemon = subprocess.Popen(args, cwd=str(self.stage), env=dict(self.env, **extra),
                                        stdout=log, stderr=log)
         cli.wait_ready(self.binary, self.env, self.daemon, [self.a["id"]], 300)
@@ -72,7 +83,8 @@ class Journey:
 
     def concurrency(self):
         with ThreadPoolExecutor(3) as pool:
-            runs = list(pool.map(lambda _: cli.infer(self.binary, self.env, self.a["id"]), range(3)))
+            runs = list(pool.map(lambda _: cli.infer(self.binary, self.env, self.a["id"],
+                                                     chat_template=self.a_template), range(3)))
         if any(rc != 0 or size == 0 for rc, size in runs):
             raise JourneyError("concurrent-infer-failed")
 
@@ -80,55 +92,43 @@ class Journey:
         # Abort as many streams as the daemon admits at once; a leaked slot
         # would leave the following request queued until its timeout.
         for _ in range(int(self.spec.get("max_concurrent", 2))):
-            cli.abort_stream(self.binary, self.env, self.a["id"])
-        cli.require_infer(self.binary, self.env, self.a["id"], "infer-after-abort", timeout=120)
+            cli.abort_stream(self.binary, self.env, self.a["id"], chat_template=self.a_template)
+        self.serves_a("infer-after-abort", timeout=120)
 
     def auth_refusals(self):
         load = ["models", "load", self.b["path"], "--id", "intruder"]
         wrong = dict(self.env, CORE_AUTH_TOKEN=secrets.token_hex(32))
         missing = {k: v for k, v in self.env.items() if k != "CORE_AUTH_TOKEN"}
         for env, code in ((wrong, "wrong-token"), (missing, "missing-token")):
-            if not cli.refused(cli.invoke(self.binary, env, load, timeout=60)):
+            if not cli.refused(cli.invoke(self.binary, env, load, timeout=60), (cli.AUTH,)):
                 raise JourneyError(code + "-not-refused")
         if "intruder" in cli.list_models(self.binary, self.env):
             raise JourneyError("unauthenticated-load-registered")
 
     def path_refusals(self):
         before = cli.list_models(self.binary, self.env)
-        for rel, code in (("../outside.gguf", "traversal"), ("models", "directory")):
+        for rel, code, why in (("../outside.gguf", "traversal", cli.PATH_DENIED),
+                               ("models", "directory", cli.NOT_A_FILE)):
             res = cli.invoke(self.binary, self.env, ["models", "load", rel, "--id", "bad"], timeout=60)
-            if not cli.refused(res):
+            if not cli.refused(res, (why,)):
                 raise JourneyError(code + "-not-refused")
         if cli.list_models(self.binary, self.env) != before:
             raise JourneyError("refused-load-changed-registry")
-
-    def typed_onnx(self):
-        return typed.typed_onnx(self)
-
-    def typed_classify(self):
-        return typed.typed_classify(self)
-
-    def switch_to_onnx(self):
-        return typed.switch_to_onnx(self)
-
-    def switch_from_onnx(self):
-        return typed.switch_from_onnx(self)
-
-    def drain_refusal(self):
-        return typed.drain_refusal(self)
 
     def switch(self, src, dst, key):
         handle = cli.list_models(self.binary, self.env)[src["id"]][0]
         op = self.ops[key] = secrets.token_hex(32)
         args = ["models", "switch", src["id"], str(handle), dst["path"], dst["id"],
                 "--wait-ms", "60000", "--operation-id", op]
+        if dst.get("chat_template") is not None:
+            template.require_marker_family(self.stage / dst["path"], dst["chat_template"])
         if cli.invoke(self.binary, self.env, args, timeout=600).returncode != 0:
             raise JourneyError("switch-not-loaded")
         cli.wait_ready(self.binary, self.env, self.daemon, [dst["id"]], 120)
         cli.require_infer(self.binary, self.env, dst["id"], "target-does-not-serve",
                           chat_template=dst.get("chat_template"))
-        if cli.infer(self.binary, self.env, src["id"])[0] == 0:
-            raise JourneyError("source-still-served")
+        cli.require_not_served(self.binary, self.env, cli.infer_args(src["id"]),
+                               "source-still-served")
 
     def restart_status(self):
         self.daemon.kill()  # hard stop: persisted status must not need a clean exit
@@ -143,24 +143,27 @@ class Journey:
         handle = cli.list_models(self.binary, self.env)[self.a["id"]][0]
         args = ["models", "switch", self.a["id"], str(handle), self.b["path"], "other",
                 "--wait-ms", "1000", "--operation-id", self.ops["forward"]]
-        if cli.invoke(self.binary, self.env, args, timeout=120).returncode != 1:
+        if not cli.refused(cli.invoke(self.binary, self.env, args, timeout=120),
+                           (cli.REUSED_OPERATION,)):
             raise JourneyError("reused-operation-not-refused")
-        cli.require_infer(self.binary, self.env, self.a["id"], "source-lost-after-refusal")
+        self.serves_a("source-lost-after-refusal")
 
     def run_all(self):
         steps = {
             "identity": self.identity, "ready": self.serve, "probes": self.probes,
-            "infer": lambda: cli.require_infer(self.binary, self.env, self.a["id"], "infer-failed"),
-            "stream": lambda: cli.require_infer(self.binary, self.env, self.a["id"], "stream-failed",
-                                                stream=True),
+            "infer": lambda: self.serves_a("infer-failed"),
+            "stream": lambda: self.serves_a("stream-failed", stream=True),
+            "chat_template": lambda: template.chat_template(self),
             "concurrency": self.concurrency, "abort_reclaim": self.abort_reclaim,
             "auth_refusals": self.auth_refusals, "path_refusals": self.path_refusals,
-            "typed_onnx": self.typed_onnx, "typed_classify": self.typed_classify,
+            "typed_onnx": lambda: typed.typed_onnx(self),
+            "typed_classify": lambda: typed.typed_classify(self),
             "switch_forward": lambda: self.switch(self.a, self.b, "forward"),
             "switch_back": lambda: self.switch(self.b, self.a, "back"),
             "restart_status": self.restart_status, "reused_operation": self.reused_operation,
-            "switch_to_onnx": self.switch_to_onnx, "switch_from_onnx": self.switch_from_onnx,
-            "drain_refusal": self.drain_refusal,
+            "switch_to_onnx": lambda: typed.switch_to_onnx(self),
+            "switch_from_onnx": lambda: typed.switch_from_onnx(self),
+            "drain_refusal": lambda: typed.drain_refusal(self),
         }
         needs = {"switch_back": ("switch_forward",), "restart_status": ("switch_back",),
                  "reused_operation": ("restart_status",),
@@ -180,13 +183,7 @@ class Journey:
         return self.results
 
     def stop(self):
-        if self.daemon and self.daemon.poll() is None:
-            self.daemon.terminate()
-            try:
-                self.daemon.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                self.daemon.kill()
-                self.daemon.wait(timeout=30)
+        cli.finish_daemon(self.daemon, 30, self.daemon_log, self.env.get("CORE_AUTH_TOKEN"))
 
 
 PIPE_PREFIX = "\\\\.\\pipe\\ggjourney-"  # \\.\pipe\ggjourney-
@@ -224,15 +221,17 @@ def main(argv=None):
         binary = verify_spec(spec, stage)
         receipt["runtime_custody"] = runtime_receipt(args, binary, spec["source_commit"])
         receipt["binary_sha256"] = spec["binary_sha256"]
+        receipt["inputs"] = input_record(spec)  # verified against the staged files above
         with tempfile.TemporaryDirectory(prefix="ggjourney-") as temp:
             journey = Journey(binary, spec, stage, client_env(temp))
-            journey.daemon_log = args.daemon_log
+            journey.daemon_log, journey.receipt_path = args.daemon_log, args.receipt
             try:
                 receipt["steps"] = journey.run_all()
             finally:
                 journey.stop()
         receipt["verdict"] = verdict(receipt["steps"])
-    except (JourneyError, KeyError, ValueError, OSError) as exc:
+    except (JourneyError, KeyError, ValueError, TypeError, AttributeError, OverflowError,
+            OSError, subprocess.SubprocessError) as exc:
         receipt["verdict"] = "FAIL"
         receipt["error"] = str(exc) if isinstance(exc, JourneyError) else type(exc).__name__
     args.receipt.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")

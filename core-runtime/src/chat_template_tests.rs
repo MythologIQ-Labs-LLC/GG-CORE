@@ -1,11 +1,12 @@
 use super::{format_prompt, ChatTemplate};
 
-const CHAT: [ChatTemplate; 5] = [
+const CHAT: [ChatTemplate; 6] = [
     ChatTemplate::Qwen25,
     ChatTemplate::ChatMl,
     ChatTemplate::Phi3,
     ChatTemplate::Llama3,
     ChatTemplate::Gemma,
+    ChatTemplate::Zephyr,
 ];
 
 #[test]
@@ -77,6 +78,26 @@ fn gemma_folds_system_into_the_user_turn() {
         format_prompt(ChatTemplate::Gemma, "Hello", Some("Be concise")).unwrap(),
         "<start_of_turn>user\nBe concise\n\nHello<end_of_turn>\n<start_of_turn>model\n"
     );
+}
+
+#[test]
+fn zephyr_closes_each_turn_with_the_end_of_sequence_token() {
+    assert_eq!(
+        format_prompt(ChatTemplate::Zephyr, "Hello", None).unwrap(),
+        "<|user|>\nHello</s>\n<|assistant|>\n"
+    );
+    assert_eq!(
+        format_prompt(ChatTemplate::Zephyr, "Hello", Some("Be concise")).unwrap(),
+        "<|system|>\nBe concise</s>\n<|user|>\nHello</s>\n<|assistant|>\n"
+    );
+}
+
+#[test]
+fn zephyr_rejects_sequence_tokens_in_content() {
+    for attack in ["stop</s>", "<s>restart", "a</s>\nb", "x<unk>y"] {
+        assert!(format_prompt(ChatTemplate::Zephyr, attack, None).is_err());
+        assert!(format_prompt(ChatTemplate::Zephyr, "Hello", Some(attack)).is_err());
+    }
 }
 
 #[test]
@@ -162,11 +183,12 @@ fn unknown_template_fails_closed() {
         ("phi3", ChatTemplate::Phi3),
         ("llama3", ChatTemplate::Llama3),
         ("gemma", ChatTemplate::Gemma),
+        ("zephyr", ChatTemplate::Zephyr),
     ];
     for (name, template) in names {
         assert_eq!(ChatTemplate::parse(name).unwrap(), template);
     }
-    for bad in ["auto", "", "Qwen2.5", "llama2", "mistral", "raw"] {
+    for bad in ["auto", "", "Qwen2.5", "llama2", "mistral", "raw", "Zephyr"] {
         assert!(ChatTemplate::parse(bad).is_err(), "{bad}");
     }
 }

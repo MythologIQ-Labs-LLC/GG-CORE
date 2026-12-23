@@ -10,6 +10,7 @@ from installed_runtime_pin import add_runtime_args, runtime_receipt
 import json
 from pathlib import Path
 import secrets
+import subprocess
 import sys
 import tempfile
 
@@ -146,6 +147,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--spec", required=True, type=Path)
     parser.add_argument("--receipt", required=True, type=Path)
+    parser.add_argument("--daemon-log", type=Path, help="local daemon output (not in receipt)")
     add_runtime_args(parser)
     args = parser.parse_args(argv)
     receipt = {"schema": "gg-core-structured-cli-gate-v1"}
@@ -159,14 +161,16 @@ def main(argv=None):
                        model_sha256=spec["model_a"]["sha256"])
         with tempfile.TemporaryDirectory(prefix="ggstructured-") as temp:
             journey = Journey(binary, spec, stage, client_env(temp))
+            journey.daemon_log, journey.receipt_path = args.daemon_log, args.receipt
             try:
                 receipt["steps"] = Gate(journey, Path(temp)).run()
             finally:
                 journey.stop()
         receipt["verdict"] = gate_verdict(receipt["steps"])
-    except (cli.JourneyError, KeyError, ValueError, OSError) as exc:
+    except (cli.JourneyError, KeyError, ValueError, TypeError, AttributeError, OverflowError,
+            OSError, subprocess.SubprocessError) as exc:
         receipt["verdict"] = "FAIL"
-        receipt["error"] = type(exc).__name__
+        receipt["error"] = str(exc) if isinstance(exc, cli.JourneyError) else type(exc).__name__
     args.receipt.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n",
                             encoding="utf-8")
     print(json.dumps(receipt, indent=2, sort_keys=True))
