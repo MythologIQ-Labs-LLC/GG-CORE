@@ -203,6 +203,7 @@ All rows decided. Recorded on the #161 convergence record (2026-12-22 and 2026-1
 | OD-15 | Zephyr chat template added to the CLI |
 | OD-16 | #315 closed on Windows evidence; Ubuntu structured run carried under M6.1 |
 | OD-17 | The qualified v1 launch configuration sets `OMP_WAIT_POLICY=PASSIVE` in the environment that spawns the daemon (the daemon reports the inherited policy and never sets it). M2 is measured on that configuration; the default policy is not qualified for the decode and stream stop limits with more than one thread |
+| OD-18 | Memory-aware adaptive switching is in v1 scope (owner decision 2026-12-23, an authorised scope addition): a step up only when the host has room in RAM and VRAM now, a step down on sustained host memory shortage, both explained in adaptive status. GG-CORE takes no action on other processes. Plan: [V1_MEMORY_AWARE_SWITCHING_PLAN.md](../integration/V1_MEMORY_AWARE_SWITCHING_PLAN.md); implementation waits for its audit. The NVIDIA CUDA runtime DLLs ship inside CUDA packages unsigned and SHA-256-pinned, never signed with the MythologIQ certificate (same date). |
 
 ### macOS (owner decision, 2026-12-23)
 
