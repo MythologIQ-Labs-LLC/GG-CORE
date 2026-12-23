@@ -4,7 +4,9 @@ Nothing here starts nvidia-smi, a daemon or a model: every probe is faked."""
 import json
 import os
 import subprocess
+import sys
 import threading
+import time
 import unittest
 
 import adaptive_native_lib as lib
@@ -96,6 +98,58 @@ class Vram(unittest.TestCase):
         self.assertIsNone(sampling.start_vram(99, threading.Event(), 0, self.fail))
         self.assertEqual(sampling.vram_receipt(None),
                          {"status": "not_sampled", "reason": "n_gpu_layers=0", "samples": []})
+
+
+def lines(*text, then=""):
+    """A stand-in for the PowerShell counter stream."""
+    body = "import sys,time\n" + "".join(f"print({x!r},flush=True)\n" for x in text) + then
+    return lambda pid: [sys.executable, "-c", body]
+
+
+class Counter(unittest.TestCase):
+    def sampler(self, *text, then="", timeout=20):
+        got = sampling.CounterSampler(7, lines(*text, then=then), timeout)
+        self.addCleanup(got.close)
+        return got
+
+    def test_values_and_gaps(self):
+        got = self.sampler("1,3298820096", "0,0", "error", "N/A", "2,0")
+        rows = [got(7) for _ in range(6)]
+        self.assertEqual([(r["used_mib"], r["reason"]) for r in rows],
+                         [(3146, None), (None, "process_not_listed"), (None, "counter_read_failed"),
+                          (None, "unparseable"), (0, None), (None, "counter_stopped")])
+        self.assertEqual([r["available"] for r in rows], [True, False, False, False, True, False])
+        self.assertEqual(got(7)["reason"], "counter_stopped")
+
+    def test_a_reading_keeps_its_arrival_time(self):
+        got = self.sampler("1,1048576", then="time.sleep(60)")
+        while got.lines.empty():
+            time.sleep(0.01)
+        arrived = int(time.time() * 1000)
+        time.sleep(0.3)
+        self.assertLessEqual(got(7)["t_ms"], arrived)
+
+    def test_a_silent_or_missing_counter_is_a_recorded_gap(self):
+        self.assertEqual(self.sampler(then="time.sleep(60)", timeout=0.05)(7)["reason"], "counter_timeout")
+        missing = sampling.CounterSampler(7, lambda pid: ["no-such-program-gg"])
+        self.assertEqual(missing(7)["reason"], "counter_not_run")
+        missing.close()
+
+    def test_poller_stops_the_counter_process_and_names_it(self):
+        halt, got = threading.Event(), self.sampler("1,2097152", then="time.sleep(60)", timeout=0.2)
+        poller = sampling.start_vram(7, halt, 99, got)
+        while not poller.samples:
+            time.sleep(0.01)
+        halt.set()
+        receipt = sampling.vram_receipt(poller)
+        self.assertEqual(receipt["samples"][0]["used_mib"], 2)
+        self.assertIn("GPU Process Memory", receipt["query"])
+        self.assertIsNotNone(got.proc.poll())
+
+    def test_the_command_filters_on_the_process(self):
+        command = sampling.counter_command(4321)
+        self.assertIn("'pid_4321_*'", command[-1])
+        self.assertIn("'\\GPU Process Memory(*)\\Dedicated Usage'", command[-1])
 
 
 class FakeDaemon:
