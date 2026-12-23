@@ -105,6 +105,16 @@ class GpuReport(unittest.TestCase):
                 self.assertEqual({s["gpu_pressure"] for s in got["gpu"]["switches"]}, {"no_vram_samples"})
                 self.assertIsNone(got["gpu"]["after_unload_mib"])
 
+    def test_a_reading_about_every_second_still_covers_each_switch(self):
+        # The Windows counter gives one reading per second at best; phase must not matter.
+        self.receipt["n_gpu_layers"] = 35
+        for phase in range(0, 1300, 100):
+            with self.subTest(phase=phase):
+                self.run["vram"] = {"status": "sampled", "samples": [
+                    vram(t) for t in range(phase, 52000, 1300)]}
+                got = self.screen()
+                self.assertEqual((got["screen"], got["checks"]["vram_observed"]), ("CONSISTENT", True))
+
     def test_gpu_run_with_vram_series_reports_each_switch(self):
         self.receipt["n_gpu_layers"] = 35
         self.run["vram"] = {"status": "sampled", "samples": [

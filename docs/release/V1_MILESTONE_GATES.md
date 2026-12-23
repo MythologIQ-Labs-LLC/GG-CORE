@@ -56,7 +56,7 @@ It grants no merge, tag, signing or release authority. Tags and releases stay be
 | M0.1 | This specification approved by the owner | #155 output; R161 B12 | [Owner decision record on #155](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/155#issuecomment-7970707930) (2026-12-22). Recorded; the page is not yet on the target branch | B12 |
 | M0.2 | One integration SHA: `main` docs and governance, wave 1 and the fuzz lock merged; locked metadata and build check | R161 F2, B1 | Merge commit on the candidate line; `cargo metadata --locked` and locked build log | B1 |
 | M0.3 | Version on the 1.0.0 line | R161 B2; #157 version directive | Version commit; `gg-core-cli version --json` from the build | B2 |
-| M0.4 | D4 independent source, security and licence review of the pinned binding; cargo-deny green with no broad Git exception | D4; R161 F2, B3 | Reviewer verdict; `cargo deny --frozen check` log; `scripts/qualification/d4_native_source.py` receipt | B3 |
+| M0.4 | D4 independent source, security and licence review of the pinned binding; cargo-deny green with no broad Git exception | D4; R161 F2, B3 | [AI source review, accepted by the owner on 2026-12-22](D4_ENGINE_SOURCE_REVIEW.md); `cargo deny --frozen check` log; `scripts/qualification/d4_native_source.py` receipt | B3 |
 
 Stop: any M0 gate not PASS blocks every native run that is meant to count. Rollback: `302445ec`. Decides: owner (M0.1, M0.3, M0.4 admission); integrator performs M0.2.
 

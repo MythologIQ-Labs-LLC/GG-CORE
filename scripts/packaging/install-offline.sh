@@ -58,7 +58,11 @@ open_package() {
   if [ -d "$PKG" ]; then PKG_DIR="$(cd -- "$PKG" && pwd -P)"; return 0; fi
   [ -f "$PKG" ] || die "package not found: $PKG"
   WORK="$(mktemp -d)"
-  if tar -tzf "$PKG" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then die "archive contains unsafe paths"; fi
+  # List first, then match: `tar | grep -q` under pipefail reports tar's
+  # SIGPIPE when grep stops early, and an unsafe path would read as safe.
+  local listing
+  listing="$(tar -P -tzf "$PKG")" || die "archive cannot be listed"
+  if grep -Eq '(^/|(^|/)\.\.(/|$))' <<<"$listing"; then die "archive contains unsafe paths"; fi
   tar --no-same-owner -C "$WORK" -xzf "$PKG" || die "archive extraction failed"
   local roots
   roots="$(find "$WORK" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
@@ -76,7 +80,10 @@ verify_source() {
 }
 
 # Copy into a temporary sibling, verify the copy, then rename into place.
+# The service user must be able to read and run it, whatever the operator's
+# umask (077 is common on hardened hosts) or the package directory's modes.
 place_version() {
+  umask 022
   ROOT="$PREFIX/gg-core"
   DEST="$ROOT/$VERSION"
   mkdir -p -- "$ROOT"
@@ -88,7 +95,7 @@ place_version() {
   fi
   local incoming="$ROOT/.incoming.$VERSION.$$"
   cp -R -- "$PKG_DIR" "$incoming"
-  chmod -R go-w -- "$incoming"
+  chmod -R u=rwX,go=rX -- "$incoming"
   verify_package_dir "$incoming" "$PIN" || { rm -rf -- "$incoming"; die "copied package failed verification"; }
   mv -T -- "$incoming" "$DEST"
 }

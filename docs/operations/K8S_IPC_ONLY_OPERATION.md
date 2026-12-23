@@ -14,7 +14,7 @@ port-forward, add a container port, or front the daemon with an HTTP proxy.
 | Element | Source behaviour |
 | --- | --- |
 | Socket path | `config.socketPath` (default `/var/run/gg-core/gg-core.sock`), passed as `GG_CORE_SOCKET_PATH` |
-| Socket volume | `socket`, an `emptyDir` mounted at `/var/run/gg-core`; it lives and dies with the Pod |
+| Socket volume | `socket`, an `emptyDir` mounted at `/var/run/gg-core`; it lives and dies with the Pod, so it outlives a restarted container. A container killed without its graceful stop leaves its socket file there; the next `serve` removes it when it is owned by the daemon and refuses connections |
 | Directory rule | The daemon binds only when the socket's parent directory is owned by its effective UID and is not group/other-writable. It creates the socket file `0600` |
 | Ownership helper | Off by default. `socketVolumeInit.enabled=true` adds the `prepare-socket-dir` init container. It runs `/app/gg-core prepare-k8s-socket-dir --uid <runAsUser>` as root with only `CAP_CHOWN`, sets the emptyDir to mode `0700` and gives it to the daemon UID. It needs an image that ships that subcommand, and cluster admission must allow the init container |
 | Auth | `CORE_AUTH_TOKEN` comes only from an existing Secret (`auth.existingSecretName`, `auth.secretKey`). Without it, `serve` refuses to start |

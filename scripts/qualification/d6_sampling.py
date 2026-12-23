@@ -1,9 +1,14 @@
 """Collector-side GPU prerequisites for the native adaptive DEV-RUN (#50, #137).
 
 The GPU-layers parameter, a per-process VRAM sampler and a process CPU clock. Each probe
-is injectable so tests never start nvidia-smi. A value that could not be measured is
-recorded as unavailable with a reason, never as zero."""
+is injectable so tests never start nvidia-smi or PowerShell. A value that could not be
+measured is recorded as unavailable with a reason, never as zero.
+
+On Windows the sampler reads the 'GPU Process Memory' counters, as qwen4_process.py does:
+under WDDM nvidia-smi reports per-process memory as N/A (recorded on the reference
+workstation, #289), so an nvidia-smi series there could never pass `vram_observed`."""
 import os
+import queue
 import subprocess
 import threading
 import time
@@ -67,6 +72,71 @@ def vram_sample(pid, run=run_query):
     return {"t_ms": int(time.time() * 1000), "available": True, "used_mib": value, "reason": None}
 
 
+def counter_command(pid):
+    """One PowerShell process printing `instances,bytes` for `pid`, about once a second.
+
+    One process, not one per sample: starting PowerShell and Get-Counter each time would
+    leave gaps longer than the report accepts around a switch. No `-f` inside the call:
+    PowerShell would read its comma as a second method argument."""
+    script = ("$ErrorActionPreference='Stop'; while ($true) { $n=0; $t=0; try { "
+              "foreach ($s in (Get-Counter '\\GPU Process Memory(*)\\Dedicated Usage').CounterSamples) "
+              f"{{ if ($s.InstanceName -like 'pid_{int(pid)}_*') {{ $t += $s.CookedValue; $n++ }} }}; "
+              "[Console]::Out.WriteLine([string]$n + ',' + [string][int64]$t) } "
+              "catch { [Console]::Out.WriteLine('error'); Start-Sleep -Milliseconds 200 } }")
+    return ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
+
+
+def counter_value(line):
+    """(MiB, None) for one counter line, or (None, reason)."""
+    cells = line.strip().split(",")
+    if cells == ["error"]:
+        return None, "counter_read_failed"
+    if len(cells) != 2 or not all(c.isascii() and c.isdecimal() for c in cells):
+        return None, "unparseable"
+    return (int(cells[1]) >> 20, None) if int(cells[0]) else (None, "process_not_listed")
+
+
+class CounterSampler:
+    """Reads the counter stream; each reading keeps the time its line arrived."""
+
+    def __init__(self, pid, command=counter_command, timeout=10):
+        self.timeout, self.lines, self.proc = timeout, queue.Queue(), None
+        self.query = "GPU Process Memory(*)\\Dedicated Usage"
+        try:
+            self.proc = subprocess.Popen(command(pid), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                         stderr=subprocess.DEVNULL)
+        except OSError:
+            return
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
+
+    def _read(self):
+        for raw in self.proc.stdout:
+            self.lines.put((int(time.time() * 1000), raw.decode("utf-8", "replace")))
+        self.lines.put(None)
+
+    def __call__(self, pid):
+        if self.proc is None:
+            return unavailable("counter_not_run")
+        try:
+            item = self.lines.get(timeout=self.timeout)
+        except queue.Empty:
+            return unavailable("counter_timeout")
+        if item is None:
+            self.lines.put(None)  # Stay ended; every later sample records the gap.
+            return unavailable("counter_stopped")
+        value, reason = counter_value(item[1])
+        return {"t_ms": item[0], "available": reason is None, "used_mib": value, "reason": reason}
+
+    def close(self):
+        if self.proc is not None:
+            self.proc.kill()
+            self.proc.wait()
+            self.reader.join(timeout=5)
+            if not self.reader.is_alive():
+                self.proc.stdout.close()  # Closing under a blocked read would deadlock.
+
+
 class VramPoller(threading.Thread):
     """Samples beside the status poller and stops on the same event."""
 
@@ -83,10 +153,15 @@ class VramPoller(threading.Thread):
             self.halt.wait(self.interval)
 
 
-def start_vram(pid, halt, layers, sample=vram_sample):
+def default_sample(pid):
+    return CounterSampler(pid) if os.name == "nt" else vram_sample
+
+
+def start_vram(pid, halt, layers, sample=None):
     """A running poller for a GPU run; None for a CPU run, which is not sampled."""
     if layers == 0:
         return None
+    sample = sample or default_sample(pid)
     poller = VramPoller(pid, halt, sample)
     poller.start()
     return poller
@@ -96,7 +171,8 @@ def vram_receipt(poller):
     if poller is None:
         return {"status": "not_sampled", "reason": "n_gpu_layers=0", "samples": []}
     poller.join(timeout=30)
-    return {"status": "sampled", "query": " ".join(QUERY), "pid": poller.pid,
+    getattr(poller.sample, "close", lambda: None)()
+    return {"status": "sampled", "query": getattr(poller.sample, "query", " ".join(QUERY)), "pid": poller.pid,
             "samples": list(poller.samples)}
 
 

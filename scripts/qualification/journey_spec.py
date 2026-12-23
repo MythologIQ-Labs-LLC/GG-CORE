@@ -50,3 +50,9 @@ def input_record(spec):
             out[key] = {name: fixture[name]
                         for name in ("path_sha256", "manifest_sha256", "tokenizer_sha256")}
     return out
+
+
+def gpu_layers(spec):
+    """The layer offload the daemon was started with. Only the spec's ``daemon_env`` sets
+    it: GG_CORE_* names in the shell are dropped, so a CUDA cell run without it is a CPU run."""
+    return str(spec.get("daemon_env", {}).get("GG_CORE_N_GPU_LAYERS", "0"))
