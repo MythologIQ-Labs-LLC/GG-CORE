@@ -65,7 +65,7 @@ Revision 1 was VETOed (`docs/archive/agent-staging/AUDIT_REPORT_SELECTION_TRACE.
 
 **V1: disclosure.** The trace does **not** emit `HardwareProfile`. The planner still receives the full profile (detected once with `lifecycle.resource_limits()`), but the response carries only `hardware: { logical_cpus, cpu, cuda, metal }`:
 - `logical_cpus` is already in `capabilities_response`;
-- `cpu`/`cuda`/`metal` are `TargetAvailability` values that `detect_local()` sets from constants (`verified_available`/`unknown`/`unknown`), so they disclose nothing live.
+- `cpu`/`cuda`/`metal` are `TargetAvailability` values. `cpu` and `metal` are constants (`verified_available`/`unknown`). `cuda` is read by `detect_local()` from a boot-time cache (OD-11): the probe runs at most once at daemon boot, only when GPU offload is configured, before identity is recorded; never on a request; in-process callers stay `unknown`. A layers>0 daemon without a preloaded model now records the loaded CUDA driver in its environment identity. The value discloses only whether a CUDA device was registered at boot, not memory or occupancy.
 
 `unreserved_ram_bytes`, `unreserved_vram_bytes` and `cpu_architecture` are never emitted. A test pins the exact key set of `hardware`. Residual: `over_hardware_headroom` and `hardware_headroom_unknown` refusals are only reachable after `unqualified` and `unverified_custody`, which every daemon-built offer fails today. When an evidence registry makes them reachable, the occupancy disclosure must be re-reviewed (recorded under Not in scope).
 
@@ -162,7 +162,7 @@ All functions stay at 40 lines or fewer and nesting at 3 or fewer. Recorded over
 | Condition | How it is met |
 |---|---|
 | R2-C1 | `fixed_policy_refuses_even_fully_evidenced_offers_under_every_preference` runs a resident and a cold fully evidenced offer under all three preferences. It asserts the evidence checks pass (`refusal: None`), the action is `Refuse(_)`, and no `use_resident`/`propose_*` tag appears. |
-| R2-C2 | `hardware_reports_only_disclosed_facts` pins the keys to `{cpu, cuda, logical_cpus, metal}` and `cuda`/`metal` to `"unknown"`. It feeds a known `unreserved_ram_bytes` and asserts that neither `unreserved_ram_bytes` nor `cpu_architecture` is serialized. |
+| R2-C2 | `hardware_reports_only_disclosed_facts` pins the keys to `{cpu, cuda, logical_cpus, metal}` and `cuda`/`metal` to `"unknown"` (the unwarmed value; since OD-11 `cuda` can differ only on a GPU-configured daemon after its single boot-time probe). It feeds a known `unreserved_ram_bytes` and asserts that neither `unreserved_ram_bytes` nor `cpu_architecture` is serialized. |
 | R2-C3 | Measured: `main.rs` 252→254 (+2); `protocol_types.rs` 361→365 (+4); `handler.rs` 486→448 (net −38). New files are all ≤250 lines (largest `selection_trace.rs` 250, `selection_trace_tests.rs` 243). Longest new function is 35 lines, and nesting is ≤3. |
 | R2-C4 | `zero_configured_budget_with_a_real_offer_fails_closed` runs the planner on one offer. `no_models_and_no_allow_list_is_no_eligible_model` covers the shortcut separately. |
 | R2-C5 | `plan_with_catalog_hardware_and_preference` is `pub(crate)` and documents that production passes the snapshot's in-crate catalog. The test-seam comment was corrected. |

@@ -63,7 +63,7 @@ This change **does not** create a trusted evidence registry; public Rust candida
 
 ## 2026-11-25: owner-budget hardware evidence after PR #295 (#50)
 
-HardwareProfile::detect_with_limits(Some(&limits)) observes the shared ResourceLimits counter used for resident model weights and request working-memory reservations. It reports max_total_memory - current_memory as available configured admission budget, NOT physically free RAM. It is an advisory point-in-time snapshot and is not a load or reroute permit. The canonical reserve_resident and working-memory admission remain authoritative. With no configured limits headroom stays unknown. CUDA/Metal and VRAM remain unknown.
+HardwareProfile::detect_with_limits(Some(&limits)) observes the shared ResourceLimits counter used for resident model weights and request working-memory reservations. It reports max_total_memory - current_memory as available configured admission budget, NOT physically free RAM. It is an advisory point-in-time snapshot and is not a load or reroute permit. The canonical reserve_resident and working-memory admission remain authoritative. With no configured limits headroom stays unknown. Metal and VRAM remain unknown. CUDA availability comes from the boot-time accelerator cache on a daemon started with GPU offload configured, and is unknown otherwise, including for in-process callers.
 
 plan_model_selection_with_local_limits is an opt-in library-only proposal helper that uses this locally read budget and preserves all host allowlists, qualification, custody, task and final admission checks. Its values may be stale immediately due to concurrency. No execution, switching or network behavior is added.
 
@@ -106,7 +106,7 @@ Any consumer may inspect compiled paths, but a selector still must refuse a targ
 
 ## 2026-11-25: owner-budget hardware evidence after PR #295 (#50)
 
-HardwareProfile::detect_with_limits(Some(&limits)) observes the shared ResourceLimits counter used for resident model weights and request working-memory reservations. It reports max_total_memory - current_memory as available configured admission budget, NOT physically free RAM. It is an advisory point-in-time snapshot and is not a load or reroute permit. The canonical reserve_resident and working-memory admission remain authoritative. With no configured limits headroom stays unknown. CUDA/Metal and VRAM remain unknown.
+HardwareProfile::detect_with_limits(Some(&limits)) observes the shared ResourceLimits counter used for resident model weights and request working-memory reservations. It reports max_total_memory - current_memory as available configured admission budget, NOT physically free RAM. It is an advisory point-in-time snapshot and is not a load or reroute permit. The canonical reserve_resident and working-memory admission remain authoritative. With no configured limits headroom stays unknown. Metal and VRAM remain unknown. CUDA availability comes from the boot-time accelerator cache on a daemon started with GPU offload configured, and is unknown otherwise, including for in-process callers.
 
 plan_model_selection_with_local_limits is an opt-in library-only proposal helper that uses this locally read budget and preserves all host allowlists, qualification, custody, task and final admission checks. Its values may be stale immediately due to concurrency. No execution, switching or network behavior is added.
 

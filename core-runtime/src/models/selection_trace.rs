@@ -14,7 +14,8 @@
 //!
 //! Output-only: every type is `Serialize` without `Deserialize`.
 //! Disclosure: the trace reports only hardware facts already disclosed by
-//! the capability snapshot plus constant target availability; it never
+//! the capability snapshot plus target availability (CUDA from the
+//! boot-time accelerator cache, otherwise `unknown`); it never
 //! emits live budget headroom or the CPU architecture. It adds the runtime
 //! executable and environment digests (cached at boot; the environment's
 //! facts themselves are never emitted) and a per-candidate custody boolean;
@@ -121,7 +122,8 @@ pub struct SelectionTrace<'s> {
 }
 
 /// Build the trace. `hardware` is the profile the planner judges against;
-/// only its constant target availability is reported.
+/// only its target availability is reported (CUDA from the boot-time cache
+/// on a GPU-configured daemon, otherwise `unknown`; never probed here).
 pub(crate) fn selection_trace<'s>(
     snapshot: &'s CapabilitySnapshot,
     hardware: &HardwareProfile,
