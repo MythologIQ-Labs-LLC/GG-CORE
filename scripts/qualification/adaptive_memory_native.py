@@ -122,7 +122,8 @@ def fits(s, layers):
 
 
 def vram_short(s, layers):
-    held = s.stays("low", 30)
+    first = s.poller.wait_for(lambda st: st.get("current_tier") == "low", 10)  # the poller has only just started
+    held = bool(first) and s.stays("low", 30)
     return {"checks": {"no_step_up": held, "hold_device_memory": s.saw("device_memory"),
                        "low_serves": infer(s.d, "low", "qwen2.5", m.FINGERPRINT, 16)["ok"]}}
 
