@@ -2,7 +2,7 @@
 
 Usage: python cold_switch_native.py EXE RUN_DIR OUT_DIR LOW_GGUF HIGH_GGUF [ROUND_TRIPS]
 
-One CPU daemon under a Job Object memory cap, sampled every 250 ms by
+One daemon (GG_ADAPTIVE_GPU_LAYERS layers on the GPU, default 0) under a Job Object memory cap, sampled every 250 ms by
 job_memory_sampler.ps1 (private bytes, working set, job limit and job peak).
 Each switch runs while a request on the source model is in flight, and the
 harness polls readiness (`ready`, `models list`) throughout. Then it checks a
@@ -20,6 +20,7 @@ from pathlib import Path
 
 from adaptive_native_lib import Daemon, daemon_env, infer, sha256_file
 import adaptive_native_measure as m
+import d6_sampling as gpu
 from cold_switch_report import summarise
 
 TOTAL = 4 << 30
@@ -136,18 +137,21 @@ def journey(d, run, trips):
 def main():
     exe, run, out, low, high = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], sys.argv[5]
     trips = int(sys.argv[6]) if len(sys.argv) > 6 else 3
+    layers = gpu.gpu_layers()  # Refuse a bad value before anything is staged.
     out.mkdir(parents=True, exist_ok=True)
     digests = stage(run, low, high)
-    d = Daemon(run, exe, daemon_env("sw", TOTAL), "switch")
+    d = Daemon(run, exe, daemon_env("sw", TOTAL, layers), "switch")
     d.start(STAGED["low"], "low", out)
-    result = {"exe": exe, "exe_sha256": sha256_file(exe), "models": digests, "limit_bytes": TOTAL,
-              "load_ms": d.wait_loaded("low")}
     watch = Watch(d)
+    vram = gpu.start_vram(d.proc.pid, watch.halt, layers)  # None on a CPU run
+    result = {"exe": exe, "exe_sha256": sha256_file(exe), "models": digests, "limit_bytes": TOTAL,
+              "n_gpu_layers": layers, "load_ms": d.wait_loaded("low")}
     watch.start()
     try:
         result.update(journey(d, run, trips))
     finally:
         watch.halt.set()
+        result["vram"] = gpu.vram_receipt(vram)
         result["stop"] = d.stop()
     result["readiness"] = watch.events
     result["models_after"] = {t: sha256_file(run / p) for t, p in STAGED.items()}
