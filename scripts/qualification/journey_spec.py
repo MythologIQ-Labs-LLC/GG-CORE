@@ -34,3 +34,19 @@ def verify_spec(spec, stage):
             tokenizer = pinned(stage, fixture["tokenizer"], fixture["tokenizer_sha256"])
             require_sibling_tokenizer(model, tokenizer)
     return binary
+
+
+def input_record(spec):
+    """Hashes (and declared chat templates) of the inputs ``verify_spec`` pinned."""
+    out = {}
+    for key in ("model_a", "model_b"):
+        declared = spec[key].get("chat_template")
+        if declared is not None and not isinstance(declared, str):
+            raise JourneyError("chat-template-unknown-id")
+        out[key] = {"sha256": spec[key]["sha256"], "chat_template": declared}
+    for key in ("onnx_embedding", "onnx_classifier"):
+        fixture = spec.get(key)
+        if fixture:
+            out[key] = {name: fixture[name]
+                        for name in ("path_sha256", "manifest_sha256", "tokenizer_sha256")}
+    return out

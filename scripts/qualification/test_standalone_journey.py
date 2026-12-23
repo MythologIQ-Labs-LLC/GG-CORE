@@ -8,6 +8,9 @@ import journey_cli as cli
 import standalone_journey as sj
 
 
+REAL_TEMPLATE = sj.template.chat_template
+
+
 def listing(*entries):
     return json.dumps({"models": [dict(name=n, handle_id=h, state=s) for n, h, s in entries]}).encode()
 
@@ -38,11 +41,34 @@ class Refused(unittest.TestCase):
         return subprocess.CompletedProcess([], code, b"", err)
 
     def test_zero_exit_is_never_a_refusal(self):
-        self.assertFalse(cli.refused(self.res(0, b"authentication failed")))
+        self.assertFalse(cli.refused(self.res(0, b"Invalid handshake token"), (cli.AUTH,)))
 
-    def test_phrase_required_when_given(self):
-        self.assertFalse(cli.refused(self.res(1, b"other"), ("authentication failed",)))
-        self.assertTrue(cli.refused(self.res(1, b"Authentication FAILED"), ("authentication failed",)))
+    def test_reason_is_always_required(self):
+        self.assertFalse(cli.refused(self.res(1, b"other"), (cli.AUTH,)))
+        self.assertTrue(cli.refused(self.res(1, b"authentication failed: Authentication error: INVALID handshake token"), (cli.AUTH,)))
+        with self.assertRaises(ValueError):
+            cli.refused(self.res(1, b"Invalid handshake token"), ())
+
+    def test_crash_or_other_exit_code_is_not_a_refusal(self):
+        for code in (2, 101, -1073741819, 3221225477):
+            self.assertFalse(cli.refused(self.res(code, b"Invalid handshake token"), (cli.AUTH,)))
+
+    def test_not_served_needs_the_not_loaded_reason_and_no_output(self):
+        gone = self.res(1, b"Error: Protocol error: Model not loaded: qa\n")
+        crash = self.res(3221225477, b"")
+        other = self.res(1, b"Error: Connection failed")
+        leaked = subprocess.CompletedProcess([], 1, b"text", b"Model not loaded: qa")
+        with patch.object(cli, "invoke", return_value=gone):
+            cli.require_not_served(None, {}, ["infer"], "still-served")
+        for bad in (crash, other, leaked, self.res(0, b"")):
+            with patch.object(cli, "invoke", return_value=bad):
+                with self.assertRaisesRegex(cli.JourneyError, "still-served"):
+                    cli.require_not_served(None, {}, ["infer"], "still-served")
+
+
+    def test_connection_limit_rejection_is_not_an_auth_refusal(self):
+        capped = self.res(1, b"Error: Protocol error: authentication failed: Connection limit reached")
+        self.assertFalse(cli.refused(capped, (cli.AUTH,)))
 
 
 class GenerationTemplate(unittest.TestCase):
@@ -132,16 +158,22 @@ class Gating(unittest.TestCase):
         j = sj.Journey.__new__(sj.Journey)
         j.results, j.ops, j.daemon, j.binary, j.env = {}, {}, None, None, {}
         j.a = j.b = {"id": "qa", "path": "p"}
+        j.a_template = None
         def step(name):
             def run():
                 if name in failing:
                     raise cli.JourneyError("boom")
             return run
         for attr in ("identity", "serve", "probes", "concurrency", "abort_reclaim", "auth_refusals",
-                     "path_refusals", "typed_onnx", "typed_classify", "restart_status",
-                     "reused_operation", "switch_to_onnx", "switch_from_onnx",
-                     "drain_refusal"):
+                     "path_refusals", "restart_status", "reused_operation"):
             setattr(j, attr, step(attr))
+        for module, names in ((sj.typed, ("typed_onnx", "typed_classify", "switch_to_onnx",
+                                         "switch_from_onnx", "drain_refusal")),
+                              (sj.template, ("chat_template",))):
+            for name in names:
+                patcher = patch.object(module, name, lambda _j, name=name: step(name)())
+                patcher.start()
+                self.addCleanup(patcher.stop)
         j.switch = lambda s, d, k: step("switch")()
         cli_require = cli.require_infer
         cli.require_infer = lambda *a, **k: None
@@ -181,6 +213,14 @@ class Gating(unittest.TestCase):
         self.assertEqual(r["ready"], "FAIL:boom")
         self.assertTrue(all(v == "NOT_RUN:daemon-not-ready" for k, v in r.items()
                             if k not in ("identity", "ready")))
+
+    def test_undeclared_chat_template_is_not_run_and_never_a_pass(self):
+        j = self.journey()
+        j.stage = None
+        with patch.object(sj.template, "chat_template", REAL_TEMPLATE):
+            r = j.run_all()
+        self.assertEqual(r["chat_template"], "NOT_RUN:no-chat-template-declared")
+        self.assertEqual(sj.verdict(r), "INCOMPLETE")
 
     def test_all_pass(self):
         r = self.journey().run_all()

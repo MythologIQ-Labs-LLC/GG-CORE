@@ -2,6 +2,7 @@
 import argparse
 from daemon_json_contract import strict_document, version_has_feature
 from installed_runtime_pin import add_runtime_args, runtime_receipt
+from journey_cli import JourneyError, finish_daemon, open_log
 import hashlib
 import json
 import os
@@ -97,7 +98,7 @@ def serve_path(binary, model):
         raise ReplayError('model-outside-daemon-base') from exc
 
 
-def run_replay(binary, model, sha, source):
+def run_replay(binary, model, sha, source, daemon_log=None, receipt=None):
     if not re.fullmatch(r'[0-9a-f]{64}', sha) or not re.fullmatch(r'[0-9a-f]{40}', source):
         raise ReplayError('invalid-identity')
     pin(binary, sha)
@@ -117,22 +118,17 @@ def run_replay(binary, model, sha, source):
     with tempfile.TemporaryDirectory(prefix='gg186-') as temp:
         env['GG_CORE_SOCKET_PATH'] = (r'\\.\pipe\gg186-' + secrets.token_hex(16)
                                      if os.name == 'nt' else str(Path(temp) / 'gg-core.sock'))
+        log = open_log(daemon_log, receipt)
         daemon = subprocess.Popen([str(binary), 'serve', '--model', serve_path(binary, model),
                                    '--model-id', MODEL_ID],
-                                  cwd=binary.parent, env=env, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL)
+                                  cwd=binary.parent, env=env, stdout=log, stderr=log)
         try:
             ready(binary, env, daemon)
             checks = exercise(binary, env)
             if daemon.poll() is not None:
                 raise ReplayError('daemon-exited-during-replay')
         finally:
-            daemon.terminate()
-            try:
-                daemon.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                daemon.kill()
-                daemon.wait(timeout=10)
+            finish_daemon(daemon, 10, daemon_log, env['CORE_AUTH_TOKEN'])
     pin(binary, sha)
     pin(model, MODEL_SHA)
     return checks
@@ -145,6 +141,7 @@ def main():
     parser.add_argument('--binary-sha256', required=True)
     parser.add_argument('--source', required=True)
     parser.add_argument('--receipt', required=True, type=Path)
+    parser.add_argument('--daemon-log', type=Path, help='local daemon output (not in receipt)')
     add_runtime_args(parser)
     args = parser.parse_args()
     receipt = {'status': 'FAIL', 'scope': 'synthetic-flat-prompt-replay-only',
@@ -152,11 +149,14 @@ def main():
     try:
         receipt['runtime_custody'] = runtime_receipt(args, args.binary.absolute(), args.source)
         receipt['checks'] = run_replay(args.binary.absolute(), args.model.absolute(),
-                                       args.binary_sha256, args.source)
+                                       args.binary_sha256, args.source, args.daemon_log,
+                                       args.receipt)
         receipt.update(status='PASS', source=args.source, binary_sha256=args.binary_sha256,
                        model_sha256=MODEL_SHA)
-    except (ReplayError, OSError, ValueError, TypeError, AttributeError, subprocess.TimeoutExpired) as exc:
-        receipt['error'] = str(exc) if isinstance(exc, ReplayError) else 'execution-or-input-error'
+    except (ReplayError, JourneyError, OSError, ValueError, TypeError, AttributeError,
+            subprocess.TimeoutExpired) as exc:
+        receipt['error'] = (str(exc) if isinstance(exc, (ReplayError, JourneyError))
+                            else 'execution-or-input-error')
     # Exclusive write, no raw text, output, paths, or credentials in receipt.
     with args.receipt.open('x', encoding='utf-8') as out:
         json.dump(receipt, out, indent=2, sort_keys=True)

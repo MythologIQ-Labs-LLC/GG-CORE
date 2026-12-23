@@ -130,26 +130,25 @@ def switch_to_onnx(journey):
     onnx = journey.spec["onnx_embedding"]
     switch_to(journey, journey.a["id"], onnx, "to_onnx")
     require_embedding(journey, onnx["id"], onnx["dimensions"])
-    if cli.infer(journey.binary, journey.env, journey.a["id"])[0] == 0:
-        raise JourneyError("gguf-source-still-served")
+    cli.require_not_served(journey.binary, journey.env, cli.infer_args(journey.a["id"]),
+                           "gguf-source-still-served")
 
 
 def switch_from_onnx(journey):
     """ONNX -> GGUF A restored: generation serves, ONNX is not served."""
     onnx = journey.spec["onnx_embedding"]
     switch_to(journey, onnx["id"], journey.a, "from_onnx")
-    cli.require_infer(journey.binary, journey.env, journey.a["id"], "restored-a-does-not-serve")
-    probe = cli.invoke(journey.binary, journey.env,
-                       ["embed", "--model", onnx["id"], "--text", "x"], timeout=60)
-    if probe.returncode == 0:
-        raise JourneyError("onnx-source-still-served")
+    journey.serves_a("restored-a-does-not-serve")
+    cli.require_not_served(journey.binary, journey.env,
+                           ["embed", "--model", onnx["id"], "--text", "x"],
+                           "onnx-source-still-served")
 
 
 def drain_refusal(journey):
     """S9 production policy: a switch that cannot drain in time is refused, A keeps serving."""
     a, b = journey.a, journey.b
     handle = cli.list_models(journey.binary, journey.env)[a["id"]][0]
-    with cli.held_stream(journey.binary, journey.env, a["id"]):
+    with cli.held_stream(journey.binary, journey.env, a["id"], chat_template=journey.a_template):
         op = journey.ops["drain"] = secrets.token_hex(32)
         args = ["models", "switch", a["id"], str(handle), b["path"], b["id"],
                 "--wait-ms", "1500", "--operation-id", op]
@@ -159,4 +158,4 @@ def drain_refusal(journey):
         listed = cli.list_models(journey.binary, journey.env)
         if listed.get(a["id"], (None,))[0] != handle or b["id"] in listed:
             raise JourneyError("drain-refusal-changed-registry")
-    cli.require_infer(journey.binary, journey.env, a["id"], "a-not-serving-after-drain-refusal")
+    journey.serves_a("a-not-serving-after-drain-refusal")

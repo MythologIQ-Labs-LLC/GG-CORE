@@ -6,7 +6,9 @@ non-sensitive codes; prompts, generated text and tokens never leave here.
 """
 import contextlib
 from daemon_json_contract import strict_document
+from pathlib import Path
 import subprocess
+import sys
 import threading
 import time
 
@@ -77,13 +79,16 @@ def wait_ready(binary, env, daemon, names, timeout, sleep=time.sleep, clock=time
         sleep(1)
 
 
-def infer(binary, env, model, max_tokens=24, stream=False, timeout=180, chat_template=None):
+def infer_args(model, max_tokens=24, stream=False, chat_template=None):
     args = ["infer", "--model", model, "--prompt", "Name three colors.",
             "--max-tokens", str(max_tokens)]
     if chat_template is not None:
         args += ["--chat-template", chat_template]
-    if stream:
-        args.append("--stream")
+    return args + ["--stream"] if stream else args
+
+
+def infer(binary, env, model, max_tokens=24, stream=False, timeout=180, chat_template=None):
+    args = infer_args(model, max_tokens, stream, chat_template)
     result = invoke(binary, env, args, timeout=timeout)
     return result.returncode, len(result.stdout.strip())
 
@@ -94,11 +99,18 @@ def require_infer(binary, env, model, code, **kw):
         raise JourneyError(code)
 
 
+# Must keep generating well past the drain wait, with or without a chat template: a
+# templated model answers a counting prompt in a line or abbreviates it.
+LONG_PROMPT = "Write a very long, detailed story about a lighthouse keeper. Do not stop early."
+
+
 @contextlib.contextmanager
-def held_stream(binary, env, model, first_output_timeout=120):
+def held_stream(binary, env, model, first_output_timeout=120, chat_template=None):
     """A long stream that has produced output and is still running (holds a lease)."""
-    args = [str(binary), "infer", "--model", model, "--prompt", "Count slowly from one.",
+    args = [str(binary), "infer", "--model", model, "--prompt", LONG_PROMPT,
             "--max-tokens", "2000", "--stream"]
+    if chat_template is not None:
+        args += ["--chat-template", chat_template]
     proc = subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             cwd=str(binary.parent))
     first = []
@@ -117,15 +129,74 @@ def held_stream(binary, env, model, first_output_timeout=120):
         proc.stdout.close()
 
 
-def abort_stream(binary, env, model, first_output_timeout=120):
+def abort_stream(binary, env, model, first_output_timeout=120, chat_template=None):
     """Start a long stream, kill the client once output arrives (client abort)."""
-    with held_stream(binary, env, model, first_output_timeout):
+    with held_stream(binary, env, model, first_output_timeout, chat_template):
         return True
 
 
-def refused(result, phrases=()):
-    """A refusal: non-zero exit and, when given, one stable phrase in stderr."""
-    if result.returncode == 0:
-        return False
+# Stable reasons the packaged CLI prints (lower case); a refusal must name one.
+# The daemon's own verdict on the token. The CLI's "authentication failed" prefix is not
+# enough: it also wraps a connection-limit rejection sent before any token is read.
+AUTH = "invalid handshake token"
+NOT_LOADED = "model not loaded"
+PATH_DENIED = "model path not allowed"
+NOT_A_FILE = "model must be a regular file"
+REUSED_OPERATION = "operation_id was already used"
+
+
+def refused(result, phrases):
+    """A refusal: exit 1 and a stable reason in stderr. A crash, a timeout
+    exit or an unrelated error is never proof that the request was refused."""
+    if not phrases:
+        raise ValueError("a refusal needs an expected reason")
     text = result.stderr.decode("utf-8", "replace").lower()
-    return not phrases or any(p in text for p in phrases)
+    return result.returncode == 1 and any(p in text for p in phrases)
+
+
+def require_not_served(binary, env, args, code):
+    """``args`` addresses a model that must be gone: refused as not loaded, no output."""
+    result = invoke(binary, env, args, timeout=120)
+    if result.stdout.strip() or not refused(result, (NOT_LOADED,)):
+        raise JourneyError(code)
+
+
+def open_log(path, receipt=None):
+    """Daemon output sink. Unredacted local diagnostics the daemon controls: it is
+    never the receipt, and ``finish_daemon`` fails the gate if it holds the token."""
+    if not path:
+        return subprocess.DEVNULL
+    if receipt is not None and Path(path).resolve() == Path(receipt).resolve():
+        raise JourneyError("daemon-log-is-receipt")
+    return open(path, "ab")
+
+
+def stop_process(proc, grace=30):
+    if proc is None or proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=grace)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=grace)
+
+
+def log_holds(path, secret):
+    if not path or not secret or not Path(path).is_file():
+        return False
+    needle, tail = secret.encode(), b""
+    with open(path, "rb") as data:
+        for chunk in iter(lambda: data.read(1 << 20), b""):
+            if needle in tail + chunk:
+                return True
+            tail = chunk[-len(needle):]
+    return False
+
+
+def finish_daemon(proc, grace, log_path, token):
+    """Stop the daemon; a log holding the session token fails the gate. An error
+    already in flight is kept: this only adds a failure, never hides one."""
+    stop_process(proc, grace)
+    if sys.exc_info()[0] is None and log_holds(log_path, token):
+        raise JourneyError("daemon-log-holds-token")
