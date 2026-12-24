@@ -120,6 +120,11 @@ fn an_unreadable_physical_figure_is_stated() {
     let text = qwen4_hint(Physical::Unreadable);
     assert!(text.contains("=cpu:11 ") && text.contains("a larger N may be needed"));
     assert!(!qwen4_hint(Physical::NotSeparate).contains("larger N"));
+    let context = usize::MAX / 2;
+    let none = hint(&qwen4(), &all_layers(), Some(41), context, (5, 9), |_| {
+        Physical::Unreadable
+    });
+    assert!(none.contains("could not be read") && !none.contains("larger N"));
 }
 
 #[test]

@@ -63,7 +63,7 @@ Where the text above says 999, the limit is 512.
 
 **Change**
 1. New `engine/gpu_physical.rs`: `physical_free(cuda_total) -> Option<usize>`. On Windows it loads `nvml.dll` from System32 only (as ggml-cuda already does at start), calls `nvmlInit_v2`, `nvmlDeviceGetCount_v2`, `nvmlDeviceGetHandleByIndex_v2`, `nvmlDeviceGetMemoryInfo` and `nvmlShutdown`, and releases the library. It returns `None` on any failure, with any device count other than one, or if the NVML total is not within 5% of the CUDA total. Everywhere else it returns `None`.
-2. The hint judges a split against `min(CUDA free, physical free)`. If the physical reading is missing on Windows, the text says that other programs' GPU memory could not be read and that a larger `N` may be needed.
+2. The hint judges a split against `min(CUDA free, physical free)`. If the physical reading is missing on Windows, the text says that other programs' GPU memory could not be read and, when it names a split, that a larger `N` may be needed.
 3. The read happens only when a refusal is being written, for a model with routed experts and one bound device.
 
 **Unchanged:** both admission checks, the reserve and every verdict. A split smaller than the hinted one may still load: `cpu:14` did, while this rule would name about `cpu:17` at the same reading.

@@ -91,7 +91,8 @@ impl Drop for Initialised {
     }
 }
 
-/// An initialised NVML; it borrows the library, so it always ends first.
+/// An initialised NVML. [`read`] declares it after the library, so it is
+/// dropped, and NVML shut down, before the library is released.
 struct Session<'a> {
     library: &'a Library,
     _initialised: Initialised,

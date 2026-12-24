@@ -104,20 +104,23 @@ pub(crate) fn hint(
     let device = [(reading.limit(free), total)];
     let fits = |need| admit_gpu_working_set(need, &device).is_ok();
     let caveat = match reading {
-        Physical::Unreadable => {
-            "; GPU memory held by other programs could not be read, so a larger N may be needed"
-        }
+        Physical::Unreadable => "; GPU memory held by other programs could not be read",
         Physical::Free(_) | Physical::NotSeparate => "",
+    };
+    let larger = if caveat.is_empty() {
+        ""
+    } else {
+        ", so a larger N may be needed"
     };
     match smallest_fit(tensors, placement, blocks, context_bytes, fits) {
         Some(split) => format!(
             "; with {} bytes of GPU memory read as free, GG_CORE_MOE_EXPERTS={split} would fit the \
              weights plus one context (GG_CORE_MAX_CONCURRENT contexts are checked separately)\
-             {caveat}",
+             {caveat}{larger}",
             device[0].0
         ),
         None => format!(
-            "; no expert split fits {} bytes read as free less the driver reserve",
+            "; no expert split fits {} bytes read as free less the driver reserve{caveat}",
             device[0].0
         ),
     }
