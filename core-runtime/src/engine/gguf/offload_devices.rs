@@ -7,6 +7,7 @@ use llama_cpp_2::{list_llama_ggml_backend_devices, max_devices, LlamaBackendDevi
 use llama_cpp_2::LlamaBackendDeviceType;
 
 use super::super::device_eligibility::eligible;
+use super::super::offload_moe_pattern::cpu_blocks_pattern;
 use super::super::offload_moe_policy::MOE_EXPERT_TENSOR_PATTERN;
 use super::super::MoeExpertPlacement;
 use crate::engine::InferenceError;
@@ -72,8 +73,8 @@ fn single_of(
     })
 }
 
-/// Keep routed MoE expert tensors in host memory (`MoeExpertPlacement::Cpu`)
-/// with one llama.cpp CPU buffer-type override; `Gpu` adds nothing.
+/// Keep routed MoE expert tensors in host memory (`Cpu`, or the first blocks
+/// for `CpuBlocks`) with one llama.cpp CPU buffer-type override; `Gpu` adds nothing.
 ///
 /// `LlamaModelParams` is `Unpin`, so `Pin::new` is sound. The override list
 /// is a heap `Vec` and the pattern is `'static`, so moving the params later
@@ -82,9 +83,12 @@ pub(super) fn apply_moe_placement(
     mut params: LlamaModelParams,
     placement: MoeExpertPlacement,
 ) -> LlamaModelParams {
-    if placement == MoeExpertPlacement::Cpu {
-        std::pin::Pin::new(&mut params).add_cpu_buft_override(MOE_EXPERT_TENSOR_PATTERN);
-    }
+    let pattern = match placement {
+        MoeExpertPlacement::Gpu => return params,
+        MoeExpertPlacement::Cpu => MOE_EXPERT_TENSOR_PATTERN,
+        MoeExpertPlacement::CpuBlocks(n) => cpu_blocks_pattern(n),
+    };
+    std::pin::Pin::new(&mut params).add_cpu_buft_override(pattern);
     params
 }
 

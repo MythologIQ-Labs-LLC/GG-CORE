@@ -56,9 +56,7 @@ pub(in crate::engine::gguf) fn project_split_demand(
     let mut demand = vec![slot_bytes; shares.len()];
     for tensor in tensors {
         let r = role(&tensor.name);
-        if !on_device(r, placement)
-            || (placement.moe_experts == MoeExpertPlacement::Cpu && is_expert_tensor(&tensor.name))
-        {
+        if !on_device(r, placement) || placement.moe_experts.expert_on_host(&tensor.name) {
             continue;
         }
         let bytes = usize::try_from(tensor.bytes).ok()?;

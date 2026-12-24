@@ -2,13 +2,17 @@
 //! opt-in mixture-of-experts bound.
 //!
 //! `working_memory::model_dims` marks every MoE model unsupported, so its
-//! estimate is `usize::MAX` and admission refuses it. That stays the default
-//! (`MoeExpertPlacement::Gpu`, unchanged behaviour). `MoeExpertPlacement::Cpu`
-//! opts into a conservative, *unqualified* MoE compute bound: the FFN rows of
+//! estimate is `usize::MAX` and admission refuses it. This module supplies a
+//! conservative, *unqualified* MoE compute bound (`bounds_for`): with
+//! `MoeExpertPlacement::Cpu` for scalar-metadata MoE models, and with any
+//! placement under gguf-cuda GPU offload for the hybrid allowlist, whose
+//! bound was derived per architecture. It counts every expert activation
+//! wherever the weights are. Everything else still refuses. The FFN rows of
 //! the dense formula are replaced by the dense FFN width plus
 //! `3 * n_expert_used * n_ff_exp` (gate, up and their product per selected
 //! expert) `+ n_expert_used * n_embd` (expert outputs) `+ n_expert` (router
-//! logits) `+ 3 * n_shared * n_ff_shexp` (shared experts). KV and score
+//! logits) `+ 3 * n_shared * n_ff_shexp` (shared experts). An indexer cache
+//! or routed value experts are not in that formula and refuse. KV and score
 //! terms are unchanged. Recurrent/hybrid models (outside the hybrid
 //! allowlist), per-layer arrays (read from the file, since llama.cpp's
 //! metadata strings omit arrays) and any malformed or missing expert
@@ -29,6 +33,12 @@ use super::super::working_memory_hybrid::{
 };
 use super::super::{GgufConfig, MoeExpertPlacement};
 
+#[path = "offload_moe_shape.rs"]
+mod shape;
+use shape::moe_shape;
+#[cfg(test)]
+use shape::MoeShape;
+
 const DENSE_KEYS: [&str; 5] = [
     "attention.head_count",
     "attention.head_count_kv",
@@ -44,6 +54,24 @@ const MOE_KEYS: [&str; 5] = [
     "expert_shared_count",
 ];
 
+/// Keys (any value) naming allocations the generic MoE bound does not model:
+/// a second indexer cache and routed value experts.
+const UNMODELLED_KEYS: [&str; 5] = [
+    "attention.indexer.head_count",
+    "attention.indexer.key_length",
+    "attention.indexer.top_k",
+    "attention.value_expert_count",
+    "attention.value_expert_used_count",
+];
+
+/// Which MoE bounds a load may use: `(generic, hybrid allowlist)`.
+fn bounds_for(placement: MoeExpertPlacement, gpu_offload: bool, cuda: bool) -> (bool, bool) {
+    match placement {
+        MoeExpertPlacement::Cpu => (true, true),
+        MoeExpertPlacement::Gpu | MoeExpertPlacement::CpuBlocks(_) => (false, gpu_offload && cuda),
+    }
+}
+
 /// The context shape for this load and its per-request estimate.
 pub(super) fn context_for(
     model: &LlamaModel,
@@ -57,11 +85,19 @@ pub(super) fn context_for(
     if bytes != usize::MAX && !dense_scalars_in_file(model, path) {
         return (shape, usize::MAX);
     }
-    if bytes != usize::MAX || config.moe_experts != MoeExpertPlacement::Cpu {
+    if bytes != usize::MAX {
         return (shape, bytes);
     }
-    let bytes =
-        moe_estimate(model, path, &shape).or_else(|| hybrid_moe_estimate(model, path, &shape));
+    let cuda = cfg!(feature = "gguf-cuda");
+    let (generic, hybrid) = bounds_for(config.moe_experts, shape.gpu_offload, cuda);
+    let bytes = generic
+        .then(|| moe_estimate(model, path, &shape))
+        .flatten()
+        .or_else(|| {
+            hybrid
+                .then(|| hybrid_moe_estimate(model, path, &shape))
+                .flatten()
+        });
     (shape, bytes.unwrap_or(usize::MAX))
 }
 
@@ -146,52 +182,24 @@ impl Meta<'_> {
     }
 }
 
-/// Expert counts and widths read from GGUF metadata.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct MoeShape {
-    pub n_expert: u64,
-    pub n_used: u64,
-    pub n_ff_exp: u64,
-    pub n_ff_shexp: u64,
-    pub n_shared: u64,
-}
-
-impl MoeShape {
-    /// Extra activation rows per micro-batch token (see the module docs).
-    pub(super) fn rows(&self, n_embd: u64) -> Option<u64> {
-        let routed = self.n_used.checked_mul(self.n_ff_exp)?.checked_mul(3)?;
-        let outputs = self.n_used.checked_mul(n_embd)?;
-        let shared = self.n_shared.checked_mul(self.n_ff_shexp)?.checked_mul(3)?;
-        routed
-            .checked_add(outputs)?
-            .checked_add(self.n_expert)?
-            .checked_add(shared)
-    }
-}
-
-/// Validate scalar expert metadata: `1 <= used <= experts`, nonzero widths.
-pub(super) fn moe_shape(scalar: impl Fn(&str) -> Option<u64>) -> Option<MoeShape> {
-    let n_expert = scalar("expert_count").filter(|n| *n > 0)?;
-    let n_used = scalar("expert_used_count").filter(|n| (1..=n_expert).contains(n))?;
-    let n_ff_exp = scalar("expert_feed_forward_length")
-        .or_else(|| scalar("feed_forward_length"))
-        .filter(|n| *n > 0)?;
-    let n_ff_shexp = scalar("expert_shared_feed_forward_length").unwrap_or(0);
-    let n_shared = scalar("expert_shared_count").unwrap_or(u64::from(n_ff_shexp > 0));
-    Some(MoeShape {
-        n_expert,
-        n_used,
-        n_ff_exp,
-        n_ff_shexp,
-        n_shared,
-    })
+/// Any unmodelled allocation key present, whatever its value.
+fn has_unmodelled(raw: impl Fn(&str) -> Option<String>) -> bool {
+    UNMODELLED_KEYS.iter().any(|key| raw(key).is_some())
 }
 
 fn moe_estimate(model: &LlamaModel, path: &Path, shape: &ContextShape) -> Option<usize> {
     let arch = model.meta_val_str("general.architecture").ok()?;
-    let both: Vec<&str> = DENSE_KEYS.iter().chain(&MOE_KEYS).copied().collect();
+    let both: Vec<&str> = DENSE_KEYS
+        .iter()
+        .chain(&MOE_KEYS)
+        .chain(&UNMODELLED_KEYS)
+        .copied()
+        .collect();
     scalar_only(path, &arch, &both, &[])?;
     let meta = Meta { model, arch };
+    if has_unmodelled(|key| meta.raw(key)) {
+        return None;
+    }
     let malformed = DENSE_KEYS
         .iter()
         .chain(&MOE_KEYS)

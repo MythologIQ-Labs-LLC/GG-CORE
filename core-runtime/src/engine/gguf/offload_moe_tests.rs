@@ -95,3 +95,26 @@ fn an_unreadable_file_is_not_proof_of_scalar_dimensions() {
     let missing = std::path::Path::new("definitely/not/a/model.gguf");
     assert!(scalar_only(missing, "llama", &DENSE_KEYS, &[]).is_none());
 }
+
+#[test]
+fn gpu_expert_weights_use_only_the_hybrid_allowlist_under_cuda_offload() {
+    use MoeExpertPlacement::{Cpu, CpuBlocks, Gpu};
+    for placement in [Gpu, CpuBlocks(4)] {
+        assert_eq!(bounds_for(placement, true, true), (false, true));
+        for (offload, cuda) in [(false, true), (true, false), (false, false)] {
+            let bounds = bounds_for(placement, offload, cuda);
+            assert_eq!(bounds, (false, false), "{placement} {offload} {cuda}");
+        }
+    }
+    assert_eq!(bounds_for(Cpu, true, true), (true, true));
+}
+
+#[test]
+fn an_indexer_cache_or_value_experts_refuse_the_generic_bound() {
+    for key in UNMODELLED_KEYS {
+        assert!(has_unmodelled(|k| (k == key).then(|| "0".into())), "{key}");
+    }
+    assert!(!has_unmodelled(
+        |k| (k == "expert_count").then(|| "8".into())
+    ));
+}

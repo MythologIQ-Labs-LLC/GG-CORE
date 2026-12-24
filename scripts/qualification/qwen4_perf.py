@@ -8,6 +8,7 @@ terminal receipt. Rates include CLI overhead. Development evidence only.
 """
 import argparse
 import json
+import re
 import statistics
 import subprocess
 import tempfile
@@ -26,6 +27,13 @@ from standalone_journey import client_env
 
 STREAM_TIMEOUT_S = 1800
 SHORT = "Write a 150-word story about a lighthouse keeper."
+
+
+def expert_placement(value):
+    """GG_CORE_MOE_EXPERTS spelling; the daemon stays the authority on limits."""
+    if not re.fullmatch(r"gpu|cpu(:[1-9][0-9]{0,2})?", value):
+        raise argparse.ArgumentTypeError("expected cpu, gpu or cpu:N")
+    return value
 
 
 def stream_timing(run, extra, max_tokens):
@@ -163,7 +171,7 @@ def main(argv=None):
     p.add_argument("--n-ctx", type=int, default=8192)
     p.add_argument("--max-total-memory", type=int, default=48 << 30)
     p.add_argument("--reps", type=int, default=3)
-    p.add_argument("--moe-experts", choices=("cpu", "gpu"), default="cpu")
+    p.add_argument("--moe-experts", type=expert_placement, default="cpu", help="cpu, gpu or cpu:N")
     p.add_argument("--n-gpu-layers", type=int, default=99)
     p.add_argument("--long-tokens", type=int, help="approximate long-prompt size (default: half the "
                    "context, at most 6000 tokens)")

@@ -1,6 +1,6 @@
 //! Working-memory bound for hybrid attention + recurrent + QSA models
-//! (`qwen4exp`, #289 Phase 2). Unqualified and opt-in: it is reached only
-//! through the CPU-expert MoE path (`offload_moe.rs`).
+//! (`qwen4exp`, #289 Phase 2). Unqualified: it is reached only
+//! through the MoE path (`offload_moe.rs`), for any expert placement.
 //!
 //! Grounded in llama.cpp 1579b02 (`llama_memory_hybrid_idx`):
 //! * attention KV, exact: `attn_layers * kv_size * n_head_kv * (k + v) * 2`

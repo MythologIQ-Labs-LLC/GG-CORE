@@ -13,8 +13,8 @@
 //!   names count against the device, never for free;
 //! * a model without `output.weight` gets a tied copy of
 //!   `token_embd.weight` on the output device, counted again;
-//! * with `MoeExpertPlacement::Cpu`, routed expert tensors stay in host
-//!   memory (they are already inside the host-RAM model-size reservation);
+//! * with `MoeExpertPlacement::Cpu` routed expert tensors, and with
+//!   `CpuBlocks(n)` those of blocks `0..n`, stay in host memory (they are already inside the host-RAM model-size reservation);
 //! * llama.cpp's op offload may stage one host-resident layer's weights in
 //!   the GPU compute buffer for large batches, so the largest host-resident
 //!   per-layer total is added as `staging_bytes`.
@@ -28,7 +28,7 @@
 
 use std::collections::BTreeMap;
 
-use super::offload_moe_policy::{is_expert_tensor, MoeExpertPlacement};
+use super::offload_moe_policy::{block_index, is_expert_tensor, MoeExpertPlacement};
 
 #[path = "offload_gguf_dir.rs"]
 pub(crate) mod gguf_dir;
@@ -76,10 +76,7 @@ fn role(name: &str) -> Role {
     if INPUT_PREFIXES.iter().any(|prefix| name.starts_with(prefix)) {
         return Role::Input;
     }
-    name.strip_prefix("blk.")
-        .and_then(|rest| rest.split_once('.'))
-        .and_then(|(index, _)| index.parse::<u64>().ok())
-        .map_or(Role::Output, Role::Layer)
+    block_index(name).map_or(Role::Output, Role::Layer)
 }
 
 /// llama.cpp's device rule for one tensor role (see the module docs).
@@ -99,12 +96,11 @@ pub(crate) fn project(tensors: &[TensorExtent], placement: &Placement) -> Option
     if placement.n_gpu_layers == 0 {
         return Some(projection);
     }
-    let experts_on_host = placement.moe_experts == MoeExpertPlacement::Cpu;
     let mut host_layers: BTreeMap<u64, u64> = BTreeMap::new();
     for tensor in tensors {
         let role = role(&tensor.name);
         let device = on_device(role, placement);
-        if device && !(experts_on_host && is_expert_tensor(&tensor.name)) {
+        if device && !placement.moe_experts.expert_on_host(&tensor.name) {
             projection.device_bytes = projection.device_bytes.checked_add(tensor.bytes)?;
             continue;
         }
@@ -160,6 +156,8 @@ pub(crate) fn context_with_staging(context_bytes: usize, staging_bytes: usize) -
 #[path = "offload_projection_tests.rs"]
 mod tests;
 
+#[path = "offload_moe_fit.rs"]
+pub(crate) mod moe_fit;
 #[path = "offload_layer_split.rs"]
 mod split;
 #[cfg(feature = "gguf")]

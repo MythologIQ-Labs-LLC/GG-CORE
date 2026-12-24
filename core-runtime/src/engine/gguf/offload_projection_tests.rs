@@ -160,3 +160,35 @@ fn per_slot_staging_is_retained_and_checked_for_overflow() {
     assert_eq!(context_with_staging(usize::MAX - 24, 24), None);
     assert_eq!(context_with_staging(usize::MAX - 24, 25), None);
 }
+
+#[test]
+fn a_block_split_moves_only_the_first_blocks_and_conserves_bytes() {
+    let on_gpu = project(&moe(), &gpu(4)).unwrap();
+    for n in 1..=3u32 {
+        let split = project(&moe(), &place(4, MoeExpertPlacement::CpuBlocks(n))).unwrap();
+        assert_eq!(split.host_expert_bytes, u64::from(n) * 1000 * MIB);
+        assert_eq!(
+            split.device_bytes + split.host_expert_bytes,
+            on_gpu.device_bytes
+        );
+        assert_eq!(split.staging_bytes, 1000 * MIB);
+    }
+    let all = project(&moe(), &place(4, MoeExpertPlacement::CpuBlocks(3)));
+    assert_eq!(all, project(&moe(), &place(4, MoeExpertPlacement::Cpu)));
+}
+
+#[test]
+fn a_block_split_leaves_an_mtp_block_on_the_device() {
+    let mut tensors = moe();
+    tensors.push(t("blk.3.ffn_up_exps.weight", 7 * MIB));
+    let split = project(&tensors, &place(4, MoeExpertPlacement::CpuBlocks(3))).unwrap();
+    let cpu = project(&tensors, &place(4, MoeExpertPlacement::Cpu)).unwrap();
+    assert_eq!(split.device_bytes, cpu.device_bytes + 7 * MIB);
+}
+
+#[test]
+fn a_block_split_below_the_first_offloaded_layer_moves_nothing() {
+    let split = project(&moe(), &place(2, MoeExpertPlacement::CpuBlocks(2))).unwrap();
+    assert_eq!(split.host_expert_bytes, 0);
+    assert_eq!(Some(split), project(&moe(), &gpu(2)));
+}

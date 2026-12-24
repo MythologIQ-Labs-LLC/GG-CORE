@@ -29,6 +29,8 @@ mod generator_speculative;
 mod generator_speculative_run;
 #[cfg(feature = "gguf")]
 mod offload;
+#[cfg(any(test, feature = "gguf"))]
+mod offload_moe_pattern;
 mod offload_moe_policy;
 pub(crate) mod offload_projection;
 #[cfg(feature = "gguf")]
@@ -99,7 +101,8 @@ pub struct GgufConfig {
     /// `n_gpu_layers > 0`.
     pub flash_attn: FlashAttentionPolicy,
     /// Routed MoE expert placement under GPU offload (default `Gpu`, the
-    /// unchanged llama.cpp placement); `Cpu` requires gguf-cuda + offload.
+    /// unchanged llama.cpp placement); `Cpu` and `CpuBlocks` require
+    /// gguf-cuda + offload.
     pub moe_experts: MoeExpertPlacement,
     /// K/V cache element type (default `F16`); `Q8_0` needs flash attention
     /// not `Disabled` (llama.cpp forces `Auto` on for a quantized V cache).

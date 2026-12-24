@@ -48,10 +48,18 @@ Tests:
   `GG_CORE_NATIVE_CUDA=1`. It covers the refusal message, flat VRAM across a
   refusal for full and 1-layer offload, and a fitting load that generates.
 
-## 2. MoE expert placement: `GG_CORE_MOE_EXPERTS=gpu|cpu`
+## 2. MoE expert placement: `GG_CORE_MOE_EXPERTS=gpu|cpu|cpu:N`
 
-* `gpu` is the default. It leaves llama.cpp's placement unchanged, and MoE
-  models are still refused because `working_memory` marks them unsupported.
+* `gpu` is the default and leaves llama.cpp's placement unchanged. A
+  `qwen4exp` model is admitted if its projection fits one CUDA device; every
+  other MoE architecture is still refused, because its bound is not validated
+  for this placement. See [V1_MOE_GPU_EXPERTS_PLAN.md](V1_MOE_GPU_EXPERTS_PLAN.md).
+* `cpu:N` (`N` in 1..=512) keeps the experts of blocks `0..N` in host memory
+  and has the same architecture and one-device limits as `gpu`. A split that
+  moves nothing is refused.
+* A one-device refusal names the smallest `N` whose weights plus one context
+  would fit at that reading. `GG_CORE_MAX_CONCURRENT` contexts are checked
+  separately after the weights load.
 * `cpu` adds one CPU buffer-type override with llama.cpp's full
   `LLM_FFN_EXPS_REGEX`, `\.ffn_(up|down|gate|gate_up)_(ch|)exps`. GG-CORE does
   not use llama-cpp-2's `add_cpu_moe_override`, because that pattern omits the

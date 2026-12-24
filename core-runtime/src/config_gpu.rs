@@ -1,8 +1,8 @@
 //! GPU-only GGUF environment settings (sidecar of `config_gguf.rs`):
-//! `GG_CORE_MOE_EXPERTS=gpu|cpu`.
+//! `GG_CORE_MOE_EXPERTS=gpu|cpu|cpu:N`.
 //!
 //! Strict like every resource setting (#194): absent is `gpu` (llama.cpp's
-//! unchanged placement); an invalid value, or `cpu` without a gguf-cuda
+//! unchanged placement); an invalid value, or `cpu`/`cpu:N` without a gguf-cuda
 //! build and GPU layer offload, fails the load instead of being ignored.
 
 use std::ffi::OsStr;
@@ -27,7 +27,7 @@ pub(crate) fn parse_moe_experts(
             .and_then(MoeExpertPlacement::parse)
             .ok_or(ResourceConfigError::Invalid {
                 var: MOE_VAR,
-                expected: "gpu or cpu",
+                expected: "gpu, cpu or cpu:N with N in 1..=512",
             })?;
     placement
         .validate(n_gpu_layers, cuda_compiled)
@@ -73,7 +73,13 @@ mod tests {
     fn only_exact_spellings_parse() {
         assert_eq!(parse("gpu", 0, false), Ok(MoeExpertPlacement::Gpu));
         assert_eq!(parse("cpu", 8, true), Ok(MoeExpertPlacement::Cpu));
-        for bad in ["", "GPU", "Cpu", "host", "auto", " cpu", "1"] {
+        assert_eq!(
+            parse("cpu:27", 8, true),
+            Ok(MoeExpertPlacement::CpuBlocks(27))
+        );
+        for bad in [
+            "", "GPU", "Cpu", "host", "auto", " cpu", "1", "cpu:0", "cpu:01", "cpu:513",
+        ] {
             assert!(
                 matches!(
                     parse(bad, 8, true),
@@ -87,13 +93,15 @@ mod tests {
     #[test]
     fn cpu_requires_cuda_build_and_layer_offload() {
         for (layers, cuda) in [(0, true), (8, false), (0, false)] {
-            assert!(
-                matches!(
-                    parse("cpu", layers, cuda),
-                    Err(ResourceConfigError::OutOfRange { var: MOE_VAR, .. })
-                ),
-                "layers {layers}, cuda {cuda}"
-            );
+            for raw in ["cpu", "cpu:3"] {
+                assert!(
+                    matches!(
+                        parse(raw, layers, cuda),
+                        Err(ResourceConfigError::OutOfRange { var: MOE_VAR, .. })
+                    ),
+                    "{raw}, layers {layers}, cuda {cuda}"
+                );
+            }
         }
     }
 

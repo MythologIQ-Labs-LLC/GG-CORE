@@ -1,5 +1,5 @@
-//! Native MoE expert placement (`GG_CORE_MOE_EXPERTS=cpu`): routed experts
-//! stay in host memory while the rest of the model is offloaded.
+//! Native MoE expert placement (`GG_CORE_MOE_EXPERTS`): with `cpu`, routed
+//! experts stay in host memory while the rest of the model is offloaded.
 //!
 //! Built only with `gguf-cuda`; returns early unless `GG_CORE_NATIVE_CUDA=1`
 //! and `GG_MOE_MODEL` names a local MoE GGUF file the operator chose. That
@@ -42,16 +42,20 @@ fn load(path: &Path, moe_experts: MoeExpertPlacement) -> Result<GgufGenerator, S
     GgufGenerator::load("moe".into(), path, &config).map_err(|e| e.to_string())
 }
 
+/// Loading with every expert on the GPU either fits or is refused before
+/// allocation with a reason; it is never an unexplained failure.
 #[test]
-fn default_gpu_placement_keeps_refusing_unbounded_moe_estimates() {
+fn gpu_placement_fits_or_refuses_with_a_reason() {
     let Some(path) = moe_model() else {
         return;
     };
-    let error = load(&path, MoeExpertPlacement::Gpu)
-        .err()
-        .expect("default placement still refuses MoE (unbounded estimate)");
-    report("moe.gpu_placement.error", &error);
-    assert!(error.contains("refused"), "{error}");
+    match load(&path, MoeExpertPlacement::Gpu) {
+        Ok(_) => report("moe.gpu_placement", "admitted"),
+        Err(error) => {
+            report("moe.gpu_placement.error", &error);
+            assert!(error.contains("refused before allocation"), "{error}");
+        }
+    }
 }
 
 #[test]

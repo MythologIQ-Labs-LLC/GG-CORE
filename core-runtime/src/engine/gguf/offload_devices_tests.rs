@@ -49,6 +49,13 @@ fn cpu_expert_placement_carries_exactly_the_upstream_override() {
     // Moving the params (as the no_alloc probe does) keeps the override.
     let moved = cpu.with_no_alloc(true);
     assert_eq!(moved.tensor_buft_override_patterns(), vec![pattern]);
+    let split = apply_moe_placement(
+        LlamaModelParams::default(),
+        MoeExpertPlacement::CpuBlocks(27),
+    );
+    let expected = cpu_blocks_pattern(27).to_string_lossy().into_owned();
+    let split = split.with_no_alloc(true);
+    assert_eq!(split.tensor_buft_override_patterns(), vec![expected]);
     let gpu = apply_moe_placement(LlamaModelParams::default(), MoeExpertPlacement::Gpu);
     assert!(gpu.tensor_buft_override_patterns().is_empty());
 }
