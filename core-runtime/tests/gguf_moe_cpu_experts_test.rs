@@ -53,7 +53,10 @@ fn gpu_placement_fits_or_refuses_with_a_reason() {
         Ok(_) => report("moe.gpu_placement", "admitted"),
         Err(error) => {
             report("moe.gpu_placement.error", &error);
-            assert!(error.contains("refused before allocation"), "{error}");
+            assert!(
+                error.contains("pre-weight GPU projection refused"),
+                "{error}"
+            );
         }
     }
 }

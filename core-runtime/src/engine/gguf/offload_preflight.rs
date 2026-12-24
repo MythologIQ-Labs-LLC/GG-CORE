@@ -41,7 +41,8 @@ pub(super) fn preflight_weights(
     config: &GgufConfig,
     binding: &DeviceBinding,
 ) -> Result<usize, InferenceError> {
-    let (n_layer, context_bytes, split_eligible) = probe_metadata(backend, path, config, binding)?;
+    let (n_layer, blocks, context_bytes, split_eligible) =
+        probe_metadata(backend, path, config, binding)?;
     let tensors = gguf_split::read_model_extents(path).map_err(refused)?;
     let placement = Placement {
         n_layer,
@@ -49,7 +50,7 @@ pub(super) fn preflight_weights(
         moe_experts: config.moe_experts,
     };
     let projection = project(&tensors, &placement).ok_or_else(|| refused("weight sum overflow"))?;
-    check_expert_split(&tensors, &placement, &projection, binding.shares.len()).map_err(refused)?;
+    moe_fit::check_split(&tensors, &placement, blocks, binding.shares.len()).map_err(refused)?;
     let (staging, demands) = device_demands(
         &tensors,
         &placement,
@@ -69,7 +70,7 @@ pub(super) fn preflight_weights(
         "pre-weight GPU projection"
     );
     admit(&demands, &binding.memory_snapshot()?, |fits| {
-        moe_fit::hint(&tensors, &placement, context_bytes, fits)
+        moe_fit::hint(&tensors, &placement, blocks, context_bytes, fits)
     })?;
     Ok(staging)
 }
@@ -100,27 +101,6 @@ fn device_demands(
     Ok((staging, demands))
 }
 
-/// Refuse expert placements the projection does not cover: experts on more
-/// than one device (llama.cpp may then keep several copies of the scheduler
-/// inputs), and a block split that would silently move nothing.
-fn check_expert_split(
-    tensors: &[TensorExtent],
-    placement: &Placement,
-    projection: &WeightProjection,
-    devices: usize,
-) -> Result<(), &'static str> {
-    if placement.moe_experts == MoeExpertPlacement::Cpu || !moe_fit::has_experts(tensors) {
-        return Ok(());
-    }
-    if devices > 1 {
-        return Err("MoE experts on the GPU support one device; use GG_CORE_MOE_EXPERTS=cpu");
-    }
-    if placement.moe_experts != MoeExpertPlacement::Gpu && projection.host_expert_bytes == 0 {
-        return Err("GG_CORE_MOE_EXPERTS=cpu:N moves no expert tensor at this GPU layer count");
-    }
-    Ok(())
-}
-
 /// Admit every device's demand; a one-device refusal carries the expert hint.
 fn admit(
     demands: &[usize],
@@ -143,13 +123,14 @@ fn admit(
     Ok(())
 }
 
-/// Layer count and one context's estimate from a `no_alloc` metadata load.
+/// Effective layer count, the file's block count (`n_layer_all`), one
+/// context's estimate and split eligibility from a `no_alloc` metadata load.
 fn probe_metadata(
     backend: &LlamaBackend,
     path: &Path,
     config: &GgufConfig,
     binding: &DeviceBinding,
-) -> Result<(u32, usize, bool), InferenceError> {
+) -> Result<(u32, Option<u32>, usize, bool), InferenceError> {
     let params = super::devices::model_params(
         backend,
         config.n_gpu_layers,
@@ -170,7 +151,7 @@ fn probe_metadata(
     });
     let eligible = split_projection_eligible(arch.as_deref(), n_layer, total)
         && config.moe_experts == MoeExpertPlacement::Gpu;
-    Ok((n_layer, context_bytes, eligible))
+    Ok((n_layer, total, context_bytes, eligible))
 }
 
 /// The pinned native implementation uses n_layer_all, whereas the Rust
@@ -186,46 +167,6 @@ mod tests {
     use super::*;
 
     const GIB: usize = 1 << 30;
-
-    fn experts() -> Vec<TensorExtent> {
-        let blocks = (0..3).map(|b| TensorExtent {
-            name: format!("blk.{b}.ffn_up_exps.weight"),
-            bytes: GIB as u64,
-        });
-        blocks.collect()
-    }
-
-    fn check(split: MoeExpertPlacement, layers: u32, devices: usize) -> Result<(), &'static str> {
-        let placement = Placement {
-            n_layer: 3,
-            n_gpu_layers: layers,
-            moe_experts: split,
-        };
-        let projection = project(&experts(), &placement).unwrap();
-        check_expert_split(&experts(), &placement, &projection, devices)
-    }
-
-    #[test]
-    fn experts_on_several_devices_and_no_op_splits_refuse() {
-        use MoeExpertPlacement::{Cpu, CpuBlocks, Gpu};
-        assert!(check(Gpu, 4, 1).is_ok() && check(Gpu, 4, 2).is_err());
-        assert!(check(CpuBlocks(1), 4, 1).is_ok() && check(CpuBlocks(1), 4, 2).is_err());
-        assert!(check(Cpu, 4, 2).is_ok());
-        // Two layers: output and block 2. Splits up to 2 move nothing.
-        assert!(check(CpuBlocks(2), 2, 1).is_err());
-        assert!(check(CpuBlocks(3), 2, 1).is_ok());
-    }
-
-    #[test]
-    fn a_dense_model_is_not_subject_to_expert_rules() {
-        let placement = Placement {
-            n_layer: 3,
-            n_gpu_layers: 4,
-            moe_experts: MoeExpertPlacement::CpuBlocks(1),
-        };
-        let none = WeightProjection::default();
-        assert!(check_expert_split(&[], &placement, &none, 2).is_ok());
-    }
 
     #[test]
     fn a_refusal_carries_the_hint_judged_by_the_same_admission_rule() {

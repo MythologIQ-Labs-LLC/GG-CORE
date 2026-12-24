@@ -44,6 +44,8 @@ Missing, malformed, per-layer-array or unknown-hybrid metadata still refuses. An
 New: `engine/gguf/offload_moe_fit.rs`, `engine/gguf/offload_moe_pattern.rs`, with tests. Changed: `offload_moe_policy.rs`, `offload_moe.rs`, `offload_devices.rs`, `offload_projection.rs`, `offload_layer_split.rs`, `offload_preflight.rs`, `config_gpu.rs`, `cli/config_cmd.rs` if it prints the setting, `tests/gguf_moe_cpu_experts_test.rs`, `scripts/qualification/qwen4_perf.py`, `docs/integration/V1_GPU_COMPLETION_BUILD_FIRST.md`, `docs/release/V1_MILESTONE_GATES.md` (OD-19). Files stay at or under 250 lines, functions at or under 40.
 
 ## Audit conditions
+Where the text above says 999, the limit is 512.
+
 1. **Architectures.** `gpu` and `cpu:N` are bounded only for the hybrid allowlist (`qwen4exp`), whose bound was derived for that architecture. All other MoE models stay refused with these placements. The generic bound used by `cpu` now also refuses metadata that names an indexer cache or routed value experts, which it never modelled.
 2. **Hint.** It says "weights plus one context" and names `GG_CORE_MAX_CONCURRENT`: the pool check for more contexts runs after the weights load.
 3. **MTP blocks.** `cpu:N` never reaches a block at or past `N`, so `cpu:n_layer` is not `cpu` for a file with an MTP block. The hint searches to the highest expert block and tries `cpu` last. `qwen4exp` does not load its MTP block, so charging it (432 MiB for Qwen 4) is conservative.

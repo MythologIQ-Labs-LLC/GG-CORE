@@ -11,6 +11,11 @@ pub(in crate::engine::gguf) struct MoeShape {
 }
 
 impl MoeShape {
+    /// Whether shared-expert rows are stated and therefore counted.
+    pub(in crate::engine::gguf) fn has_shared(&self) -> bool {
+        self.n_shared > 0 && self.n_ff_shexp > 0
+    }
+
     /// Extra activation rows per micro-batch token (see the module docs).
     pub(in crate::engine::gguf) fn rows(&self, n_embd: u64) -> Option<u64> {
         let routed = self.n_used.checked_mul(self.n_ff_exp)?.checked_mul(3)?;

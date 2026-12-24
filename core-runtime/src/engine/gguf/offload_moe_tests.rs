@@ -118,3 +118,20 @@ fn an_indexer_cache_or_value_experts_refuse_the_generic_bound() {
         |k| (k == "expert_count").then(|| "8".into())
     ));
 }
+
+#[test]
+fn an_unstated_shared_expert_width_is_not_counted_as_present() {
+    let stated = |shared: u64, count: u64| {
+        moe_shape(lookup(&[
+            ("expert_count", 256),
+            ("expert_used_count", 8),
+            ("expert_feed_forward_length", 512),
+            ("expert_shared_feed_forward_length", shared),
+            ("expert_shared_count", count),
+        ]))
+        .unwrap()
+        .has_shared()
+    };
+    assert!(stated(512, 1));
+    assert!(!stated(0, 1) && !stated(512, 0));
+}

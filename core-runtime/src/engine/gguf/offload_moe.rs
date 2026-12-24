@@ -35,9 +35,7 @@ use super::super::{GgufConfig, MoeExpertPlacement};
 
 #[path = "offload_moe_shape.rs"]
 mod shape;
-use shape::moe_shape;
-#[cfg(test)]
-use shape::MoeShape;
+use shape::{moe_shape, MoeShape};
 
 const DENSE_KEYS: [&str; 5] = [
     "attention.head_count",
@@ -122,7 +120,9 @@ fn hybrid_moe_estimate(model: &LlamaModel, path: &Path, shape: &ContextShape) ->
         meta.raw(key).or_else(|| arrays.get(&full).cloned())
     };
     let dims = hybrid_dims(&raw, n_vocab)?;
-    let moe = moe_shape(|key| meta.scalar(key))?;
+    // `qwen4exp` always builds one shared expert and falls back to the dense
+    // width when its own is missing: an unstated width is not zero rows.
+    let moe = moe_shape(|key| meta.scalar(key)).filter(MoeShape::has_shared)?;
     let bytes = hybrid_estimate(&dims, moe.rows(dims.n_embd)?, shape);
     (bytes != usize::MAX).then_some(bytes)
 }
