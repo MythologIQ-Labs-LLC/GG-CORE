@@ -62,7 +62,7 @@ sha2 = "0.11"
 hex = "0.4"
 
 # Cryptographically secure random number generation
-rand = "0.9"
+rand = "0.10"
 
 # Output filtering
 regex = "1.10"
