@@ -65,16 +65,78 @@ fn a_split_that_moves_nothing_is_never_suggested() {
     );
 }
 
+const MIB: u64 = 1024 * 1024;
+
+/// Qwen4-35B-A3B IQ3_XXS as measured: expert MiB per block (40 is MTP), and
+/// 1,858 MiB of other device weights.
+fn qwen4() -> Vec<TensorExtent> {
+    let experts = [
+        242, 178, 206, 246, 242, 258, 274, 330, 262, 242, 262, 274, 230, 306, 242, 330, 330, 274,
+        274, 330, 330, 330, 258, 330, 330, 330, 246, 330, 246, 330, 330, 330, 330, 274, 306, 302,
+        330, 294, 330, 330, 432,
+    ];
+    let mut tensors = vec![t("output.weight", 1858 * MIB)];
+    for (block, mib) in experts.iter().enumerate() {
+        tensors.push(t(&format!("blk.{block}.ffn_up_exps.weight"), mib * MIB));
+    }
+    tensors
+}
+
+fn qwen4_hint(physical: Physical) -> String {
+    let placement = Placement {
+        n_layer: 40,
+        ..all_layers()
+    };
+    let mib = MIB as usize;
+    let backend = (15_037 * mib, 16_276 * mib);
+    hint(
+        &qwen4(),
+        &placement,
+        Some(41),
+        1908 * mib,
+        backend,
+        |total| {
+            assert_eq!(total, backend.1);
+            physical
+        },
+    )
+}
+
 #[test]
-fn hint_text_covers_fit_no_fit_and_dense_models() {
-    let tensors = moe();
-    let yes = hint(&tensors, &all_layers(), Some(3), 1, |need| need <= 336);
-    assert!(yes.contains("GG_CORE_MOE_EXPERTS=cpu:1 "), "{yes}");
-    assert!(yes.contains("GG_CORE_MAX_CONCURRENT"), "{yes}");
-    let no = hint(&tensors, &all_layers(), Some(3), 1, |_| false);
-    assert!(no.contains("no expert split fits"), "{no}");
+fn the_physical_reading_decides_when_it_is_lower() {
+    let free = |mib: u64| Physical::Free((mib * MIB) as usize);
+    // The measured failure: CUDA's own figure alone names cpu:11.
+    let blind = qwen4_hint(Physical::NotSeparate);
+    assert!(blind.contains("=cpu:11 "), "{blind}");
+    let seen = qwen4_hint(free(13_407));
+    assert!(seen.contains("=cpu:17 "), "{seen}");
+    let less = qwen4_hint(free(13_200));
+    assert!(less.contains("=cpu:18 "), "{less}");
+    assert_eq!(qwen4_hint(free(16_000)), blind, "never above CUDA's figure");
+}
+
+#[test]
+fn an_unreadable_physical_figure_is_stated() {
+    let text = qwen4_hint(Physical::Unreadable);
+    assert!(text.contains("=cpu:11 ") && text.contains("a larger N may be needed"));
+    assert!(!qwen4_hint(Physical::NotSeparate).contains("larger N"));
+}
+
+#[test]
+fn no_fit_names_the_reading_it_was_judged_on() {
+    let none = qwen4_hint(Physical::Free(1000));
+    assert!(
+        none.contains("no expert split fits the 1000 bytes"),
+        "{none}"
+    );
+}
+
+#[test]
+fn nothing_is_read_when_no_hint_is_written() {
     let dense = [t("blk.0.attn_q.weight", 10)];
-    assert_eq!(hint(&dense, &all_layers(), Some(3), 1, |_| false), "");
+    let unread = |_| -> Physical { panic!("must not read the device") };
+    assert_eq!(hint(&dense, &all_layers(), Some(3), 1, (5, 9), unread), "");
+    assert_eq!(hint(&moe(), &all_layers(), None, 1, (5, 9), unread), "");
 }
 
 fn check(
@@ -126,14 +188,13 @@ fn native_offload_counts_the_mtp_block() {
 }
 
 #[test]
-fn an_unknown_block_count_refuses_a_split_and_gives_no_hint() {
+fn an_unknown_block_count_refuses_a_split() {
     let split = Placement {
         moe_experts: MoeExpertPlacement::CpuBlocks(1),
         ..all_layers()
     };
     assert!(check_split(&moe(), &split, None, 1).is_err());
     assert!(check_split(&moe(), &all_layers(), None, 1).is_ok());
-    assert_eq!(hint(&moe(), &all_layers(), None, 1, |_| true), "");
 }
 
 #[test]

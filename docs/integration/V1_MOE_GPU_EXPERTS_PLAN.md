@@ -54,3 +54,27 @@ Where the text above says 999, the limit is 512.
 6. **No silent no-op.** `cpu:N` is refused for a MoE model when it moves nothing at the requested layer count.
 7. **API.** `as_str` keeps its signature and returns the family (`gpu`, `cpu`); `Display` gives the full spelling. The range is `1..=512` (llama.cpp's layer limit).
 8. **Known gap.** CUDA `mul_mat_id` scratch comes from a pool outside the compute buffer and is not in the bound; it relies on the device reserve. `cpu` already has this exposure through op offload. The native run must compare measured VRAM with the projection.
+
+## Addendum A: the hint must count other programs' memory
+
+**Status:** PASS WITH CONDITIONS from a separate reviewer; the conditions at the end of this addendum are binding. **Risk:** L2, because it adds one native read; the text it feeds is advisory. Owner request 2026-12-23, "Fix it".
+
+**Evidence** (`cand-9fc1ec1f-cuda-qwen4-split`, Windows 11, RTX 5070 Ti, 16,276 MiB by CUDA). CUDA reported 15,037 MiB free in all four starts, although the desktop was using 2.5 to 2.75 GiB; NVML reported about 13.3 GiB free. The hint therefore named `cpu:11`. Its 10,631 MiB of weights loaded and physical use rose by the same amount, but CUDA's free reading fell by 11,631 MiB, so the second check refused the context. CUDA overstated free memory in every reading taken on this Windows desktop, also after the weights loaded (3,406 MiB against about 2,545 MiB physical). The mechanism is inferred, not established.
+
+**Change**
+1. New `engine/gpu_physical.rs`: `physical_free(cuda_total) -> Option<usize>`. On Windows with `gguf-cuda` it loads `nvml.dll` from System32 only (as ggml-cuda already does at start), calls `nvmlInit_v2`, `nvmlDeviceGetCount_v2`, `nvmlDeviceGetHandleByIndex_v2`, `nvmlDeviceGetMemoryInfo` and `nvmlShutdown`, and releases the library. It returns `None` on any failure, with any device count other than one, or if the NVML total is not within 5% of the CUDA total. Everywhere else it returns `None`.
+2. The hint judges a split against `min(CUDA free, physical free)`. If the physical reading is missing on Windows, the text says that other programs' GPU memory could not be read and that a larger `N` may be needed.
+3. The read happens only when a refusal is being written, for a model with routed experts and one bound device.
+
+**Unchanged:** both admission checks, the reserve and every verdict. A split smaller than the hinted one may still load: `cpu:14` did, while this rule would name about `cpu:17` at the same reading.
+
+**Not covered here:** the adaptive VRAM gate (OD-18) reads the same CUDA figure and has the same blind spot. Recorded for an owner decision.
+
+**Tests:** the pure rule (min; missing reading; total mismatch; free above total; device count other than one); with the recorded figures the hint is never a split whose weights plus context exceed the physical reading; text with and without a reading; the read is not made for dense models or several devices. Native: Qwen 4 with `gpu`, then with the hinted `N`, which must load.
+
+**Audit conditions**
+1. A context refused after the weights loaded also advises a larger `N`, for models with experts on the device.
+2. "No expert split fits" states the free figure it was judged on: verdicts still use CUDA's figure, so such a split may load.
+3. The loaded module must be the System32 `nvml.dll` (`is_system32_module`, the repository's existing check), and ggml's Program Files fallback is not repeated.
+4. Shutdown runs only after a successful init and before the library is released.
+5. Still to show natively: the read inside the applied sandbox. Startup preload runs before it, so that needs a load over IPC.

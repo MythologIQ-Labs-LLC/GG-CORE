@@ -7,6 +7,8 @@
 use super::gguf_dir::TensorExtent;
 use super::{block_index, device_demand, is_expert_tensor, project, MoeExpertPlacement, Placement};
 use crate::engine::gguf::offload_moe_policy::MAX_CPU_BLOCKS;
+use crate::engine::gpu_admission::admit_gpu_working_set;
+use crate::engine::gpu_physical::Physical;
 
 /// Whether the file holds any routed expert tensor.
 pub(crate) fn has_experts(tensors: &[TensorExtent]) -> bool {
@@ -83,23 +85,39 @@ pub(crate) fn smallest_fit(
 }
 
 /// Text appended to a refusal; empty for a model without routed experts or
-/// with an unknown block count.
+/// with an unknown block count. `backend` is the device's `(free, total)`
+/// that refused; `physical` is read only when a hint is written, and the
+/// lower free figure decides, since the backend's may omit other programs.
 pub(crate) fn hint(
     tensors: &[TensorExtent],
     placement: &Placement,
     blocks: Option<u32>,
     context_bytes: usize,
-    fits: impl Fn(usize) -> bool,
+    backend: (usize, usize),
+    physical: impl FnOnce(usize) -> Physical,
 ) -> String {
     let Some(blocks) = blocks.filter(|_| has_experts(tensors)) else {
         return String::new();
     };
+    let (free, total) = backend;
+    let reading = physical(total);
+    let device = [(reading.limit(free), total)];
+    let fits = |need| admit_gpu_working_set(need, &device).is_ok();
+    let caveat = match reading {
+        Physical::Unreadable => {
+            "; GPU memory held by other programs could not be read, so a larger N may be needed"
+        }
+        Physical::Free(_) | Physical::NotSeparate => "",
+    };
     match smallest_fit(tensors, placement, blocks, context_bytes, fits) {
         Some(split) => format!(
             "; at this reading GG_CORE_MOE_EXPERTS={split} would fit the weights plus one context \
-             (GG_CORE_MAX_CONCURRENT contexts are checked separately)"
+             (GG_CORE_MAX_CONCURRENT contexts are checked separately){caveat}"
         ),
-        None => "; no expert split fits at this reading".into(),
+        None => format!(
+            "; no expert split fits the {} bytes of free GPU memory read{caveat}",
+            device[0].0
+        ),
     }
 }
 

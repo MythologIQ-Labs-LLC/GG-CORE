@@ -22,6 +22,8 @@ pub mod gpu_allocator;
 pub mod gpu_allocator_cuda;
 pub(crate) mod gpu_ledger;
 pub mod gpu_manager;
+#[cfg_attr(not(feature = "gguf"), allow(dead_code))]
+pub(crate) mod gpu_physical;
 pub mod gpu_pool;
 pub mod inference;
 pub mod inference_types;

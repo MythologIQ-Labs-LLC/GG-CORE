@@ -33,6 +33,8 @@ use crate::RuntimeConfig;
 
 #[path = "environment_identity_gpu.rs"]
 mod gpu;
+#[cfg(windows)]
+pub(crate) use gpu::modules::is_system32_module;
 #[path = "environment_os.rs"]
 mod os;
 

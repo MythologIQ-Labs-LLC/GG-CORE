@@ -69,8 +69,9 @@ pub(super) fn preflight_weights(
         device_demands = ?demands,
         "pre-weight GPU projection"
     );
-    admit(&demands, &binding.memory_snapshot()?, |fits| {
-        moe_fit::hint(&tensors, &placement, blocks, context_bytes, fits)
+    admit(&demands, &binding.memory_snapshot()?, |reading| {
+        let read = crate::engine::gpu_physical::physical_free;
+        moe_fit::hint(&tensors, &placement, blocks, context_bytes, reading, read)
     })?;
     Ok(staging)
 }
@@ -105,7 +106,7 @@ fn device_demands(
 fn admit(
     demands: &[usize],
     memory: &[(usize, usize)],
-    hint: impl Fn(&dyn Fn(usize) -> bool) -> String,
+    hint: impl Fn((usize, usize)) -> String,
 ) -> Result<(), InferenceError> {
     use crate::engine::gpu_admission::admit_gpu_working_set;
     if demands.len() != memory.len() {
@@ -114,7 +115,7 @@ fn admit(
     for (demand, reading) in demands.iter().zip(memory) {
         admit_gpu_working_set(*demand, &[*reading]).map_err(|reason| {
             let split = match memory {
-                [one] => hint(&|need| admit_gpu_working_set(need, &[*one]).is_ok()),
+                [one] => hint(*one),
                 _ => String::new(),
             };
             refused(format!("{reason}{split}"))
@@ -169,13 +170,16 @@ mod tests {
     const GIB: usize = 1 << 30;
 
     #[test]
-    fn a_refusal_carries_the_hint_judged_by_the_same_admission_rule() {
+    fn a_one_device_refusal_carries_the_hint_for_its_reading() {
         let memory = [(8 * GIB, 10 * GIB)];
-        let hint = |fits: &dyn Fn(usize) -> bool| format!(" [{} {}]", fits(7 * GIB), fits(8 * GIB));
+        let hint = |(free, total): (usize, usize)| format!(" [{} {}]", free / GIB, total / GIB);
         assert!(admit(&[7 * GIB], &memory, hint).is_ok());
         let refusal = admit(&[8 * GIB], &memory, hint).unwrap_err().to_string();
-        assert!(refusal.ends_with("[true false]"), "{refusal}");
+        assert!(refusal.ends_with("[8 10]"), "{refusal}");
         assert!(admit(&[GIB, GIB], &memory, hint).is_err(), "count mismatch");
+        let pair = [memory[0], memory[0]];
+        let two = admit(&[8 * GIB, GIB], &pair, hint).unwrap_err().to_string();
+        assert!(!two.contains('['), "{two}");
     }
 
     #[test]

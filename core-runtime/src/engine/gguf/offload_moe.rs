@@ -182,6 +182,27 @@ impl Meta<'_> {
     }
 }
 
+/// Advice for a context refused after the weights loaded; empty unless the
+/// model has experts and this placement put some on the device.
+pub(super) fn late_refusal_advice(
+    model: &LlamaModel,
+    placement: MoeExpertPlacement,
+) -> &'static str {
+    let experts = model
+        .meta_val_str("general.architecture")
+        .and_then(|arch| model.meta_val_str(&format!("{arch}.expert_count")))
+        .is_ok_and(|n| n.trim() != "0");
+    advice_for(placement, experts)
+}
+
+fn advice_for(placement: MoeExpertPlacement, experts: bool) -> &'static str {
+    if experts && placement != MoeExpertPlacement::Cpu {
+        "; keep more experts in host memory: a larger N in GG_CORE_MOE_EXPERTS=cpu:N, or cpu"
+    } else {
+        ""
+    }
+}
+
 /// Any unmodelled allocation key present, whatever its value.
 fn has_unmodelled(raw: impl Fn(&str) -> Option<String>) -> bool {
     UNMODELLED_KEYS.iter().any(|key| raw(key).is_some())

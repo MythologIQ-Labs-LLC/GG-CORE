@@ -135,3 +135,13 @@ fn an_unstated_shared_expert_width_is_not_counted_as_present() {
     assert!(stated(512, 1));
     assert!(!stated(0, 1) && !stated(512, 0));
 }
+
+#[test]
+fn a_late_refusal_advises_only_models_with_experts_on_the_device() {
+    use MoeExpertPlacement::{Cpu, CpuBlocks, Gpu};
+    for placement in [Gpu, CpuBlocks(11)] {
+        assert!(advice_for(placement, true).contains("larger N"));
+        assert_eq!(advice_for(placement, false), "");
+    }
+    assert_eq!(advice_for(Cpu, true), "");
+}

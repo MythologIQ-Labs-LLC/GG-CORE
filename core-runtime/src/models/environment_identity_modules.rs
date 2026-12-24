@@ -114,8 +114,8 @@ pub(super) fn detect() -> (&'static str, Vec<NativeModule>) {
     ("unsupported", Vec::new())
 }
 
-#[cfg(all(windows, not(feature = "cuda")))]
-pub(super) use windows::is_system32_module;
+#[cfg(windows)]
+pub(crate) use windows::is_system32_module;
 
 #[cfg(windows)]
 mod windows {
@@ -180,7 +180,6 @@ mod windows {
     }
 
     /// Whether `module` is `%SystemRoot%\System32\<file>` (case-insensitive).
-    #[cfg(not(feature = "cuda"))]
     pub(crate) fn is_system32_module(module: HMODULE, file: &str) -> bool {
         use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 

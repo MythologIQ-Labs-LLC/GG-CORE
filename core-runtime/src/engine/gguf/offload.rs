@@ -109,7 +109,13 @@ pub(super) fn load_weights(
         // conservatively in the runtime's total-memory admission ledger.
         bytes = super::offload_projection::context_with_staging(bytes, staging_bytes)
             .ok_or_else(|| InferenceError::ModelError("GPU slot demand overflow".into()))?;
-        check_context_memory(bytes, binding.as_ref())?;
+        check_context_memory(bytes, binding.as_ref()).map_err(|error| match error {
+            InferenceError::ModelError(reason) => InferenceError::ModelError(format!(
+                "{reason}{}",
+                moe::late_refusal_advice(&model, config.moe_experts)
+            )),
+            other => other,
+        })?;
     }
     Ok((model, shape, bytes, binding))
 }
