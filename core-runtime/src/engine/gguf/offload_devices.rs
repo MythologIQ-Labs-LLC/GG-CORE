@@ -132,6 +132,8 @@ pub(super) fn model_params(
 pub(in crate::engine::gguf) struct DeviceBinding {
     devices: Vec<LlamaBackendDevice>,
     pub(in crate::engine::gguf) shares: Vec<f32>,
+    /// Added to a capacity refusal once this load's weights are placed.
+    pub(in crate::engine::gguf) advice: &'static str,
 }
 
 impl DeviceBinding {
@@ -158,7 +160,11 @@ impl DeviceBinding {
                 "invalid GPU split shares".into(),
             ));
         }
-        Ok(Self { devices, shares })
+        Ok(Self {
+            devices,
+            shares,
+            advice: "",
+        })
     }
 
     /// Validate the captured identity against fresh readings, in order.

@@ -198,3 +198,11 @@ fn staging_allowance_is_charged_for_every_initial_pool_slot() {
     assert!(super::admit_gpu_working_set(old, &device).is_ok());
     assert!(super::admit_gpu_working_set(new, &device).is_err());
 }
+
+#[test]
+fn a_capacity_refusal_carries_the_advice_and_the_verdict_is_unchanged() {
+    let device = [(3 * GIB, 8 * GIB)];
+    assert!(super::admit_with_advice(GIB, &device, "; try more").is_ok());
+    let refusal = super::admit_with_advice(3 * GIB, &device, "; try more").unwrap_err();
+    assert!(refusal.to_string().ends_with("; try more"), "{refusal}");
+}

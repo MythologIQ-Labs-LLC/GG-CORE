@@ -125,10 +125,7 @@ fn an_unreadable_physical_figure_is_stated() {
 #[test]
 fn no_fit_names_the_reading_it_was_judged_on() {
     let none = qwen4_hint(Physical::Free(1000));
-    assert!(
-        none.contains("no expert split fits the 1000 bytes"),
-        "{none}"
-    );
+    assert!(none.contains("no expert split fits 1000 bytes"), "{none}");
 }
 
 #[test]

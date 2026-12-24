@@ -82,15 +82,14 @@ pub(super) fn load_weights(
     let _allocation = (config.n_gpu_layers > 0)
         .then(lock_gpu_allocation)
         .transpose()?;
-    let binding = (config.n_gpu_layers > 0)
+    let mut binding = (config.n_gpu_layers > 0)
         .then(DeviceBinding::capture)
         .transpose()?;
-    let staging_bytes = if let Some(binding) = &binding {
-        timed("gpu_preflight", || {
+    let staging_bytes = match &binding {
+        Some(binding) => timed("gpu_preflight", || {
             preflight::preflight_weights(backend, path, config, binding)
-        })?
-    } else {
-        0
+        })?,
+        None => 0,
     };
     let params = devices::model_params(
         backend,
@@ -102,20 +101,16 @@ pub(super) fn load_weights(
         LlamaModel::load_from_file(backend, path, &params)
     })
     .map_err(|e| InferenceError::ModelError(format!("load: {e}")))?;
+    if let Some(binding) = &mut binding {
+        binding.advice = moe::late_refusal_advice(&model, config.moe_experts);
+    }
     let (shape, mut bytes) = timed("context_bound", || moe::context_for(&model, path, config));
     if shape.gpu_offload {
-        // Carry the same staging allowance into every prepared/refill slot.
-        // The shared working-memory estimate also reserves these bytes
-        // conservatively in the runtime's total-memory admission ledger.
+        // Every prepared/refill slot, and the runtime's memory ledger, carry
+        // the same staging allowance.
         bytes = super::offload_projection::context_with_staging(bytes, staging_bytes)
             .ok_or_else(|| InferenceError::ModelError("GPU slot demand overflow".into()))?;
-        check_context_memory(bytes, binding.as_ref()).map_err(|error| match error {
-            InferenceError::ModelError(reason) => InferenceError::ModelError(format!(
-                "{reason}{}",
-                moe::late_refusal_advice(&model, config.moe_experts)
-            )),
-            other => other,
-        })?;
+        check_context_memory(bytes, binding.as_ref())?;
     }
     Ok((model, shape, bytes, binding))
 }
@@ -190,20 +185,28 @@ fn check_context_memory(
     required_bytes: usize,
     binding: Option<&DeviceBinding>,
 ) -> Result<(), InferenceError> {
-    let eligible = binding
-        .ok_or_else(|| InferenceError::ModelError("missing GPU binding".into()))?
-        .memory_snapshot()?;
-    admit_gpu_working_set(required_bytes, &eligible)
+    let binding =
+        binding.ok_or_else(|| InferenceError::ModelError("missing GPU binding".into()))?;
+    admit_with_advice(required_bytes, &binding.memory_snapshot()?, binding.advice)
 }
 
 /// The shared predicate (`engine::gpu_admission`): reserve max(256 MiB,
 /// total / 10) per device and refuse missing or inconsistent readings.
+fn admit_with_advice(
+    required_bytes: usize,
+    device_memory: &[(usize, usize)],
+    advice: &str,
+) -> Result<(), InferenceError> {
+    gpu_admission::admit_gpu_working_set(required_bytes, device_memory)
+        .map_err(|reason| InferenceError::ModelError(format!("{reason}{advice}")))
+}
+
+#[cfg(test)]
 fn admit_gpu_working_set(
     required_bytes: usize,
     device_memory: &[(usize, usize)],
 ) -> Result<(), InferenceError> {
-    gpu_admission::admit_gpu_working_set(required_bytes, device_memory)
-        .map_err(InferenceError::ModelError)
+    admit_with_advice(required_bytes, device_memory, "")
 }
 
 #[cfg(test)]

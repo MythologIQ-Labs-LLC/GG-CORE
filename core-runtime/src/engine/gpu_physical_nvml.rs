@@ -68,10 +68,33 @@ impl Drop for Library {
     }
 }
 
-/// A successful `nvmlInit_v2`, shut down on drop, before the library goes.
+/// A successful init, shut down on drop. A failed init is never shut down:
+/// that could release another user's NVML reference in this process.
+struct Initialised(Plain);
+
+impl Initialised {
+    /// # Safety
+    /// Both must be NVML's init and shutdown entry points, still loaded.
+    unsafe fn begin(init: Plain, shutdown: Plain) -> Option<Self> {
+        // SAFETY: documented entry point without arguments.
+        if unsafe { init() } != 0 {
+            return None;
+        }
+        Some(Self(shutdown))
+    }
+}
+
+impl Drop for Initialised {
+    fn drop(&mut self) {
+        // SAFETY: pairs the successful init in `begin`.
+        unsafe { (self.0)() };
+    }
+}
+
+/// An initialised NVML; it borrows the library, so it always ends first.
 struct Session<'a> {
     library: &'a Library,
-    shutdown: Plain,
+    _initialised: Initialised,
 }
 
 impl<'a> Session<'a> {
@@ -83,8 +106,12 @@ impl<'a> Session<'a> {
                 library.symbol::<Plain>(c"nvmlShutdown")?,
             )
         };
-        // SAFETY: documented entry point without arguments.
-        (unsafe { init() } == 0).then_some(Self { library, shutdown })
+        // SAFETY: the entry points just resolved, in the borrowed library.
+        let initialised = unsafe { Initialised::begin(init, shutdown) }?;
+        Some(Self {
+            library,
+            _initialised: initialised,
+        })
     }
 
     fn memory(&self) -> Option<(u32, u64, u64)> {
@@ -111,16 +138,38 @@ impl<'a> Session<'a> {
     }
 }
 
-impl Drop for Session<'_> {
-    fn drop(&mut self) {
-        // SAFETY: pairs the successful init; the library is still loaded.
-        unsafe { (self.shutdown)() };
-    }
-}
-
 /// `(device count, free, total)` of NVML device 0; `None` on any failure.
 pub(super) fn read() -> Option<(u32, u64, u64)> {
     let library = Library::load()?;
     let session = Session::start(&library)?;
     session.memory()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static SHUTDOWNS: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "system" fn succeeds() -> i32 {
+        0
+    }
+    unsafe extern "system" fn fails() -> i32 {
+        1
+    }
+    unsafe extern "system" fn counts() -> i32 {
+        SHUTDOWNS.fetch_add(1, Ordering::SeqCst);
+        0
+    }
+
+    #[test]
+    fn only_a_successful_init_is_shut_down() {
+        // SAFETY: local functions of the documented type.
+        assert!(unsafe { Initialised::begin(fails, counts) }.is_none());
+        assert_eq!(SHUTDOWNS.load(Ordering::SeqCst), 0);
+        // SAFETY: as above.
+        drop(unsafe { Initialised::begin(succeeds, counts) });
+        assert_eq!(SHUTDOWNS.load(Ordering::SeqCst), 1);
+    }
 }

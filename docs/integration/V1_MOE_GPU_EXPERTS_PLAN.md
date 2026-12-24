@@ -62,7 +62,7 @@ Where the text above says 999, the limit is 512.
 **Evidence** (`cand-9fc1ec1f-cuda-qwen4-split`, Windows 11, RTX 5070 Ti, 16,276 MiB by CUDA). CUDA reported 15,037 MiB free in all four starts, although the desktop was using 2.5 to 2.75 GiB; NVML reported about 13.3 GiB free. The hint therefore named `cpu:11`. Its 10,631 MiB of weights loaded and physical use rose by the same amount, but CUDA's free reading fell by 11,631 MiB, so the second check refused the context. CUDA overstated free memory in every reading taken on this Windows desktop, also after the weights loaded (3,406 MiB against about 2,545 MiB physical). The mechanism is inferred, not established.
 
 **Change**
-1. New `engine/gpu_physical.rs`: `physical_free(cuda_total) -> Option<usize>`. On Windows with `gguf-cuda` it loads `nvml.dll` from System32 only (as ggml-cuda already does at start), calls `nvmlInit_v2`, `nvmlDeviceGetCount_v2`, `nvmlDeviceGetHandleByIndex_v2`, `nvmlDeviceGetMemoryInfo` and `nvmlShutdown`, and releases the library. It returns `None` on any failure, with any device count other than one, or if the NVML total is not within 5% of the CUDA total. Everywhere else it returns `None`.
+1. New `engine/gpu_physical.rs`: `physical_free(cuda_total) -> Option<usize>`. On Windows it loads `nvml.dll` from System32 only (as ggml-cuda already does at start), calls `nvmlInit_v2`, `nvmlDeviceGetCount_v2`, `nvmlDeviceGetHandleByIndex_v2`, `nvmlDeviceGetMemoryInfo` and `nvmlShutdown`, and releases the library. It returns `None` on any failure, with any device count other than one, or if the NVML total is not within 5% of the CUDA total. Everywhere else it returns `None`.
 2. The hint judges a split against `min(CUDA free, physical free)`. If the physical reading is missing on Windows, the text says that other programs' GPU memory could not be read and that a larger `N` may be needed.
 3. The read happens only when a refusal is being written, for a model with routed experts and one bound device.
 
@@ -73,7 +73,7 @@ Where the text above says 999, the limit is 512.
 **Tests:** the pure rule (min; missing reading; total mismatch; free above total; device count other than one); with the recorded figures the hint is never a split whose weights plus context exceed the physical reading; text with and without a reading; the read is not made for dense models or several devices. Native: Qwen 4 with `gpu`, then with the hinted `N`, which must load.
 
 **Audit conditions**
-1. A context refused after the weights loaded also advises a larger `N`, for models with experts on the device.
+1. Every context refused for capacity after the weights loaded (first check, pool, refill) also advises a larger `N`, for models with experts on the device.
 2. "No expert split fits" states the free figure it was judged on: verdicts still use CUDA's figure, so such a split may load.
 3. The loaded module must be the System32 `nvml.dll` (`is_system32_module`, the repository's existing check), and ggml's Program Files fallback is not repeated.
 4. Shutdown runs only after a successful init and before the library is released.

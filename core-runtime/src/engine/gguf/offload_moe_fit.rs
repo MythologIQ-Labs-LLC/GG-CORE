@@ -111,11 +111,13 @@ pub(crate) fn hint(
     };
     match smallest_fit(tensors, placement, blocks, context_bytes, fits) {
         Some(split) => format!(
-            "; at this reading GG_CORE_MOE_EXPERTS={split} would fit the weights plus one context \
-             (GG_CORE_MAX_CONCURRENT contexts are checked separately){caveat}"
+            "; with {} bytes of GPU memory read as free, GG_CORE_MOE_EXPERTS={split} would fit the \
+             weights plus one context (GG_CORE_MAX_CONCURRENT contexts are checked separately)\
+             {caveat}",
+            device[0].0
         ),
         None => format!(
-            "; no expert split fits the {} bytes of free GPU memory read{caveat}",
+            "; no expert split fits {} bytes read as free less the driver reserve",
             device[0].0
         ),
     }
