@@ -129,11 +129,7 @@ fn evaluate<'a>(
         if let Ok(cost_ms) = verdict {
             eligible.push(Eligible { index, cost_ms });
         }
-        assessments.push(CandidateAssessment {
-            model_id: offer.model_id,
-            refusal: verdict.err(),
-            estimated_total_ms: verdict.ok(),
-        });
+        assessments.push(CandidateAssessment::of(offer, verdict));
     }
     (assessments, eligible)
 }

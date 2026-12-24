@@ -1,6 +1,6 @@
 """Type stubs for gg_core._core native module."""
 
-from typing import Iterator, List, Optional
+from typing import Dict, List, Optional, Tuple, Union
 
 __version__: str
 
@@ -66,6 +66,38 @@ class Runtime:
         """Check if runtime is healthy."""
         ...
 
+    def embed(
+        self,
+        model_id: str,
+        text: Union[str, List[str], Tuple[str, ...]],
+        timeout_ms: Optional[int] = None,
+    ) -> Union[List[float], List[List[float]]]:
+        """Embed text through the secure typed inference path.
+
+        A str returns one vector; a list/tuple of 1..=32 str returns one
+        vector per input, in input order. Each text must be non-empty and at
+        most 65536 UTF-8 bytes. timeout_ms must be > 0 when given.
+
+        Raises:
+            InferenceError: validation, security rejection, unknown model,
+                unsupported task, timeout or execution failure
+            TypeError: text is not a str or a list/tuple of str
+        """
+        ...
+
+    def classify(
+        self,
+        model_id: str,
+        text: str,
+        timeout_ms: Optional[int] = None,
+    ) -> Dict[str, object]:
+        """Classify one text through the secure typed inference path.
+
+        Returns a dict: {"label": str, "confidence": float,
+        "all_labels": List[Tuple[str, float]]} (highest confidence first).
+        """
+        ...
+
     @staticmethod
     def version() -> str:
         """Get runtime version."""
@@ -76,32 +108,28 @@ class Session:
 
     def infer(
         self,
-        model_id: int,
-        tokens: List[int],
+        model_id: str,
+        prompt: str,
         params: Optional[InferenceParams] = None,
     ) -> InferenceResult:
-        """Run inference on a model.
+        """Run text generation on a model.
 
         Args:
-            model_id: Model handle ID
-            tokens: Input token IDs
+            model_id: Model identifier
+            prompt: Text prompt
             params: Optional inference parameters
 
         Returns:
-            InferenceResult with output tokens
+            InferenceResult with generated text
         """
         ...
 
-    def infer_streaming(
-        self,
-        model_id: int,
-        tokens: List[int],
-        params: Optional[InferenceParams] = None,
-    ) -> Iterator[StreamingResult]:
-        """Run streaming inference.
+    def load_model(self, model_path: str) -> int:
+        """Load a model (path relative to base_path); returns its handle ID."""
+        ...
 
-        Yields tokens as they are generated.
-        """
+    def unload_model(self, model_id: str) -> None:
+        """Unload a model by identifier."""
         ...
 
     def __enter__(self) -> Session:
@@ -115,11 +143,11 @@ class AsyncSession:
 
     async def infer(
         self,
-        model_id: int,
-        tokens: List[int],
+        model_id: str,
+        prompt: str,
         params: Optional[InferenceParams] = None,
     ) -> InferenceResult:
-        """Async inference."""
+        """Async text generation (same secure path as Session.infer)."""
         ...
 
     def __aenter__(self) -> AsyncSession:
@@ -150,22 +178,33 @@ class InferenceParams:
         ...
 
 class InferenceResult:
-    """Result from inference operation."""
+    """Result from a text generation operation."""
 
-    tokens: List[int]
+    output: str
+    tokens_generated: int
     finished: bool
+    prompt_tokens: Optional[int]
+    """Tokenized prompt length, or None when the backend did not report it."""
+    completion_tokens: int
+    """Generated tokens (equals tokens_generated)."""
+    finish_reason: Optional[str]
+    """"stop", "length", "cancelled" or "deadline"; None when unknown."""
+
+    def usage(self) -> Dict[str, object]:
+        """Usage as {"prompt_tokens": Optional[int], "completion_tokens": int,
+        "finish_reason": Optional[str]}."""
+        ...
 
     def __len__(self) -> int:
         ...
 
-    def __getitem__(self, idx: int) -> int:
+    def __str__(self) -> str:
         ...
 
 class StreamingResult:
-    """A single streaming result chunk."""
+    """A single streaming result chunk (text-based)."""
 
-    token: int
-    index: int
+    text: str
     is_final: bool
     error: Optional[str]
 

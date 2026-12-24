@@ -34,7 +34,11 @@ jobs:
       # Refuse lockfile drift before evaluating dependency policy.
       - name: Locked dependency graph gate
         working-directory: core-runtime
-        run: cargo metadata --locked --format-version 1 > /dev/null
+        run: |
+          cargo metadata --locked --format-version 1 > /dev/null
+          cargo metadata --locked --all-features --format-version 1 > "$RUNNER_TEMP/gg-core-graph.json"
+          python3 -I ../scripts/qualification/test_d4_source_identity.py "$RUNNER_TEMP/gg-core-graph.json"
+          python3 -B ../scripts/qualification/d4_native_source.py "$RUNNER_TEMP/gg-core-graph.json"
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           manifest-path: core-runtime/Cargo.toml
@@ -54,6 +58,20 @@ jobs:
       - name: Verify declared Rust minimum and committed dependency graph
         run: cargo check --locked --all-targets
 
+  native-gpu-feature-graph:
+    name: native GPU Cargo feature graph (metadata only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: core-runtime
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Resolve locked native llama.cpp CUDA and Metal feature graph
+        run: cargo metadata --locked --format-version 1 --features gguf-cuda,gguf-metal > /dev/null
+      # Metadata is not a native build, installed CUDA/Metal proof, or GPU qualification.
+
   lint:
     name: fmt + clippy (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -67,6 +85,11 @@ jobs:
         working-directory: core-runtime
     steps:
       - uses: actions/checkout@v7
+      # The pinned llama-cpp-rs git dependency carries a llama.cpp submodule
+      # with paths past MAX_PATH; without this Cargo cannot check it out.
+      - name: Enable Git long paths (Windows)
+        if: runner.os == 'Windows'
+        run: git config --global core.longpaths true
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -91,6 +114,11 @@ jobs:
         working-directory: core-runtime
     steps:
       - uses: actions/checkout@v7
+      # The pinned llama-cpp-rs git dependency carries a llama.cpp submodule
+      # with paths past MAX_PATH; without this Cargo cannot check it out.
+      - name: Enable Git long paths (Windows)
+        if: runner.os == 'Windows'
+        run: git config --global core.longpaths true
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:

@@ -11,6 +11,8 @@ import contextlib
 import io
 import json
 import pathlib
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -73,6 +75,26 @@ def failed_rules(text):
     return {line.split()[1] for line in text.splitlines() if line.startswith("FAIL ")}
 
 
+class ClockAlignment(unittest.TestCase):
+    def test_activity_can_precede_release_without_early_confirmation(self):
+        stages = dict(s4_unix_ms=1014.2)
+        gate.stage_offsets(dict(tailClockOriginUnixMs=1000, tailWallMs=10, confirmedQuietMs=225,
+                                quiesced=True, cpuObservationStartMs=4, cpuObservationStartUnixMs=1006), stages)
+        self.assertEqual(stages["s4_to_last_activity_ms"], -4.2)
+        self.assertEqual(stages["s4_to_quiet_ms"], 210.8)
+        self.assertEqual(stages["origin_residual_ms"], 2)
+
+    def test_no_confirmation_by_substitution_or_clamping(self):
+        stages = dict(s4_unix_ms=1250)
+        row = dict(tailClockOriginUnixMs=1000, tailWallMs=10, quiesced=True)
+        gate.stage_offsets(row, stages)
+        self.assertNotIn("s4_to_quiet_ms", stages)
+        gate.stage_offsets(dict(row, confirmedQuietMs=220, quiesced=False), stages)
+        self.assertNotIn("s4_to_quiet_ms", stages)
+        gate.stage_offsets(dict(row, confirmedQuietMs=220), stages)
+        self.assertEqual(stages["s4_to_quiet_ms"], -30)
+
+
 class Gate(unittest.TestCase):
     def assert_fails(self, rule, rows, events):
         code, text = run(rows, events)
@@ -98,6 +120,75 @@ class Gate(unittest.TestCase):
             for j, tag in enumerate((TAG_OFF, TAG_ON))
         ]
 
+    def installed_case(self, mutation=None):
+        rows, events = evidence()
+        rows += self.stream_rows()
+        files = [{"path": name, "sha256": "a" * 64, "size": 123}
+                 for name in ("gg-core-cli.exe", "gg_core.dll", "msvcp140.dll",
+                              "vcomp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")]
+        doc = {"schema": "gg-core-offline-package/v1", "name": "GG-CORE",
+               "target": "windows-x86_64", "commit": "b" * 40, "files": files}
+        raw = json.dumps(doc).encode()
+        digest = gate.hashlib.sha256(raw).hexdigest()
+        for label in ("newoff", "newon"):
+            rows.append({"kind": "identity", "label": label,
+                         "custody": "pinned-installed-package",
+                         "manifest_sha256": digest, "producer": doc["commit"],
+                         "model_sha256": gate.APPROVED_MODEL_SHA,
+                         "exe_sha256": "a" * 64, "trace_enabled": label == "newon",
+                         "runtime_files": [dict(entry) for entry in files]})
+        with tempfile.TemporaryDirectory() as d:
+            manifest = pathlib.Path(d) / "manifest.json"
+            manifest.write_bytes(raw)
+            args = ["--installed-manifest", f"newoff={digest}={manifest}",
+                    "--installed-manifest", f"newon={digest}={manifest}"]
+            if mutation:
+                mutation(rows, args, manifest)
+            return run(rows, events, args)
+
+    def test_installed_identity_positive_control_requires_stream(self):
+        code, detail = self.installed_case()
+        self.assertEqual(code, 0, detail)
+        self.assertIn("PINNED INSTALLED RECEIPTS", detail)
+        self.assertIn("PASS R8", detail)
+
+    def test_installed_identity_mutations_fail_closed(self):
+        def identity(rows):
+            return next(row for row in rows if row["kind"] == "identity")
+        mutations = (
+            lambda rows, args, path: rows.remove(identity(rows)),
+            lambda rows, args, path: rows.append(dict(identity(rows))),
+            lambda rows, args, path: identity(rows).update(custody="historical-unpinned"),
+            lambda rows, args, path: identity(rows).update(producer="c" * 40),
+            lambda rows, args, path: identity(rows).update(exe_sha256="c" * 64),
+            lambda rows, args, path: identity(rows).update(model_sha256="c" * 64),
+            lambda rows, args, path: identity(rows).update(trace_enabled=True),
+            lambda rows, args, path: identity(rows)["runtime_files"].pop(),
+            lambda rows, args, path: identity(rows)["runtime_files"][0].update(sha256="c" * 64),
+            lambda rows, args, path: identity(rows)["runtime_files"][0].update(size=True),
+            lambda rows, args, path: identity(rows)["runtime_files"].append(
+                dict(identity(rows)["runtime_files"][0])),
+            lambda rows, args, path: args.__delitem__(slice(2, 4)),
+            lambda rows, args, path: path.write_bytes(b"{}"),
+        )
+        for index, mutate in enumerate(mutations):
+            with self.subTest(index=index):
+                code, detail = self.installed_case(mutate)
+                self.assertEqual(code, 2, detail)
+
+    def test_installed_missing_stream_cannot_pass(self):
+        code, detail = self.installed_case(
+            lambda rows, args, path: rows.remove(next(
+                row for row in rows if row["kind"] == "streamCancel")))
+        self.assertEqual(code, 1, detail)
+        self.assertIn("FAIL R8", detail)
+
+    def test_historical_output_explicitly_not_installed_acceptance(self):
+        rows, events = evidence()
+        code, detail = run(rows, events)
+        self.assertEqual(code, 0, detail)
+        self.assertIn("HISTORICAL/DIAGNOSTIC ONLY", detail)
+
     def test_r8_active_stream_receipts_pass_only_when_required(self):
         rows, events = evidence()
         code, detail = run(rows + self.stream_rows(), events, ["--require-stream"])
@@ -120,6 +211,37 @@ class Gate(unittest.TestCase):
         code, detail = run(rows + stream, events, ["--require-stream"])
         self.assertEqual(code, 1, detail)
         self.assertIn("FAIL R8", detail)
+
+    def test_harness_guest_other_cpu_delta_never_negative(self):
+        # Regression (WS1 n7-ws1-dedbe5d): guestOtherCpuPct was -1.1 because
+        # the harness subtracted two whole-guest sums and a process that
+        # exited mid-interval took its accumulated CPU out of the second one.
+        script = (HERE / "n7_packaged_stop_tail.ps1").read_text(encoding="utf-8")
+        # The helper and the throughput row that uses it live in the dot-sourced
+        # n7_contention.ps1 (#184: the row moved there unchanged).
+        self.assertIn(". (Join-Path $PSScriptRoot 'n7_contention.ps1')", script)
+        self.assertIn("Rec (Observe { Measure-Throughput })", script)
+        helpers = (HERE / "n7_contention.ps1").read_text(encoding="utf-8")
+        for text in (script, helpers):
+            self.assertNotIn("($other1 - $other0)", text)
+        self.assertIn("(Other-CpuDelta $other0 $other1)", helpers)
+        start = helpers.index("function Other-CpuDelta(")
+        body = helpers[start:helpers.index("\n}", start) + 2]
+        shell = shutil.which("pwsh") or shutil.which("powershell")
+        if shell is None:
+            return  # structural check above still binds the harness
+        probe = body + (
+            "\n$b = @{ 'a@1' = 100.0; 'gone@2' = 500.0 }"
+            "\n$a = @{ 'a@1' = 130.0; 'new@3' = 20.0 }"
+            "\n[Console]::Out.Write((Other-CpuDelta $b $a))"
+        )
+        out = subprocess.run(
+            [shell, "-NoProfile", "-NonInteractive", "-Command", probe],
+            capture_output=True, text=True, timeout=60, check=True,
+        ).stdout.strip()
+        # 30 ms from the surviving process + 20 ms from the new one; the
+        # exited process contributes nothing instead of -500 ms.
+        self.assertEqual(float(out), 50.0)
 
     def test_stream_harness_probes_after_cpu_quiescence(self):
         # Structural source check, not a substitute for running the VM.
@@ -522,6 +644,80 @@ class Gate(unittest.TestCase):
     def test_nonfinite_trace_time_is_malformed(self):
         rows, events = evidence()
         events[2]["t"] = float("inf")
+        self.assertEqual(run(rows, events)[0], 2)
+
+    # Deadline anchoring (2026-11-27, combined-candidate N7 R1 "stage order"
+    # on prefillDeadline): the answering task and the backend observe the
+    # same deadline instant independently, so S3 may precede S2 by the
+    # answer's reported lag; it may never precede the deadline itself.
+    @staticmethod
+    def deadline_stages(events):
+        s2 = next(e for e in events if e["message"] == "stop answered to caller"
+                  and e["kind"] == "deadline_exceeded")
+        s3 = next(e for e in events if e["message"] == "backend stop observed"
+                  and e["queue_id"] == s2["queue_id"])
+        return s2, s3
+
+    def test_r1_deadline_s3_before_s2_within_reported_lag_is_complete(self):
+        rows, events = evidence()
+        s2, s3 = self.deadline_stages(events)
+        s2["deadline_lag_ms"] = 12.0
+        s3["t"] = s2["t"] - 0.007  # observed 7 ms before the late answer, 5 ms after the deadline
+        code, text = run(rows, events)
+        self.assertEqual(code, 0, text)
+        self.assertIn("VERDICT: PASS", text)
+
+    def test_r1_deadline_s3_before_the_deadline_instant_fails(self):
+        rows, events = evidence()
+        s2, s3 = self.deadline_stages(events)
+        s2["deadline_lag_ms"] = 12.0
+        s3["t"] = s2["t"] - 0.020  # 8 ms before the deadline: impossible chronology
+        self.assert_fails("R1", rows, events)
+
+    def test_r1_deadline_without_lag_keeps_the_legacy_answer_anchor(self):
+        rows, events = evidence()
+        s2, s3 = self.deadline_stages(events)
+        s3["t"] = s2["t"] - 0.007  # an old daemon cannot prove this was after the deadline
+        self.assert_fails("R1", rows, events)
+
+    def test_r1_cancel_s3_before_s2_fails_even_with_a_lag_field(self):
+        rows, events = evidence()
+        s2 = next(e for e in events if e["message"] == "stop answered to caller" and e["kind"] == "cancelled")
+        s3 = next(e for e in events if e["message"] == "backend stop observed" and e["queue_id"] == s2["queue_id"])
+        s2["deadline_lag_ms"] = 12.0  # meaningless on a cancel; the answer stays the anchor
+        s3["t"] = s2["t"] - 0.007
+        self.assert_fails("R1", rows, events)
+
+    def test_r5_deadline_observation_is_measured_from_the_deadline_instant(self):
+        rows, events = evidence()
+        s2, s3 = self.deadline_stages(events)
+        s2["deadline_lag_ms"] = 300.0
+        s3["last_decode_ms"] = 10.0
+        s3["t"] = s2["t"] - 0.280  # 20 ms after the deadline: beyond 10 + 5 ms from the anchor
+        self.assert_fails("R5", rows, events)
+
+    def test_negative_deadline_lag_is_malformed(self):
+        rows, events = evidence()
+        s2, _ = self.deadline_stages(events)
+        s2["deadline_lag_ms"] = -1.0
+        self.assertEqual(run(rows, events)[0], 2)
+
+    def test_r6_contention_samples_are_reported_not_judged(self):
+        rows, events = evidence()
+        for r in rows:
+            if r["kind"] == "throughput":
+                r["guestOtherCpuPct"] = 35.5
+                r["daemonCpuPct"] = 12.0
+                r["hostLoad"] = "2026-11-27T00:00:00Z cpu=80%"
+        code, text = run(rows, events)
+        self.assertEqual(code, 0, text)
+        self.assertIn("guestOtherCpu max 35.5%", text)
+        self.assertIn("pairs 1.000", text)
+        self.assertIn("cpu=80%", text)
+
+    def test_malformed_contention_sample_is_refused(self):
+        rows, events = evidence()
+        next(r for r in rows if r["kind"] == "throughput")["guestOtherCpuPct"] = "high"
         self.assertEqual(run(rows, events)[0], 2)
 
     def test_nonfinite_native_decode_duration_is_malformed(self):

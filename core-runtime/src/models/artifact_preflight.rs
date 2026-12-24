@@ -2,6 +2,7 @@
 
 use super::backend_dispatch::read_sibling_manifest;
 use super::integrity::{check_identity_unchanged, verify_manifest_hash, FileIdentity};
+use super::split_custody::{verify_companions, CompanionCustody};
 use super::{ModelArchitecture, ModelCapability, ModelLoader, ModelManifest, ModelPath};
 use crate::engine::error::InferenceError;
 
@@ -11,6 +12,7 @@ use crate::engine::error::InferenceError;
 pub struct PinnedGgufArtifact {
     path: ModelPath,
     identity: FileIdentity,
+    companions: CompanionCustody,
     manifest: ModelManifest,
 }
 
@@ -23,7 +25,8 @@ impl PinnedGgufArtifact {
     /// Detect path replacement since preflight using existing file identity.
     /// Does not rehash bytes or detect all in-place writes.
     pub fn recheck_path_identity(&self) -> Result<(), InferenceError> {
-        check_identity_unchanged(self.path.as_path(), &self.identity)
+        check_identity_unchanged(self.path.as_path(), &self.identity)?;
+        self.companions.recheck()
     }
 }
 
@@ -60,10 +63,12 @@ pub fn verify_pinned_gguf_artifact(
         return Err(refused("observed manifest differs from approved manifest"));
     }
     let identity = verify_manifest_hash(path.as_path(), &manifest)?;
+    let companions = verify_companions(path.as_path(), Some(&manifest))?;
     check_identity_unchanged(path.as_path(), &identity)?;
     Ok(PinnedGgufArtifact {
         path,
         identity,
+        companions,
         manifest,
     })
 }

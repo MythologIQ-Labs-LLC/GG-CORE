@@ -1,0 +1,27 @@
+REM GG-CORE Windows service registration TEMPLATE.
+REM Rendered by install-offline.ps1. NOTHING IN THIS FILE IS EXECUTED BY THE
+REM INSTALLER. Review it, then run the commands yourself from an elevated
+REM prompt only if your deployment approves a Windows service.
+REM
+REM IMPORTANT: gg-core-cli.exe does not implement the Windows Service Control
+REM Manager protocol. Registering it directly makes "sc.exe start" fail with
+REM error 1053. The supported model is a consuming host that launches
+REM gg-core-cli.exe as a managed child. For a service, register only an
+REM operator-approved, separately verified SCM-aware host that:
+REM   - starts:   "@INSTALL_ROOT@\<version in current.txt>\gg-core-cli.exe" serve
+REM     (resolve current.txt at each start; do not wrap it in cmd.exe)
+REM   - sets the working directory to: @DATA_DIR@
+REM   - supplies CORE_AUTH_TOKEN from a protected store, never a command line
+REM   - stops the daemon with CTRL_BREAK_EVENT and waits for it to exit
+REM The Windows Job Object limits memory/processes only. It is NOT a network,
+REM filesystem or principal sandbox: enforce no-network with host policy.
+REM
+REM Replace <APPROVED-SERVICE-HOST> before use.
+sc.exe create @SERVICE_NAME@ binPath= "\"<APPROVED-SERVICE-HOST>.exe\"" start= demand obj= "@SERVICE_ACCOUNT@" DisplayName= "GG-CORE local inference (IPC-only)"
+sc.exe description @SERVICE_NAME@ "GG-CORE local inference runtime; named-pipe IPC only, no network listener"
+sc.exe sidtype @SERVICE_NAME@ unrestricted
+sc.exe privs @SERVICE_NAME@ SeChangeNotifyPrivilege
+sc.exe failure @SERVICE_NAME@ reset= 86400 actions= restart/5000/restart/5000//
+REM Grant the state directory to the service account only (owner-only DACL,
+REM as the daemon creates it), then re-run install-offline.ps1 with
+REM -ServiceAccount "@SERVICE_ACCOUNT@" if it was installed for another account.

@@ -37,7 +37,9 @@ if ! WORK="$(mktemp -d)"; then
   echo "FAIL: unable to create private package staging directory" >&2
   exit 1
 fi
-if ! tar -C "$WORK" -xzf "$ARCHIVE"; then
+# Read the local file through stdin. GNU tar treats Windows drive letters
+# in its archive argument as remote hosts, even when the path is quoted.
+if ! tar -C "$WORK" -xzf - < "$ARCHIVE"; then
   echo "FAIL: package archive extraction failed" >&2
   rm -rf -- "$WORK"
   exit 1

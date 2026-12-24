@@ -1,10 +1,15 @@
 // Copyright 2024-2026 GG-CORE Contributors
 // Licensed under the Apache License, Version 2.0
 
-//! Flash Attention GPU Kernels
+//! Flash Attention GPU sizing types.
 //!
-//! Implements memory-efficient attention on GPU using CUDA or Metal.
-//! Flash Attention reduces memory from O(n²) to O(n) by tiling computation.
+//! GG-CORE ships no GPU attention kernel of its own. GPU flash attention is
+//! llama.cpp's `GGML_OP_FLASH_ATTN_EXT` kernel (CUDA and Metal backends),
+//! selected per GGUF load by `GgufConfig::flash_attn`
+//! (`engine::gguf::FlashAttentionPolicy`). The former `CudaFlashAttn` and
+//! `MetalFlashAttn` stubs never executed a kernel (their forward paths
+//! returned "not implemented") and had no serving caller; they are retired.
+//! What remains is the tiling/memory arithmetic and the error type.
 
 use thiserror::Error;
 
@@ -115,7 +120,8 @@ impl FlashAttnGpuConfig {
     }
 }
 
-/// Flash Attention GPU Kernel trait
+/// Flash Attention GPU kernel interface. There is no in-tree implementor:
+/// serving uses llama.cpp's kernel through `GgufConfig::flash_attn`.
 pub trait FlashAttnGpuKernel {
     /// Run forward pass
     fn forward(
@@ -133,219 +139,6 @@ pub trait FlashAttnGpuKernel {
 /// f16 type alias (would use half crate in production)
 #[allow(non_camel_case_types)]
 pub type f16 = half::f16;
-
-// CUDA implementation
-#[cfg(feature = "cuda")]
-pub mod cuda_impl {
-    use super::*;
-    use crate::engine::cuda::{CudaDevice, CudaError, CudaMemoryBuffer};
-    use std::sync::Arc;
-
-    /// CUDA Flash Attention Kernel
-    pub struct CudaFlashAttn {
-        config: FlashAttnGpuConfig,
-        device: Arc<CudaDevice>,
-        /// Query buffer
-        query_buf: Option<CudaMemoryBuffer>,
-        /// Key buffer
-        key_buf: Option<CudaMemoryBuffer>,
-        /// Value buffer
-        value_buf: Option<CudaMemoryBuffer>,
-        /// Output buffer
-        output_buf: Option<CudaMemoryBuffer>,
-    }
-
-    impl CudaFlashAttn {
-        /// Create a new CUDA Flash Attention kernel
-        pub fn new(
-            device: Arc<CudaDevice>,
-            config: FlashAttnGpuConfig,
-        ) -> Result<Self, FlashAttnGpuError> {
-            // Check compute capability
-            let (major, minor) = device.compute_capability().unwrap_or((0, 0));
-            if (major, minor) < (8, 0) {
-                return Err(FlashAttnGpuError::InsufficientComputeCapability);
-            }
-
-            Ok(Self {
-                config,
-                device,
-                query_buf: None,
-                key_buf: None,
-                value_buf: None,
-                output_buf: None,
-            })
-        }
-
-        /// Allocate GPU buffers
-        pub fn allocate_buffers(&mut self, batch_size: usize) -> Result<(), FlashAttnGpuError> {
-            let q_size =
-                batch_size * self.config.seq_len * self.config.num_heads * self.config.head_dim * 2;
-            let k_size = batch_size
-                * self.config.seq_len
-                * self.config.num_kv_heads
-                * self.config.head_dim
-                * 2;
-            let v_size = k_size;
-            let o_size = q_size;
-
-            self.query_buf = Some(
-                CudaMemoryBuffer::alloc(self.device.clone(), q_size)
-                    .map_err(|e| FlashAttnGpuError::AllocationFailed(e.to_string()))?,
-            );
-            self.key_buf = Some(
-                CudaMemoryBuffer::alloc(self.device.clone(), k_size)
-                    .map_err(|e| FlashAttnGpuError::AllocationFailed(e.to_string()))?,
-            );
-            self.value_buf = Some(
-                CudaMemoryBuffer::alloc(self.device.clone(), v_size)
-                    .map_err(|e| FlashAttnGpuError::AllocationFailed(e.to_string()))?,
-            );
-            self.output_buf = Some(
-                CudaMemoryBuffer::alloc(self.device.clone(), o_size)
-                    .map_err(|e| FlashAttnGpuError::AllocationFailed(e.to_string()))?,
-            );
-
-            Ok(())
-        }
-    }
-
-    impl FlashAttnGpuKernel for CudaFlashAttn {
-        fn forward(
-            &self,
-            query: &[f16],
-            key: &[f16],
-            value: &[f16],
-            batch_size: usize,
-        ) -> Result<Vec<f16>, FlashAttnGpuError> {
-            // Copy inputs to GPU
-            if let Some(ref q_buf) = self.query_buf {
-                let q_bytes: Vec<u8> = query.iter().flat_map(|f| f.to_le_bytes()).collect();
-                q_buf
-                    .copy_from_host(&q_bytes)
-                    .map_err(|e| FlashAttnGpuError::KernelLaunchFailed(e.to_string()))?;
-            }
-
-            // ... kernel launch would go here ...
-
-            // FAIL-FAST: kernel not yet implemented - do not return placeholder data
-            Err(FlashAttnGpuError::KernelLaunchFailed(
-                "CUDA Flash Attention kernel not implemented - production requires real kernel"
-                    .into(),
-            ))
-        }
-
-        fn config(&self) -> &FlashAttnGpuConfig {
-            &self.config
-        }
-    }
-}
-
-// Metal implementation
-#[cfg(all(feature = "metal", target_os = "macos"))]
-pub mod metal_impl {
-    use super::*;
-    use crate::engine::metal::{MetalBuffer, MetalDevice, MetalError};
-    use std::sync::Arc;
-
-    /// Metal Flash Attention Kernel
-    pub struct MetalFlashAttn {
-        config: FlashAttnGpuConfig,
-        device: Arc<MetalDevice>,
-        /// Query buffer
-        query_buf: Option<MetalBuffer>,
-        /// Key buffer
-        key_buf: Option<MetalBuffer>,
-        /// Value buffer
-        value_buf: Option<MetalBuffer>,
-        /// Output buffer
-        output_buf: Option<MetalBuffer>,
-    }
-
-    impl MetalFlashAttn {
-        /// Create a new Metal Flash Attention kernel
-        pub fn new(
-            device: Arc<MetalDevice>,
-            config: FlashAttnGpuConfig,
-        ) -> Result<Self, FlashAttnGpuError> {
-            Ok(Self {
-                config,
-                device,
-                query_buf: None,
-                key_buf: None,
-                value_buf: None,
-                output_buf: None,
-            })
-        }
-
-        /// Allocate Metal buffers
-        pub fn allocate_buffers(&mut self, batch_size: usize) -> Result<(), FlashAttnGpuError> {
-            let q_size =
-                batch_size * self.config.seq_len * self.config.num_heads * self.config.head_dim * 2;
-            let k_size = batch_size
-                * self.config.seq_len
-                * self.config.num_kv_heads
-                * self.config.head_dim
-                * 2;
-            let v_size = k_size;
-            let o_size = q_size;
-
-            self.query_buf = Some(
-                MetalBuffer::new(&self.device, q_size)
-                    .map_err(|e| FlashAttnGpuError::AllocationFailed(e.to_string()))?,
-            );
-            self.key_buf = Some(
-                MetalBuffer::new(&self.device, k_size)
-                    .map_err(|e| FlashAttnGpuError::AllocationFailed(e.to_string()))?,
-            );
-            self.value_buf = Some(
-                MetalBuffer::new(&self.device, v_size)
-                    .map_err(|e| FlashAttnGpuError::AllocationFailed(e.to_string()))?,
-            );
-            self.output_buf = Some(
-                MetalBuffer::new(&self.device, o_size)
-                    .map_err(|e| FlashAttnGpuError::AllocationFailed(e.to_string()))?,
-            );
-
-            Ok(())
-        }
-    }
-
-    impl FlashAttnGpuKernel for MetalFlashAttn {
-        fn forward(
-            &self,
-            query: &[f16],
-            key: &[f16],
-            value: &[f16],
-            batch_size: usize,
-        ) -> Result<Vec<f16>, FlashAttnGpuError> {
-            // Copy inputs to Metal buffer
-            if let Some(ref q_buf) = self.query_buf {
-                let q_bytes: Vec<u8> = query.iter().flat_map(|f| f.to_le_bytes()).collect();
-                // Metal buffers support direct memory access on Apple Silicon
-            }
-
-            // ... kernel launch would go here ...
-
-            // FAIL-FAST: kernel not yet implemented - do not return placeholder data
-            Err(FlashAttnGpuError::KernelLaunchFailed(
-                "Metal Flash Attention kernel not implemented - production requires real kernel"
-                    .into(),
-            ))
-        }
-
-        fn config(&self) -> &FlashAttnGpuConfig {
-            &self.config
-        }
-    }
-}
-
-// Re-export based on available features
-#[cfg(feature = "cuda")]
-pub use cuda_impl::CudaFlashAttn;
-
-#[cfg(all(feature = "metal", target_os = "macos"))]
-pub use metal_impl::MetalFlashAttn;
 
 #[cfg(test)]
 mod tests {

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::engine::inference::InferenceResult;
-use crate::engine::{InferenceParams, StopControl};
+use crate::engine::{InferenceParams, ReuseScope, StopControl};
 
 /// Response channel type (re-exported for queue).
 pub type ResponseTx = tokio::sync::oneshot::Sender<Result<InferenceResult, String>>;
@@ -22,6 +22,9 @@ pub struct QueuedRequest {
     pub cancelled: Arc<AtomicBool>,
     /// Channel for sending the result back to the caller.
     pub response_tx: Option<ResponseTx>,
+    /// Prefix-reuse scope of the authenticated IPC session that sent this
+    /// request; `None` (every non-IPC caller) never reuses or keeps KV.
+    pub reuse_scope: Option<ReuseScope>,
 }
 
 impl std::fmt::Debug for QueuedRequest {
@@ -49,9 +52,17 @@ impl QueuedRequest {
         response_tx: Option<ResponseTx>,
     ) -> Self {
         let enqueued_at = Instant::now();
-        let deadline = params
-            .timeout_ms
-            .map(|ms| enqueued_at + Duration::from_millis(ms));
+        // Direct construction bypasses queue admission. Overflow fails
+        // closed as immediately expired, never an unbounded request or panic.
+        let deadline = params.timeout_ms.map(|ms| {
+            if ms > InferenceParams::MAX_TIMEOUT_MS {
+                enqueued_at
+            } else {
+                enqueued_at
+                    .checked_add(Duration::from_millis(ms))
+                    .unwrap_or(enqueued_at)
+            }
+        });
         Self {
             id,
             model_id,
@@ -61,6 +72,7 @@ impl QueuedRequest {
             deadline,
             cancelled: Arc::new(AtomicBool::new(false)),
             response_tx,
+            reuse_scope: None,
         }
     }
 

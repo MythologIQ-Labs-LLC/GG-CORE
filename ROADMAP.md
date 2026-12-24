@@ -104,33 +104,74 @@ These were previously listed as "complete"; that overstated them:
 - **llama.cpp comparative benchmarks / GPU-vs-CPU benchmarks**: do not
   exist (the GPU bench exercises the mock allocator).
 
-## Planned
+## Planned: v1.0.0
 
-### Near-term (owned, sequenced)
-1. **Publish the qualified RC:** reconcile final docs, requalify any new source SHA, verify private vulnerability reporting, obtain owner GO, then publish `v0.10.0-rc.1` and validate downloaded artifacts. See #130.
-2. **Keep dependency advisories current:** preserve the Cargo lockfile, cargo-deny policy and weekly Dependabot checks. The `pin-utils` advisory was resolved by #141; do not suppress a later feed failure without risk review.
-3. **MSRV/toolchain reproducibility:** `Cargo.toml` declares Rust 1.97; CI uses floating stable. Only change this in a separately qualified maintenance PR if drift creates a repeatable problem.
-4. **Performance evidence (#136):** real packaged model throughput, latency, memory, and security overhead on comparable hosts before making claims.
-5. **Embedded consumer contract (#112–#114):** stable API, exact-version distribution and downstream conformance are future milestones, not silent assurances of this RC.
-6. **Adaptive model switching (#137):** real model loading, memory reclamation and active-request correctness; not required by one-resident-model RC.
+*Updated 2026-12-22.* v1.0.0 is the next release target. Its scope is frozen by the #160 platform and model matrix and owner decisions D1–D8; its acceptance is the approved gate specification [docs/release/V1_MILESTONE_GATES.md](docs/release/V1_MILESTONE_GATES.md) (milestones M0–M7) with the [#161](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/161) finish list as the GO/NO-GO contract. No gate has passed on the candidate source. Tags and releases stay behind the owner gate ([#130](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/130)).
 
-### Backend capability epic (issues #48–#52)
-ADR-first: backend capability contract, `RuntimeBackendCapabilities` schema,
-hardware profile + selection policy, experimental BitNet adapter. The 2026
-Rust inference ecosystem (candle 0.11, mistral.rs paged attention + FP8 KV
-cache, Burn-LM) validates this abstraction; design against it.
+The earlier backend capability epic is settled as a decision, not as code: [ADR-008](docs/architecture/ADR-008-BACKEND-CAPABILITY-CONTRACT-AND-BITNET.md) is accepted ([#48](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/48) decided, [#51](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/51) not planned), and capability-driven selection ([#50](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/50)) remains v1 work.
 
-### Competitive features (post-currency)
-- Structured output via **llguidance** (pure Rust, offline — fits the
-  sandbox constraint).
-- MTP-aware / prompt-lookup drafting improvements; B-21e GPU speculative
-  benchmark.
-- imatrix-aware GGUF metadata handling in the registry.
+## After v1.0.0
 
-### Post-traction
-- Independent security audit; SOC 2; FIPS validation (today: power-on
-  self-tests only, no certification). Multi-tenant isolation (GG-CORE
-  Nexus shim).
+Nothing in this section is a v1.0.0 blocker, a commitment or a qualified capability. Each item needs its own owner admission, its own evidence on the source that ships it, and a separate review before any claim is made. The order is a recommendation; the owner decides.
+
+**Rules that carry over from v1**
+
+- Offline, IPC-only, no automatic model acquisition and no automatic backend adoption.
+- A capability is advertised only with a receipt from an installed package on the named platform.
+- A dependency or source enters only through the source-admission policy (`unknown-git = "deny"` stays).
+- Research may end in a substantiated negative finding. That is a valid result.
+
+### Phase 1 · v1.0.x maintenance (no new capability)
+
+| Work | Tracking | State today |
+| --- | --- | --- |
+| Dependency advisories, `cargo-deny`, MSRV 1.97 | CI | Running |
+| Refresh of the pinned `llama-cpp-2` / llama.cpp revision, with requalification of every affected cell | none yet | Not started; each refresh invalidates signed evidence |
+| Defects found by consumers of v1.0.0 | per issue | n/a |
+| Containment gaps accepted for v1 (Windows network/filesystem authority, macOS daemon sandbox), if the owner accepts them as limitations (OD-10) | SECURITY.md | Limitation documented; no design |
+
+### Phase 2 · Capabilities with code but no qualification
+
+These exist as feature-gated or library code. Whether each is proven for v1 or deferred is the owner's per-item disposition under D7 (gate M4.3, open decision OD-4). An item the owner defers lands here; an item the owner keeps in v1 does not.
+
+| Capability | State today | First evidence needed |
+| --- | --- | --- |
+| Speculative decoding speed-up | Token-identical to greedy; no wall-clock gain shown | Matched GPU run against single-model decoding ([brief](docs/research/research-brief-speculative-decoding-draft-model-2026-12-09.md)) |
+| Multi-GPU, flash attention | Simulated or fail-loud | A real kernel and a hardware cell |
+| Paged KV, SIMD tokenizer | Library-only, no serving-path caller | Wiring plus parity against the current path |
+| Model encryption at load | Library-only; the load path never decrypts | Key-handling design and threat-model review first |
+| MoE router, A/B and rollout modes | Library-only | A consumer need; otherwise candidates for removal |
+
+### Phase 3 · Further model targets
+
+| Target | Tracking | State today |
+| --- | --- | --- |
+| Mistral 5 Nano (NemoChonks) as the second hybrid-attention MoE architecture after Qwen4; Flash stays a deferred server-class target | [#332](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/332) | Source review only; NOT RUN |
+| Muse Glimmer 1.5 30B suitability on a 16 GiB GPU host | [#335](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/335) | Source review only; NOT RUN |
+
+Both reuse the fit baseline ([#156](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/156)), CPU/GPU parity ([#154](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/154)) and admission work ([#50](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/50), [#137](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/137)) that v1 must finish first. Neither model is supported until it has its own receipts.
+
+### Phase 4 · Execution and backend research
+
+| Question | Tracking | State today | Decision it feeds |
+| --- | --- | --- | --- |
+| Does a ternary GGUF through the existing loader work and pay off (ADR-008 Lane A)? | ADR-008 | Not run. The pinned llama.cpp references the ternary types in its CPU, Vulkan, Metal and SYCL code, not CUDA or OpenCL | Whether a separate adapter (Lane B) is ever justified |
+| Do PolyStrata/Strata residency techniques beat matched llama.cpp and GG-CORE on identical weights? | [#289](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/289) | Sources pinned; candidates never executed | Per-technique adopt, experiment, reject or defer |
+| Does inference-time recirculation improve reasoning at acceptable cost? | [#333](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/333) | Paper review only | Bounded experiment or decline |
+| What does selective context save inside the runtime (tokens, prefill, KV residency)? | [#321](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/321) | Needs matched fixtures from the consumer | Guidance to consumers; no runtime feature implied |
+| Does offline replay add anything over the D6 rollback checker? | [#336](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/336) | Run on synthetic records only; the issue's own steps against real D6 evidence are NOT RUN | Adopt offline, defer or decline |
+| Is `hologram-compute` worth evaluating? | none | Never evaluated. [#196](https://github.com/MythologIQ-Labs-LLC/GG-CORE/issues/196) closed because its pinned source could not be recovered | Needs a new owner-opened question |
+
+### Phase 5 · Assurance
+
+Independent security audit, then any certification work (SOC 2, FIPS validation; today there are power-on self-tests only and no certification) and multi-tenant isolation. None is claimed today.
+
+### Entry and exit for each item
+
+1. Owner admits the item and names its scope and stop condition.
+2. Work happens on a branch with its own evidence directory; signed evidence is never reused across runtime changes.
+3. A reviewer separate from the author checks the result.
+4. The item ends as shipped with receipts, deferred with a reason, or declined with a negative finding.
 
 ## Release history and source milestones (check published tags)
 
@@ -142,7 +183,7 @@ cache, Burn-LM) validates this abstraction; design against it.
 | 0.7.0 | 2026-02-19 | Streaming inference (tagged) |
 | ≤ 0.6.x | 2026-02 | Early development line (0.6.5 tagged) |
 | **0.10.0-rc.1** | **Qualified candidate; unpublished** | CPU GGUF, authenticated local IPC, scoped platform confinement and real packaged inference; exact final tag requires #130 owner GO |
-| 1.0.0 | Planned | Stable public API, verified platform security boundaries, repeatable product acceptance and independent audit plan |
+| 1.0.0 | Planned | Scope: #160 matrix and D1–D8. Acceptance: [V1_MILESTONE_GATES.md](docs/release/V1_MILESTONE_GATES.md) |
 
 ## Contributing
 

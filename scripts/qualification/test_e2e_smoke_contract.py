@@ -7,6 +7,7 @@ qualification. Does not download files, build Rust, or contact any daemon.
 import os
 import pathlib
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -70,10 +71,11 @@ class SmokeContract(unittest.TestCase):
         self.cli.write_text(FAKE_CLI, encoding="utf-8")
         self.cli.chmod(0o755)
 
-    def invoke(self, mode="ok", token="synthetic-token", fixture=True):
+    def invoke(self, mode="ok", token="synthetic-token", fixture=True, overrides=None):
         env = os.environ.copy()
         env.update(
             {
+                "GG_CORE_SMOKE_PYTHON": pathlib.Path(sys.executable).as_posix(),
                 "GG_CORE_CLI": str(self.cli),
                 "SKIP_BUILD": "true",
                 "CORE_AUTH_TOKEN": token,
@@ -82,11 +84,25 @@ class SmokeContract(unittest.TestCase):
                 "FAKE_MODE": mode,
             }
         )
+        env.update(overrides or {})
         return subprocess.run(
             ["bash", str(BASH)], cwd=self.work.name, env=env,
             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             timeout=15, check=False,
         )
+
+    def test_unusable_python3_falls_back_to_working_python(self):
+        tools = pathlib.Path(self.work.name) / "tools with spaces"
+        tools.mkdir()
+        for name, body in (("python3", "exit 49"), ("python", 'exec "$SMOKE_REAL" "$@"')):
+            path = tools / name
+            path.write_bytes(("#!/usr/bin/env bash\n" + body + "\n").encode())
+            path.chmod(0o755)
+        run = self.invoke(overrides={"PATH": str(tools) + os.pathsep + os.environ["PATH"],
+                                     "GG_CORE_SMOKE_PYTHON": "",
+                                     "SMOKE_REAL": pathlib.Path(sys.executable).as_posix()})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("SMOKE PASS", run.stdout)
 
     def test_bash_syntax(self):
         result = subprocess.run(
@@ -186,14 +202,16 @@ class SmokeContract(unittest.TestCase):
             self.assertNotIn("== daemon", fail.stdout)
 
             # A valid tar with two package roots must also fail before startup.
-            multi_archive = root / "multi-root.tar.gz"
+            # A relative colon name exercises GNU tar's Windows drive ambiguity on Unix.
+            multi_archive = root / ("multi-root.tar.gz" if os.name == "nt" else "C:multi-root.tar.gz")
             with tarfile.open(multi_archive, "w:gz") as tar:
                 for name in ("package-one", "package-two"):
                     directory = root / name
                     directory.mkdir()
                     tar.add(directory, arcname=name, recursive=False)
             multi = subprocess.run(
-                ["bash", str(script), str(multi_archive), str(model_base)],
+                ["bash", str(script), str(multi_archive) if os.name == "nt" else multi_archive.name,
+                 str(model_base)], cwd=root,
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 timeout=10, check=False,
             )

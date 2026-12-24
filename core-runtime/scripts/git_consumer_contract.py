@@ -41,7 +41,7 @@ def main():
             'version = "0.0.1"\nedition = "2021"\n'
             '[dependencies]\n'
             f'gg-core = {{ git = "{url}", rev = "{sha}", '
-            'version = "=0.10.0-rc.1", default-features = false }\n',
+            'version = "=1.0.0-rc.1", default-features = false }\n',
             encoding="utf-8")
         (root / "src" / "main.rs").write_text(
             'fn main() {\n'
@@ -57,22 +57,22 @@ def main():
         if len(matches) != 1:
             raise RuntimeError("external lockfile has zero/multiple GG-CORE crates")
         package = matches[0]
-        if (package["version"] != "0.10.0-rc.1" or
+        if (package["version"] != "1.0.0-rc.1" or
                 not package.get("source", "").endswith("#" + sha)):
             raise RuntimeError("external Cargo.lock lost exact version/source SHA")
         metadata = json.loads(run(
             ["cargo", "metadata", "--locked", "--format-version", "1"],
             root, env, timeout=450))
         matched = [pkg for pkg in metadata["packages"]
-                   if pkg["name"] == "gg-core" and pkg["version"] == "0.10.0-rc.1"]
+                   if pkg["name"] == "gg-core" and pkg["version"] == "1.0.0-rc.1"]
         if len(matched) != 1 or not matched[0].get("source", "").endswith("#" + sha):
             raise RuntimeError("external Cargo metadata resolved wrong producer")
-        receipt = {"version": "0.10.0-rc.1", "source_sha": sha,
+        receipt = {"version": "1.0.0-rc.1", "source_sha": sha,
                    "metadata": "PASS", "execution": "NOT_RUN"}
         if sys.platform.startswith("linux"):
             result = run(["cargo", "run", "--locked", "--quiet"],
                          root, env, timeout=900).strip()
-            if result != f"0.10.0-rc.1|{sha}":
+            if result != f"1.0.0-rc.1|{sha}":
                 raise RuntimeError("external binary embedded wrong producer revision")
             receipt["execution"] = "PASS"
         print(json.dumps(receipt, sort_keys=True))

@@ -68,31 +68,43 @@ fn print_request_stats(status: &SystemStatus) {
         status.requests.requests_per_second, status.requests.tokens_per_second
     );
     println!(
-        "  Latency:  Avg {:.1}ms  P50 {:.1}ms  P95 {:.1}ms  P99 {:.1}ms",
+        "  Latency:  Avg {:.1}ms  P50 {}  P95 {}  P99 {}",
         status.requests.avg_latency_ms,
-        status.requests.p50_latency_ms,
-        status.requests.p95_latency_ms,
-        status.requests.p99_latency_ms
+        display_quantile(status.requests.p50_latency_ms),
+        display_quantile(status.requests.p95_latency_ms),
+        display_quantile(status.requests.p99_latency_ms)
     );
+}
+
+/// Only display supported, finite, nonnegative measured percentiles.
+pub(super) fn display_quantile(value: Option<f64>) -> String {
+    match value {
+        Some(ms) if ms.is_finite() && ms >= 0.0 => format!("{ms:.1}ms"),
+        _ => "N/A".to_owned(),
+    }
 }
 
 fn print_resources(status: &SystemStatus) {
     println!("\nResources");
-    println!(
-        "  Memory: {} / {} ({:.1}%)",
-        format_bytes(status.resources.memory_rss_bytes),
-        format_bytes(status.resources.memory_limit_bytes),
-        status.resources.memory_utilization_percent
-    );
-    println!(
-        "    KV Cache: {}   Arena: {}",
-        format_bytes(status.resources.kv_cache_bytes),
-        format_bytes(status.resources.arena_bytes)
-    );
-    println!(
-        "  CPU: {:.1}%    Threads: {}",
-        status.resources.cpu_utilization_percent, status.resources.active_threads
-    );
+    let resources = &status.resources;
+    if resources.memory_limit_bytes == 0 {
+        println!("  Admission budget: N/A");
+    } else {
+        println!(
+            "  Admission budget: {:.1}% reserved (limit {})",
+            resources.memory_utilization_percent,
+            format_bytes(resources.memory_limit_bytes)
+        );
+    }
+    match (
+        resources.admission_slots_used,
+        resources.admission_slots_limit,
+    ) {
+        (Some(used), Some(limit)) => println!("  Admission slots: {used} / {limit} in use"),
+        _ => println!("  Admission slots: N/A"),
+    }
+    println!("  Process RSS, KV cache, CPU and thread measurements: N/A");
+    println!("  Arena: {}", format_bytes(resources.arena_bytes));
 }
 
 fn print_gpus(status: &SystemStatus) {
@@ -119,16 +131,9 @@ fn print_gpu(gpu: &GpuStatus) {
 
 fn print_scheduler(status: &SystemStatus) {
     println!("\nScheduler");
-    println!(
-        "  Queue Depth: {}   Active Batches: {}   Pending: {}",
-        status.scheduler.queue_depth,
-        status.scheduler.active_batches,
-        status.scheduler.pending_requests
-    );
-    println!(
-        "  Completed: {}   Avg Batch Size: {:.1}",
-        status.scheduler.completed_requests, status.scheduler.avg_batch_size
-    );
+    println!("  Queue Depth: {}", status.scheduler.queue_depth);
+    println!("  Completed: {}", status.scheduler.completed_requests);
+    println!("  Active batches and average batch size: N/A");
 }
 
 fn print_events(status: &SystemStatus) {

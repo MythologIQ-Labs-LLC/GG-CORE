@@ -47,6 +47,27 @@ pub fn physical_memory_bytes() -> Option<usize> {
     None
 }
 
+/// Physical memory the host reports as available right now, in bytes. Read
+/// on every call and never cached: an advisory point-in-time reading, not a
+/// reservation. `None` when the platform call fails.
+#[cfg(windows)]
+pub fn available_physical_bytes() -> Option<u64> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: MEMORYSTATUSEX is plain data; zeroed with dwLength set is the
+    // documented valid input, and the pointer is valid for the call.
+    let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
+    (ok != 0).then_some(status.ullAvailPhys)
+}
+
+/// Not read on this platform: on Linux the syscall filter has not been
+/// qualified for `/proc/meminfo`, so the reading is unknown until it is.
+#[cfg(not(windows))]
+pub fn available_physical_bytes() -> Option<u64> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -67,5 +88,22 @@ mod tests {
             default_total_memory(),
             (bytes / 2).max(MIN_DEFAULT_TOTAL_MEMORY)
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn available_memory_is_reported_and_within_installed_memory() {
+        let total = physical_memory_bytes().expect("installed RAM") as u64;
+        let available = available_physical_bytes().expect("available RAM");
+        assert!(
+            available > 0 && available <= total,
+            "{available} of {total}"
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn available_memory_is_unknown_where_it_is_not_read() {
+        assert_eq!(available_physical_bytes(), None);
     }
 }

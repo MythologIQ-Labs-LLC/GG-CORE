@@ -6,6 +6,10 @@
 //! inside a `select!` arm and never aborted part-way: cancellation and the
 //! request deadline decide only whether the *next* frame starts, so framing
 //! can never be desynchronized by them.
+//!
+//! The stream carries its session's prefix-reuse scope to the worker, and
+//! a clean completion frame carries the generator's usage (prompt and
+//! completion tokens, finish reason) as additive optional fields.
 
 use std::time::Duration;
 
@@ -13,7 +17,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::{HandlerError, IpcHandler, StreamSender};
 use crate::engine::{StreamBound, StreamItem, StreamTerminal, TokenStream};
+use crate::ipc::auth::SessionToken;
 use crate::ipc::protocol::{InferenceRequest, IpcMessage, RequestId, StreamChunk};
+use crate::ipc::protocol_usage_types::WireFinishReason;
 
 /// Token channel capacity between the worker and the relay.
 const STREAM_CAPACITY: usize = 32;
@@ -31,9 +37,10 @@ enum Frame {
 impl IpcHandler {
     /// Enqueue the request into the streaming queue so the worker loop
     /// handles resource limits and telemetry, then relay its frames.
-    pub(super) async fn run_streaming_inference(
+    pub(super) async fn relay_streaming(
         &self,
         request: InferenceRequest,
+        session: &SessionToken,
         sender: &dyn StreamSender,
         cancel: CancellationToken,
     ) -> Result<(), HandlerError> {
@@ -42,13 +49,15 @@ impl IpcHandler {
         let timeout = Duration::from_millis(config.timeout_ms);
         let bound = StreamBound::for_request(self.config.stream_stall, timeout);
         let (token_sender, mut stream) = TokenStream::new(STREAM_CAPACITY, bound);
+        let scope = Some(crate::ipc::reuse_scope::session_scope(session));
         self.queue
-            .enqueue_streaming_controlled(
+            .enqueue_streaming_scoped(
                 request.model_id,
                 request.prompt,
                 config,
                 token_sender,
                 cancel.clone(),
+                scope,
             )
             .await
             .map_err(|e| HandlerError::QueueFull(e.to_string()))?;
@@ -71,19 +80,26 @@ async fn relay_stream(
     cancel: &CancellationToken,
     timeout: Duration,
 ) -> Result<(), HandlerError> {
-    let deadline = tokio::time::sleep(timeout);
+    let due = tokio::time::Instant::now() + timeout;
+    let deadline = tokio::time::sleep_until(due);
     tokio::pin!(deadline);
     loop {
         let frame = tokio::select! {
             biased;
             () = cancel.cancelled() => {
                 crate::telemetry::stop_trace::answered(request_id.0, None, true, true);
-                Frame::Abort(StreamChunk::error(request_id, "cancelled".into()))
+                Frame::Abort(StreamChunk::error(request_id, "cancelled".into())
+                    .with_finish_reason(WireFinishReason::Cancelled))
             }
             () = &mut deadline => {
                 cancel.cancel();
-                crate::telemetry::stop_trace::answered(request_id.0, None, false, true);
-                Frame::Abort(StreamChunk::error(request_id, "stream deadline exceeded".into()))
+                // #184: the backend observes the same deadline instant on its
+                // own clock; record how late this answer is relative to it.
+                let lag = tokio::time::Instant::now().saturating_duration_since(due);
+                let lag_ms = lag.as_secs_f64() * 1000.0;
+                crate::telemetry::stop_trace::deadline_answered(request_id.0, None, true, lag_ms);
+                Frame::Abort(StreamChunk::error(request_id, "stream deadline exceeded".into())
+                    .with_finish_reason(WireFinishReason::Deadline))
             }
             item = stream.next() => frame_for(request_id, item),
         };
@@ -105,8 +121,8 @@ fn frame_for(request_id: RequestId, item: Option<StreamItem>) -> Frame {
         Some(StreamItem::Text(text)) => {
             Frame::Data(StreamChunk::token_with_text(request_id, 0, text))
         }
-        Some(StreamItem::End(StreamTerminal::Complete)) => {
-            Frame::Terminal(StreamChunk::complete(request_id))
+        Some(StreamItem::End(StreamTerminal::Complete(usage))) => {
+            Frame::Terminal(StreamChunk::complete(request_id).with_usage(&usage))
         }
         Some(StreamItem::End(StreamTerminal::Rejected(m) | StreamTerminal::Error(m))) => {
             Frame::Terminal(StreamChunk::error(request_id, m))
@@ -119,3 +135,7 @@ fn frame_for(request_id: RequestId, item: Option<StreamItem>) -> Frame {
         )),
     }
 }
+
+#[cfg(test)]
+#[path = "stream_relay_tests.rs"]
+mod tests;

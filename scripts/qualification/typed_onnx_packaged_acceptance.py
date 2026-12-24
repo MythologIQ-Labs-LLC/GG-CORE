@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
-"""Offline, read-only packaged ONNX functional acceptance (#171).
-
-Runs ONLY against already staged, operator-approved GG-CORE binaries/models.
-Does not download, configure a sandbox, or assert cross-platform acceptance.
-All model text, vectors, labels, secrets, local paths and process logs stay
-out of the redacted receipt. Auth is supplied to children in the environment.
-"""
-
+"""Offline packaged ONNX probe for operator-approved staged inputs only (#171).
+No downloads or sandbox setup. Child auth uses the environment.
+Receipts exclude model I/O, secrets, local paths and process logs."""
 import argparse
+from installed_runtime_pin import add_runtime_args, runtime_receipt
+from onnx_fixture_pin import require_sibling_tokenizer
 import hashlib
 import json
 import math
@@ -17,9 +14,10 @@ import platform
 import re
 import secrets
 import subprocess
-import sys
+from daemon_json_contract import strict_document, version_has_feature
 import tempfile
 
+from journey_cli import JourneyError, finish_daemon, open_log
 from typed_onnx_negative import NegativeError, unauthenticated_refused
 from typed_onnx_readiness import wait_typed_ready
 
@@ -57,7 +55,8 @@ def finite_vector(reply, dimension=384):
     if not isinstance(reply, dict) or reply.get("kind") != "embedding":
         raise AcceptanceError("embedding-shape")
     values = reply.get("vector")
-    if reply.get("dimensions") != dimension or not isinstance(values, list):
+    size = reply.get("dimensions")
+    if type(size) is not int or size <= 0 or size != dimension or not isinstance(values, list):
         raise AcceptanceError("embedding-dimensions")
     if len(values) != dimension or any(
         not isinstance(x, (int, float)) or isinstance(x, bool) or not math.isfinite(x)
@@ -108,13 +107,13 @@ def typed(binary, env, mode, model, prompt):
     if result.returncode != 0:
         raise AcceptanceError(f"{mode}-command-refused")
     try:
-        return json.loads(result.stdout)
+        return strict_document(result.stdout, require_object=True)
     except (ValueError, UnicodeError) as exc:
         raise AcceptanceError(f"{mode}-invalid-json") from exc
 
 
 def required_refusal(result, phrase, name):
-    if result.returncode == 0 or phrase.encode() not in result.stderr.lower():
+    if result.returncode != 1 or result.stdout or phrase.encode() not in result.stderr.lower():
         raise AcceptanceError(f"{name}-refusal-not-proven")
 
 
@@ -132,8 +131,10 @@ def verify_spec(spec, root):
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", entry["id"]) or entry["id"] in ids:
             raise AcceptanceError("invalid-model-id")
         ids.add(entry["id"])
-        for key in ("model", "tokenizer", "manifest"):
-            checked_file(root, entry[key], entry[key + "_sha256"])
+        model = checked_file(root, entry["model"], entry["model_sha256"])
+        tokenizer = checked_file(root, entry["tokenizer"], entry["tokenizer_sha256"])
+        checked_file(root, entry["manifest"], entry["manifest_sha256"])
+        require_sibling_tokenizer(model, tokenizer)
         if not entry.get("revision") or not entry.get("license"):
             raise AcceptanceError("unattributed-model")
     return binary
@@ -144,10 +145,10 @@ def verify_version(binary, env, expected):
     if result.returncode:
         raise AcceptanceError("version-command-failed")
     try:
-        version = json.loads(result.stdout)
+        version = strict_document(result.stdout)
     except ValueError as exc:
         raise AcceptanceError("version-invalid-json") from exc
-    if version.get("commit") != expected or "onnx" not in version.get("features", []):
+    if not version_has_feature(version, expected, "onnx"):
         raise AcceptanceError("producer-identity-or-feature-mismatch")
 
 
@@ -167,7 +168,7 @@ def exercise_models(binary, env, spec):
     denied_env = dict(env, CORE_AUTH_TOKEN=secrets.token_hex(32))
     denied = invoke(binary, denied_env, ["embed", "--model", embed, "--text", "Example."],
                     timeout=30)
-    required_refusal(denied, "authentication failed", "wrong-auth")
+    required_refusal(denied, "invalid handshake token", "wrong-auth")
     try:
         unauthenticated_refused(invoke, binary, env, embed)
     except NegativeError as exc:
@@ -178,7 +179,7 @@ def exercise_models(binary, env, spec):
             "missing_auth": "pass"}
 
 
-def run_checks(binary, spec, stage, timeout):
+def run_checks(binary, spec, stage, timeout, stress=False, daemon_log=None, receipt=None):
     # A fresh endpoint/token tie the client to the daemon; no resource/sandbox overrides.
     env = {k: v for k, v in os.environ.items() if k != "CORE_AUTH_TOKEN" and not k.startswith("GG_CORE_")}
     env["CORE_AUTH_TOKEN"] = secrets.token_hex(32)
@@ -191,28 +192,29 @@ def run_checks(binary, spec, stage, timeout):
         for task in ("embedding", "classification"):
             m = spec[task]
             args.extend(["--model", m["model"], "--model-id", m["id"]])
-        daemon = subprocess.Popen(args, cwd=stage, env=env, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL)
+        log = open_log(daemon_log, receipt)
+        daemon = subprocess.Popen(args, cwd=stage, env=env, stdout=log, stderr=log)
         try:
             failure = wait_typed_ready(_invoke_probe, binary, env, daemon, timeout)
             if failure is not None:
                 raise AcceptanceError(failure)
-            return exercise_models(binary, env, spec)
+            checks = exercise_models(binary, env, spec)
+            if stress:
+                import typed_onnx_stress
+                checks["stress"] = typed_onnx_stress.exercise(binary, env, spec, daemon)
+            return checks
         finally:
-            daemon.terminate()
-            try:
-                daemon.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                daemon.kill()
-                daemon.wait(timeout=10)
+            finish_daemon(daemon, 10, daemon_log, env["CORE_AUTH_TOKEN"])
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", type=Path, required=True)
-    parser.add_argument("--spec", type=Path, required=True)
-    parser.add_argument("--receipt", type=Path, required=True)
+    for flag in ("--stage", "--spec", "--receipt"):
+        parser.add_argument(flag, type=Path, required=True)
     parser.add_argument("--startup-timeout", type=int, default=180)
+    parser.add_argument("--stress", action="store_true")
+    parser.add_argument("--daemon-log", type=Path, help="local daemon output (not in receipt)")
+    add_runtime_args(parser)
     args = parser.parse_args(argv)
     receipt = {"schema": 1, "status": "FAIL", "scope": "offline_packaged_typed_onnx_functional",
                "not_proven": ["sandbox_containment", "cross_platform", "long_run",
@@ -220,18 +222,22 @@ def main(argv=None):
     try:
         if not 1 <= args.startup_timeout <= 900:
             raise AcceptanceError("invalid-startup-timeout")
-        spec = json.loads(args.spec.read_text(encoding="utf-8"))
+        spec = strict_document(args.spec.read_text(encoding="utf-8"))
         binary = verify_spec(spec, args.stage)
+        receipt["runtime_custody"] = runtime_receipt(args, binary, spec["source_commit"])
         receipt.update(source_commit=spec["source_commit"], binary_sha256=spec["binary_sha256"],
                        model_sha256={t: spec[t]["model_sha256"] for t in ("embedding", "classification")},
                        platform=platform.system())
-        receipt["checks"] = run_checks(binary, spec, args.stage.resolve(), args.startup_timeout)
+        if args.stress:
+            receipt["scope"] = "hosted_or_local_packaged_typed_onnx_bounded_stress"
+        receipt["checks"] = run_checks(binary, spec, args.stage.resolve(), args.startup_timeout,
+                                       args.stress, args.daemon_log, args.receipt)
         receipt["status"] = "PASS"
-    except (AcceptanceError, ValueError, KeyError, OSError, TypeError) as exc:
-        receipt["error_code"] = (str(exc) if isinstance(exc, AcceptanceError)
+    except (AcceptanceError, JourneyError, OverflowError, ValueError, KeyError, OSError, TypeError,
+            subprocess.SubprocessError) as exc:
+        receipt["error_code"] = (str(exc) if isinstance(exc, (AcceptanceError, JourneyError))
                                  else "invalid-input-or-environment")
-    # Operator chooses a protected receipt directory. No local paths, prompts,
-    # model output, classification text, auth tokens, or raw stderr are emitted.
+    # Operator chooses a protected receipt directory.
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
     args.receipt.write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print(f"{receipt['status']}: typed ONNX packaged functional acceptance")
@@ -239,4 +245,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

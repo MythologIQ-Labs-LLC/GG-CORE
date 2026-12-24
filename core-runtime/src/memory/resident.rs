@@ -12,7 +12,7 @@
 //! fail, and no interleaving can admit more than the limit.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use super::{LimitsInner, ResourceLimits};
 use crate::engine::InferenceError;
@@ -39,6 +39,8 @@ pub(super) fn try_reserve(counter: &AtomicUsize, bytes: usize, limit: usize) -> 
 pub struct ResidentGuard {
     bytes: usize,
     inner: Arc<LimitsInner>,
+    /// Identity of this reservation (a resize keeps it); see [`SlotAdmission`].
+    id: Arc<()>,
 }
 
 impl std::fmt::Debug for ResidentGuard {
@@ -79,6 +81,59 @@ impl ResidentGuard {
         self.bytes = new_bytes;
         Ok(())
     }
+
+    /// True when this reservation is charged against exactly `limits`.
+    pub fn belongs_to(&self, limits: &ResourceLimits) -> bool {
+        Arc::ptr_eq(&self.inner, &limits.inner)
+    }
+}
+
+/// Provenance of a model's prepared execution slots: the one reservation
+/// that held their bytes *before* they were allocated (#226 provenance).
+///
+/// - **Unforgeable:** private fields and only `pub(crate)` constructors;
+///   the admitted load path issues it from the guard it just sized.
+/// - **Single use:** neither `Clone` nor `Copy`; `Model::prepare_slots`
+///   takes it by value and the backend keeps it, so it cannot be replayed
+///   for another model's allocation.
+/// - **Attached:** it matches only that exact [`ResidentGuard`] (identity,
+///   not limits or size). Dropping or replacing the guard detaches it.
+///
+/// ```
+/// fn kept(_: gg_core::memory::SlotAdmission) {}
+/// ```
+/// ```compile_fail
+/// let forged = gg_core::memory::SlotAdmission::unlimited();
+/// ```
+/// ```compile_fail
+/// fn replay(a: &gg_core::memory::SlotAdmission) -> gg_core::memory::SlotAdmission {
+///     a.clone()
+/// }
+/// ```
+pub struct SlotAdmission {
+    reservation: Option<Weak<()>>,
+}
+
+impl SlotAdmission {
+    /// Slots whose bytes `guard` already holds.
+    pub(crate) fn reserved(guard: &ResidentGuard) -> Self {
+        Self {
+            reservation: Some(Arc::downgrade(&guard.id)),
+        }
+    }
+
+    /// Slots prepared with no limits in force (unaccounted embedding).
+    pub(crate) fn unlimited() -> Self {
+        Self { reservation: None }
+    }
+
+    /// True only while `guard` is the very reservation this was issued from.
+    pub fn held_by(&self, guard: &ResidentGuard) -> bool {
+        self.reservation
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .is_some_and(|id| Arc::ptr_eq(&id, &guard.id))
+    }
 }
 
 impl ResourceLimits {
@@ -91,6 +146,7 @@ impl ResourceLimits {
         Ok(ResidentGuard {
             bytes,
             inner: Arc::clone(&self.inner),
+            id: Arc::new(()),
         })
     }
 

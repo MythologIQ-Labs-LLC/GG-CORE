@@ -7,12 +7,52 @@ import subprocess
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import typed_onnx_packaged_acceptance as a
 from typed_onnx_readiness import typed_models_ready
 
 
 class TestAcceptanceProbe(unittest.TestCase):
+    def test_distinct_handles_must_supply_required_capabilities(self):
+        both = dict(handle_id=1, state="ready", capabilities=["embedding", "text_classification"])
+        other = dict(handle_id=2, state="ready", capabilities=[])
+        self.assertFalse(typed_models_ready(json.dumps({"models": [both, other]})))
+        other["capabilities"] = ["embedding"]
+        self.assertTrue(typed_models_ready(json.dumps({"models": [both, other]})))
+
+    def test_version_needs_exact_feature_membership(self):
+        for features in ("no-onnx", {"onnx": True}, ["onnx", 5], None):
+            value = json.dumps({"commit": "a"*40, "features": features}).encode()
+            with self.subTest(features=features), patch.object(
+                a, "invoke", return_value=subprocess.CompletedProcess([], 0, value)
+            ), self.assertRaises(a.AcceptanceError):
+                a.verify_version(None, {}, "a"*40)
+
+    def test_ambiguous_output_not_accepted(self):
+        for raw in (b'{"kind":"invalid","kind":"embedding"}', b'{"score":NaN}',
+                    b'{"x":{"score":0,"score":1}}', b'['*3000+b']'*3000):
+            response = subprocess.CompletedProcess([], 0, raw)
+            with self.subTest(prefix=raw[:8]), patch.object(
+                a, "invoke", return_value=response
+            ), self.assertRaises(a.AcceptanceError):
+                a.typed(None, {}, "embed", "model", "test")
+
+    def test_refusal_rejects_output_usage_exit_and_signal(self):
+        for code, output in [(1, b"partial"), (2, b""), (-9, b"")]:
+            refused = subprocess.CompletedProcess([], code, output, b"invalid handshake token")
+            with self.subTest(code=code), self.assertRaises(a.AcceptanceError):
+                a.required_refusal(refused, "invalid handshake token", "wrong-auth")
+
+    def test_embedding_requires_positive_integer_dimensions(self):
+        for actual, expected in [(384.0, 384), (True, 1), (0, 0)]:
+            reply = {"kind": "embedding", "dimensions": actual,
+                     "vector": [0.5] * expected}
+            with self.subTest(actual=actual), self.assertRaisesRegex(
+                a.AcceptanceError, "embedding-dimensions"
+            ):
+                a.finite_vector(reply, expected)
+
     def test_typed_readiness_refuses_merely_responsive_daemon(self):
         embed = {"handle_id": 1, "state": "ready", "capabilities": ["embedding"]}
         classifier = {"handle_id": 2, "state": "ready",
@@ -45,7 +85,7 @@ class TestAcceptanceProbe(unittest.TestCase):
             model = root / "model.onnx"
             model.write_bytes(b"sample-weights")
             digest = hashlib.sha256(b"sample-weights").hexdigest()
-            self.assertEqual(a.checked_file(root, "model.onnx", digest), model)
+            self.assertEqual(a.checked_file(root, "model.onnx", digest), model.resolve(strict=True))
             with self.assertRaises(a.AcceptanceError):
                 a.checked_file(root, "../outside", digest)
             with self.assertRaises(a.AcceptanceError):
@@ -81,11 +121,11 @@ class TestAcceptanceProbe(unittest.TestCase):
                                        "confidence": 0.91}, "POSITIVE")
 
     def test_negative_cases_require_specific_error_evidence(self):
-        a.required_refusal(subprocess.CompletedProcess([], 1, b"", b"authentication failed"),
-                           "authentication failed", "wrong-auth")
+        a.required_refusal(subprocess.CompletedProcess([], 1, b"", b"invalid handshake token"),
+                           "invalid handshake token", "wrong-auth")
         with self.assertRaises(a.AcceptanceError):
             a.required_refusal(subprocess.CompletedProcess([], 1, b"", b"connection refused"),
-                               "authentication failed", "wrong-auth")
+                               "invalid handshake token", "wrong-auth")
         with self.assertRaises(a.AcceptanceError):
             a.required_refusal(subprocess.CompletedProcess([], 0, b"", b"not supported"),
                                "not supported", "wrong-task")

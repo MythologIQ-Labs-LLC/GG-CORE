@@ -1,23 +1,24 @@
 """GG-CORE - Greatest Good - Contained Offline Restricted Execution for Python
 
-A sandboxed, offline inference engine for LLM execution.
+Local, offline inference runtime bindings. Every call goes through the
+runtime's secure facade (input validation, ingress scan, admission, egress).
 
 Example usage:
 
     import gg_core
 
-    # Create runtime with authentication
-    runtime = gg_core.Runtime(auth_token="your-secret-token")
+    runtime = gg_core.Runtime(auth_token="your-secret-token", base_path="/models")
 
-    # Sync session
+    # Text generation (GGUF) through a session
     with runtime.session() as session:
-        result = session.infer(model_id=1, tokens=[1, 2, 3])
-        print(result.tokens)
+        result = session.infer("model-id", "Hello world")
+        print(result.output)
 
-    # Streaming
-    with runtime.session() as session:
-        for chunk in session.infer_streaming(model_id=1, tokens=[1, 2, 3]):
-            print(chunk.token)
+    # Typed inference (ONNX embedding / classification models)
+    vector = runtime.embed("embedder-id", "hello")            # list[float]
+    rows = runtime.embed("embedder-id", ["a", "b"])           # list[list[float]]
+    verdict = runtime.classify("classifier-id", "great film")
+    print(verdict["label"], verdict["confidence"], verdict["all_labels"])
 """
 
 from ._core import (

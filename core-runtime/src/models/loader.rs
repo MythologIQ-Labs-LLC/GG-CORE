@@ -1,7 +1,6 @@
 //! Model loading and validation.
 
 use memmap2::Mmap;
-use std::fs::File;
 use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
 
@@ -90,20 +89,9 @@ impl ModelLoader {
         // without relying on the OS/filesystem which could be vulnerable to TOCTOU.
         let normalized = normalize_path(&full_path)
             .ok_or_else(|| LoadError::PathNotAllowed(full_path.clone()))?;
-
-        let is_allowed = ALLOWED_DIRS.iter().any(|dir| {
-            let allowed = self.base_path.join(dir);
-            // Lexically normalize the allowed path as well
-            if let Some(allowed_normalized) = normalize_path(&allowed) {
-                normalized.starts_with(&allowed_normalized)
-            } else {
-                false
-            }
-        });
-
-        if !is_allowed {
+        let Some(root) = self.lexical_root(&normalized) else {
             return Err(LoadError::PathNotAllowed(normalized));
-        }
+        };
 
         // Physical containment: an existing entry must *resolve* under an
         // allowed root (symlinks and other indirection cannot escape). The
@@ -113,11 +101,23 @@ impl ModelLoader {
             .map(|d| self.base_path.join(d))
             .collect();
         match containment::check(&normalized, &roots) {
-            containment::Physical::Contained | containment::Physical::Absent => {
-                Ok(ModelPath { path: normalized })
-            }
-            containment::Physical::Escapes => Err(LoadError::PathNotAllowed(normalized)),
+            containment::Physical::Contained | containment::Physical::Absent => {}
+            containment::Physical::Escapes => return Err(LoadError::PathNotAllowed(normalized)),
         }
+        // No directory below the root may be a link or reparse point, even
+        // one that resolves inside it (aliasing, junction swaps).
+        if containment::has_intermediate_link(&normalized, &root) {
+            return Err(LoadError::PathNotAllowed(normalized));
+        }
+        Ok(ModelPath { path: normalized })
+    }
+
+    /// The lexically normalized allowed root that `normalized` lies under.
+    fn lexical_root(&self, normalized: &Path) -> Option<PathBuf> {
+        ALLOWED_DIRS
+            .iter()
+            .filter_map(|dir| normalize_path(&self.base_path.join(dir)))
+            .find(|allowed| normalized.starts_with(allowed))
     }
 
     /// Load model metadata from validated path.
@@ -128,7 +128,9 @@ impl ModelLoader {
             return Err(LoadError::NotFound(path.to_path_buf()));
         }
 
-        let size = std::fs::metadata(path)?.len();
+        // Every file of a split GGUF counts toward the pre-load reservation.
+        let size = super::split_custody::logical_size(path)
+            .map_err(|e| LoadError::InvalidFormat(e.to_string()))?;
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -167,18 +169,11 @@ unsafe impl Send for MappedModel {}
 unsafe impl Sync for MappedModel {}
 
 impl MappedModel {
-    /// Memory-map a model file for zero-copy access. The final path
-    /// component is opened without following a symlink (Unix), so a link
-    /// swapped in after validation is refused rather than mapped.
+    /// Memory-map a regular model file for zero-copy access, using the
+    /// shared no-follow custody guard before mapping on Unix and Windows.
+    /// The file must remain immutable while the mapping is in use.
     pub fn open(path: &ModelPath) -> Result<Self, LoadError> {
-        let mut opts = std::fs::OpenOptions::new();
-        opts.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.custom_flags(libc::O_NOFOLLOW);
-        }
-        let file: File = opts.open(path.as_path())?;
+        let file = super::integrity::open_nofollow_io(path.as_path())?;
         // SAFETY: File is opened read-only, model files are not modified during runtime
         let mmap = unsafe { Mmap::map(&file)? };
         Ok(Self { mmap })

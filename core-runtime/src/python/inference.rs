@@ -113,10 +113,32 @@ pub struct InferenceResult {
     /// Whether generation finished normally
     #[pyo3(get)]
     pub finished: bool,
+
+    /// Tokenized prompt length, or None when the backend did not report it
+    #[pyo3(get)]
+    pub prompt_tokens: Option<usize>,
+
+    /// Generated (completion) tokens; equals `tokens_generated`
+    #[pyo3(get)]
+    pub completion_tokens: usize,
+
+    /// "stop" | "length" | "cancelled" | "deadline", or None when unknown
+    #[pyo3(get)]
+    pub finish_reason: Option<String>,
 }
 
 #[pymethods]
 impl InferenceResult {
+    /// Usage as a dict: {"prompt_tokens": int | None,
+    /// "completion_tokens": int, "finish_reason": str | None}.
+    fn usage<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        let dict = pyo3::types::PyDict::new(py);
+        dict.set_item("prompt_tokens", self.prompt_tokens)?;
+        dict.set_item("completion_tokens", self.completion_tokens)?;
+        dict.set_item("finish_reason", self.finish_reason.as_deref())?;
+        Ok(dict)
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "InferenceResult(tokens_generated={}, finished={})",
@@ -135,10 +157,29 @@ impl InferenceResult {
 
 impl From<RustResult> for InferenceResult {
     fn from(result: RustResult) -> Self {
+        let finish_reason = result.finish_reason.as_ref().map(|reason| {
+            let wire = crate::ipc::protocol::WireFinishReason::from_engine(reason);
+            wire_name(wire).to_string()
+        });
         Self {
             output: result.output,
             tokens_generated: result.tokens_generated,
             finished: result.finished,
+            prompt_tokens: result.prompt_tokens,
+            completion_tokens: result.tokens_generated,
+            finish_reason,
         }
+    }
+}
+
+/// The IPC wire name of a finish reason (one vocabulary for every surface).
+fn wire_name(reason: crate::ipc::protocol::WireFinishReason) -> &'static str {
+    use crate::ipc::protocol::WireFinishReason as W;
+    match reason {
+        W::Stop => "stop",
+        W::Length => "length",
+        W::Cancelled => "cancelled",
+        W::Deadline => "deadline",
+        W::Error => "error",
     }
 }

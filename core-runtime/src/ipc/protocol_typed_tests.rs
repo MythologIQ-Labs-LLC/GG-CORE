@@ -109,6 +109,7 @@ fn engine_generation_output_is_not_coerced() {
         text: "x".into(),
         tokens_generated: 1,
         finish_reason: crate::engine::FinishReason::Stop,
+        prompt_tokens: None,
     });
     assert!(TypedResult::from_engine(gen).is_err());
 }

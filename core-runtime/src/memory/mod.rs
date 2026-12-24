@@ -27,7 +27,9 @@ pub use kv_cache::{
 };
 #[cfg(feature = "advanced")]
 pub use kv_quant::{compute_scale, dequantize, quantize_to, Q8KvStore};
-pub use limits::{ResidentGuard, ResourceGuard, ResourceLimits, ResourceLimitsConfig};
+pub use limits::{
+    ResidentGuard, ResourceGuard, ResourceLimits, ResourceLimitsConfig, SlotAdmission,
+};
 pub use paged::{Page, PageId, PageTable, PAGE_TOKENS};
 pub use pool::{MemoryPool, MemoryPoolConfig, PooledBuffer};
 pub use prompt_cache::{CachedKv, PromptCache};

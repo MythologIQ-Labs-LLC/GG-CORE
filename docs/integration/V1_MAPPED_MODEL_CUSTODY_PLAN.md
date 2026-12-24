@@ -1,0 +1,7 @@
+# #50: shared regular-file custody for public mapped model loading
+
+Baseline f80efc4b633139710006c300e04f245753b7b5a3 (prospective #314 after merged #312). L3. The public ModelLoader::load_mapped/MappedModel::open path bypasses the regular-file custody primitive introduced by #312. On Unix its O_NOFOLLOW-only open can block on a FIFO. Python subprocess using the same OS flags reproduced a hang (killed/reaped at 1s); nonblocking open plus regular-file inspection refused it. This is OS primitive evidence, not compiled Rust.
+
+Replace the separate OpenOptions sequence in MappedModel::open with integrity::open_nofollow; preserve the public LoadError::Io variant (underlying OS error kind/diagnostic may change). Keep the existing read-only mapping and immutable-file assumption. No changes to path validation, other loaders, native dispatch, release policy, dependencies or workflows. Do not claim parent-directory race or in-place mutation protection.
+
+Add regular-file roundtrip and directory rejection tests on all platforms; Unix subprocess watchdog exercises actual public mapping of a FIFO with exact child test/markers and bounded kill/reap. A bypass of the shared guard must fail the directory or FIFO control; execute compiled controls on supported hosts before merge. Preserve #314 candidate and active #226/#211 branches; stage separate branch, no CI allocation. Ledger numbering is prospective after #214 and must be reconciled with actual main. 

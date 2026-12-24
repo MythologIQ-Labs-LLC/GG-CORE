@@ -18,6 +18,8 @@ fn fixture() -> Option<(Arc<LlamaBackendInner>, Vec<u32>)> {
         n_ctx: 512,
         n_threads: 4,
         n_gpu_layers: 0,
+        n_contexts: 1,
+        ..Default::default()
     };
     let gen = GgufGenerator::load("qwen".into(), path, &cfg).ok()?;
     let prompt = gen

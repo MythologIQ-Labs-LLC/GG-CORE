@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::engine::SpeculativeSessionStats;
 
 use super::ipc_client::{CliError, CliIpcClient};
+use super::status_budget::{admission_slots, memory_budget, phase_totals};
 use super::status_format::print_status_human;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -25,6 +26,9 @@ pub struct SystemStatus {
     #[cfg(feature = "advanced")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speculative_stats: Option<SpeculativeSessionStats>,
+    /// Cumulative native GGUF measurements. Absent on older daemons.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub gguf_phase_totals: std::collections::BTreeMap<String, u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,9 +95,11 @@ pub struct RequestStats {
     pub failed_requests: u64,
     pub requests_per_second: f64,
     pub avg_latency_ms: f64,
-    pub p50_latency_ms: f64,
-    pub p95_latency_ms: f64,
-    pub p99_latency_ms: f64,
+    /// Observed latency quantiles, if a genuine distribution is available.
+    /// The current IPC histogram exposes count/sum/min/max only.
+    pub p50_latency_ms: Option<f64>,
+    pub p95_latency_ms: Option<f64>,
+    pub p99_latency_ms: Option<f64>,
     pub tokens_generated: u64,
     pub tokens_per_second: f64,
 }
@@ -107,6 +113,12 @@ pub struct ResourceUtilization {
     pub memory_utilization_percent: f64,
     pub cpu_utilization_percent: f64,
     pub active_threads: u32,
+    /// Admission slots in use and the daemon's limit; `None` (JSON null)
+    /// when the daemon did not report a complete budget sample.
+    #[serde(default)]
+    pub admission_slots_used: Option<u64>,
+    #[serde(default)]
+    pub admission_slots_limit: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -190,7 +202,12 @@ fn build_status(
     let failed_requests = get_counter(&metrics, "core_requests_failed");
     let tokens_generated = get_counter(&metrics, "core_tokens_output_total");
     let arena_bytes = get_gauge(&metrics, "core_arena_used_bytes") as u64;
-    let queue_depth = get_gauge(&metrics, "core_queue_depth") as u64;
+    let queue_depth = report
+        .as_ref()
+        .map(|r| r.queue_depth as u64)
+        .unwrap_or_else(|| get_gauge(&metrics, "core_queue_depth") as u64);
+    let (memory_limit_bytes, memory_utilization_percent) = memory_budget(metrics.as_ref());
+    let (admission_slots_used, admission_slots_limit) = admission_slots(metrics.as_ref());
     let memory_pool_bytes = get_gauge(&metrics, "core_memory_pool_used_bytes") as u64;
 
     let latency_hist = metrics
@@ -236,6 +253,7 @@ fn build_status(
     };
 
     SystemStatus {
+        gguf_phase_totals: phase_totals(metrics.as_ref()),
         health,
         uptime_secs,
         version: VersionInfo {
@@ -257,9 +275,11 @@ fn build_status(
             failed_requests,
             requests_per_second: rps,
             avg_latency_ms,
-            p50_latency_ms: latency_hist.map(|h| h.min).unwrap_or(0.0),
-            p95_latency_ms: latency_hist.map(|h| h.max * 0.95).unwrap_or(0.0),
-            p99_latency_ms: latency_hist.map(|h| h.max * 0.99).unwrap_or(0.0),
+            // A min/max/sum/count summary cannot determine percentiles:
+            // report unknown, never invented numbers (or a fabricated zero).
+            p50_latency_ms: None,
+            p95_latency_ms: None,
+            p99_latency_ms: None,
             tokens_generated,
             tokens_per_second: tps,
         },
@@ -270,16 +290,15 @@ fn build_status(
                 .unwrap_or(memory_pool_bytes),
             kv_cache_bytes: 0,
             arena_bytes,
-            memory_limit_bytes: 0,
-            memory_utilization_percent: 0.0,
+            memory_limit_bytes,
+            memory_utilization_percent,
             cpu_utilization_percent: 0.0,
             active_threads: 0,
+            admission_slots_used,
+            admission_slots_limit,
         },
         scheduler: SchedulerStatus {
-            queue_depth: report
-                .as_ref()
-                .map(|r| r.queue_depth as u64)
-                .unwrap_or(queue_depth),
+            queue_depth,
             active_batches: 0,
             pending_requests: queue_depth,
             completed_requests: total_requests,

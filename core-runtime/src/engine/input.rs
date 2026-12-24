@@ -76,19 +76,26 @@ fn validate_text(text: &str) -> Result<(), InferenceError> {
     Ok(())
 }
 
-fn validate_batch(batch: &[String]) -> Result<(), InferenceError> {
-    if batch.is_empty() {
+/// Validate a batch length against `1..=MAX_BATCH_SIZE`.
+///
+/// The single source of the batch-size refusal wording, shared by the daemon
+/// and by clients that refuse before sending (the typed CLI).
+pub fn validate_batch_len(len: usize) -> Result<(), InferenceError> {
+    if len == 0 {
         return Err(InferenceError::InputValidation(
             "batch cannot be empty".into(),
         ));
     }
-    if batch.len() > MAX_BATCH_SIZE {
+    if len > MAX_BATCH_SIZE {
         return Err(InferenceError::InputValidation(format!(
-            "batch exceeds maximum size: {} > {}",
-            batch.len(),
-            MAX_BATCH_SIZE
+            "batch exceeds maximum size: {len} > {MAX_BATCH_SIZE}"
         )));
     }
+    Ok(())
+}
+
+fn validate_batch(batch: &[String]) -> Result<(), InferenceError> {
+    validate_batch_len(batch.len())?;
     for (i, text) in batch.iter().enumerate() {
         if let Err(e) = validate_text(text) {
             return Err(InferenceError::BatchItemValidation {

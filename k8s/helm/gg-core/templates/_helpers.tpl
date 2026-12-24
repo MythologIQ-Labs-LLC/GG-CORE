@@ -97,3 +97,98 @@ Create the name of the service account to use
       optional: false
 {{- end -}}
 {{- end -}}
+
+{{/* Render a single resource map; do not mutate shared Helm values. */}}
+{{- define "gg-core.resources" -}}
+{{- $resources := deepCopy (default (dict) .resources) -}}
+{{- if .gpu.enabled -}}
+{{- $name := required "gpu.resourceType is required when GPU is enabled" .gpu.resourceType -}}
+{{- if or (not (regexMatch "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?/[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?$" $name)) (contains "kubernetes.io/" $name) (hasPrefix "requests." $name) -}}
+{{- fail "gpu.resourceType must be a nonreserved domain-qualified device resource" -}}
+{{- end -}}
+{{- $count := toString .gpu.count -}}
+{{- if not (regexMatch "^[1-9][0-9]*$" $count) -}}
+{{- fail "gpu.count must be a positive integer" -}}
+{{- end -}}
+{{- $limits := default (dict) $resources.limits -}}
+{{- $requests := default (dict) $resources.requests -}}
+{{- if and (hasKey $limits $name) (ne (toString (get $limits $name)) $count) -}}
+{{- fail "explicit GPU limit conflicts with gpu.count" -}}
+{{- end -}}
+{{- if and (hasKey $requests $name) (ne (toString (get $requests $name)) $count) -}}
+{{- fail "explicit GPU request conflicts with gpu.count" -}}
+{{- end -}}
+{{- $_ := set $limits $name $count -}}
+{{- $_ := set $resources "limits" $limits -}}
+{{- end -}}
+{{- toYaml $resources -}}
+{{- end -}}
+
+{{/* Startup checks daemon liveness, not model readiness. */}}
+{{- define "gg-core.startupProbe" -}}
+{{- if .Values.probes.startup.enabled -}}
+startupProbe:
+  exec:
+    command:
+      - /app/gg-core
+      - live
+  initialDelaySeconds: {{ .Values.probes.startup.initialDelaySeconds }}
+  periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+  timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
+  failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Pod stop budget. The kubelet sends SIGTERM, the daemon drains for at most
+config.shutdownTimeout seconds, then SIGKILL follows at the end of this period.
+A period that does not exceed the drain would cut in-flight requests off.
+*/}}
+{{- define "gg-core.terminationGracePeriodSeconds" -}}
+{{- $grace := toString .Values.terminationGracePeriodSeconds -}}
+{{- if not (regexMatch "^[1-9][0-9]*$" $grace) -}}
+{{- fail "terminationGracePeriodSeconds must be a positive integer" -}}
+{{- end -}}
+{{- $drain := int (default 30 .Values.config.shutdownTimeout) -}}
+{{- if le (int $grace) $drain -}}
+{{- fail "terminationGracePeriodSeconds must exceed config.shutdownTimeout" -}}
+{{- end -}}
+{{- $grace -}}
+{{- end -}}
+
+{{/*
+One pre-staged model for `serve`. The daemon only loads paths under models/
+relative to its working directory, so the operator volume must be mounted at
+a directory named "models" and the container runs from its parent. The chart
+never downloads, copies or generates a model.
+*/}}
+{{- define "gg-core.preloadChecked" -}}
+{{- $preload := default (dict) .Values.models.preload -}}
+{{- if or $preload.file $preload.id -}}
+{{- if not (regexMatch "^(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*/models$" (toString .Values.models.mountPath)) -}}
+{{- fail "models.preload requires models.mountPath to be an absolute path whose last element is models" -}}
+{{- end -}}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_.-]*$" (toString (default "" $preload.file))) -}}
+{{- fail "models.preload.file must be a plain file name at the root of the model volume" -}}
+{{- end -}}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_.-]*$" (toString (default "" $preload.id))) -}}
+{{- fail "models.preload.id is required with models.preload.file" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{- define "gg-core.preloadWorkingDir" -}}
+{{- if include "gg-core.preloadChecked" . -}}
+workingDir: {{ dir (toString .Values.models.mountPath) | quote }}
+{{- end -}}
+{{- end -}}
+
+{{- define "gg-core.preloadArgs" -}}
+{{- if include "gg-core.preloadChecked" . -}}
+- --model
+- {{ printf "models/%s" (toString .Values.models.preload.file) | quote }}
+- --model-id
+- {{ toString .Values.models.preload.id | quote }}
+{{- end -}}
+{{- end -}}

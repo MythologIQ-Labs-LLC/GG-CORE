@@ -1,3 +1,14 @@
+{{- /*
+Rollout modes are mutually exclusive, and the default Deployment renders only
+when neither is enabled. Its selector (selectorLabels only) is a subset of the
+canary/stable/blue/green Pod labels, so rendering it beside them made the
+controllers select each other's Pods (#164). Selectors are unchanged: the
+default-mode Deployment is byte-identical; enabling a rollout mode removes it.
+*/}}
+{{- if and .Values.canary.enabled .Values.bluegreen.enabled }}
+{{- fail "canary.enabled and bluegreen.enabled are mutually exclusive" }}
+{{- end }}
+{{- if not (or .Values.canary.enabled .Values.bluegreen.enabled) }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -18,6 +29,7 @@ spec:
       # Required even when serviceAccount.create=false or an external SA is set.
       automountServiceAccountToken: false
       serviceAccountName: {{ include "gg-core.serviceAccountName" . }}
+      terminationGracePeriodSeconds: {{ include "gg-core.terminationGracePeriodSeconds" . }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       {{- if .Values.socketVolumeInit.enabled }}
@@ -28,8 +40,10 @@ spec:
         - name: gg-core
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "gg-core.preloadWorkingDir" . | nindent 10 }}
           args:
             - serve
+            {{- include "gg-core.preloadArgs" . | nindent 12 }}
           env:
             {{- include "gg-core.authTokenEnv" . | nindent 12 }}
             - name: GG_CORE_SOCKET_PATH
@@ -65,11 +79,7 @@ spec:
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           resources:
-            {{- toYaml .Values.resources | nindent 12 }}
-          {{- if .Values.gpu.enabled }}
-            limits:
-              {{ .Values.gpu.resourceType }}: {{ .Values.gpu.count }}
-          {{- end }}
+            {{- include "gg-core.resources" (dict "resources" .Values.resources "gpu" .Values.gpu) | nindent 12 }}
           volumeMounts:
             - name: models
               mountPath: {{ .Values.models.mountPath }}
@@ -81,6 +91,7 @@ spec:
             - name: cache
               mountPath: /cache
           # Exec-based probes (NO HTTP - Alcatraz principle)
+          {{- include "gg-core.startupProbe" . | nindent 10 }}
           {{- if .Values.probes.liveness.enabled }}
           livenessProbe:
             exec:
@@ -125,3 +136,4 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+{{- end }}

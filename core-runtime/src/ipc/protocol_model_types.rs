@@ -12,13 +12,19 @@ use serde::{Deserialize, Serialize};
 /// The path is constrained server-side by `ModelLoader::validate_path`
 /// (NUL rejection, lexical normalization, `models/`/`tokenizers/` allowlist);
 /// callers never gain filesystem traversal authority.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ModelLoadRequest {
     /// Path relative to the daemon's configured base path.
     pub path: String,
     /// Optional explicit model id; defaults to the model file stem.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
+    /// Optional pinned inventory (`protocol_artifact_pin`); with
+    /// `artifact_set_sha256`, the load is refused unless it binds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_manifest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_set_sha256: Option<String>,
 }
 
 /// Result of a load request.
@@ -84,4 +90,33 @@ impl ModelUnloadResponse {
             error: Some(message.into()),
         }
     }
+}
+
+/// One entry of a `ModelsRequest` listing (moved from `protocol_types`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelInfo {
+    pub handle_id: u64,
+    /// Lifecycle model ID (what `models switch` takes as `from_id`), for
+    /// authenticated sessions; may differ from `name` (the file stem).
+    /// Absent from older daemons and from unauthenticated listings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    pub name: String,
+    pub format: String,
+    pub size_bytes: u64,
+    pub memory_bytes: u64,
+    pub state: String,
+    pub request_count: u64,
+    pub avg_latency_ms: f64,
+    pub loaded_at: String,
+    /// Tasks the loaded model serves (`text_generation`, `embedding`,
+    /// `text_classification`). Absent from older daemons.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelsListResponse {
+    pub models: Vec<ModelInfo>,
+    pub total_memory_bytes: u64,
 }

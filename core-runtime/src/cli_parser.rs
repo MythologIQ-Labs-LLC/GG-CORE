@@ -14,12 +14,13 @@ COMMANDS:
     infer        Run inference on a model (supports streaming)
     embed        Typed embedding over authenticated IPC (--model ID --text T ...)
     classify     Typed text classification over authenticated IPC (--model ID --text T)
+    structured   Schema-constrained generation over authenticated IPC
     health       Full health check (exit 0 if healthy, 1 if unhealthy)
     live         Liveness probe for Kubernetes (exit 0 if alive)
     ready        Readiness probe for Kubernetes (exit 0 if ready)
     status       Show system status and statistics
     verify       Check config, authenticated local IPC and daemon security posture
-    models       Manage loaded models (list, load, unload)
+    models       Manage loaded models (list, load, unload, switch, select)
     config       Manage configuration (validate, show)
     prepare-k8s-socket-dir   Linux Helm init-only directory ownership setup
     version      Show version (--json: commit, build date, features)
@@ -68,6 +69,7 @@ pub fn print_command_help(command: &str) {
         "ready" | "readiness" => print_ready_help(),
         "status" => print_status_help(),
         "infer" => print_infer_help(),
+        "structured" => gg_core::cli::structured_cmd::print_help(),
         "verify" => print_verify_help(),
         "models" => print_models_help(),
         "config" => print_config_help(),
@@ -181,15 +183,24 @@ fn print_infer_help() {
         "GG-CORE infer - Run inference
 
 USAGE:
-    GG-CORE infer --model <MODEL> --prompt <PROMPT> [OPTIONS]
+    GG-CORE infer --model <MODEL> (--prompt <PROMPT> | --messages <FILE>) [OPTIONS]
 
 OPTIONS:
     --model <MODEL>      Model ID to use for inference
     --prompt <PROMPT>    Input prompt for generation
     --max-tokens <N>     Maximum tokens to generate (default: 256)
-    --chat-template ID   Opt-in model-specific prompt format: qwen2.5
+    --temperature <T>    Sampling temperature 0-2 (0 = greedy; default 0.7)
+    --chat-template ID   Opt-in model prompt format: qwen2.5, chatml, phi3,
+                         llama3, gemma, qwen4, qwen4-nothink, zephyr
+                         (must match the loaded model)
     --system TEXT        System instructions (requires --chat-template)
+    --messages FILE      Conversation instead of --prompt/--system: a JSON
+                         array of {{\"role\": system|user|assistant,
+                         \"content\": TEXT}}, ending with a user turn
+                         (requires --chat-template)
     --stream             Enable token-by-token streaming output
+    --json               Print one JSON object with output and usage
+                         (prompt_tokens, completion_tokens, finish_reason)
     --timeout-ms <MS>    Request deadline enforced by the daemon (default: 300000)
 
 EXIT CODES:
@@ -197,7 +208,7 @@ EXIT CODES:
     1  Inference failed or connection error
 
 DESCRIPTION:
-    Default: raw completion. Qwen2.5 ChatML is explicit opt-in only;
+    Default: raw completion. Chat formats are explicit opt-in only;
     it does NOT inspect model metadata or change daemon security policy.
     Reject reserved role-token syntax in chat message text.
 

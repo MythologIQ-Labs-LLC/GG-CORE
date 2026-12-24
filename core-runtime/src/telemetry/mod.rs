@@ -4,14 +4,18 @@
 //! All output is file-based or via existing IPC - no network dependencies.
 
 pub mod buckets;
+pub mod load_phase;
 mod logging;
 mod metrics;
+pub mod omp_policy;
 pub mod prometheus;
 pub mod security_log;
 pub mod span_export;
 mod spans;
 pub mod stop_trace;
 mod store;
+mod store_budget;
+mod store_recorder;
 
 pub use buckets::{BucketedHistogram, BucketedHistogramSnapshot};
 pub use logging::{init_logging, LogConfig, LogError, LogFormat};
@@ -25,3 +29,4 @@ pub use security_log::{log_security_event, SecurityEvent, SecuritySeverity};
 pub use span_export::{ExportableSpan, SpanAttributeValue, SpanCollector, SpanStatus};
 pub use spans::{RequestSpan, SpanExt};
 pub use store::{HistogramSummary, MetricsSnapshot, MetricsStore};
+pub use store_recorder::{install_store_recorder, StoreRecorder};

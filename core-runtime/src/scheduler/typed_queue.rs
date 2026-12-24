@@ -1,9 +1,9 @@
 //! Typed (embedding/classification) lane of the shared request queue.
 //!
 //! Child module of `queue` so it shares the queue's private state: one
-//! `max_pending` bound across the generation, streaming and typed lanes,
-//! one `Notify` for the single worker, and one lock order
-//! (main -> streaming -> typed) everywhere.
+//! `max_pending` bound across the generation, streaming, typed and
+//! structured lanes, one `Notify` for the workers, and one lock order
+//! (main -> streaming -> typed -> structured) everywhere.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -67,16 +67,32 @@ impl RequestQueue {
         params: InferenceParams,
         cancelled: Arc<AtomicBool>,
     ) -> Result<(u64, TypedResponseRx), QueueError> {
+        // Bound the deadline before entering the shared queue lock; a
+        // malformed timeout must not panic or silently disable cancellation.
+        let deadline = match params.timeout_ms {
+            Some(0) => return Err(QueueError::InvalidTimeout),
+            Some(ms) if ms > InferenceParams::MAX_TIMEOUT_MS => {
+                return Err(QueueError::InvalidTimeout);
+            }
+            Some(ms) => Some(
+                Instant::now()
+                    .checked_add(Duration::from_millis(ms))
+                    .ok_or(QueueError::InvalidTimeout)?,
+            ),
+            None => None,
+        };
+        let _admission = self.adaptive_admission()?;
         let queue = self.queue.lock().await;
+        if self.is_closed() {
+            return Err(QueueError::ShuttingDown);
+        }
         let streaming = self.streaming.lock().await;
         let mut typed = self.typed.lock().await;
-        if queue.len() + streaming.len() + typed.len() >= self.config.max_pending {
+        let pending = queue.len() + streaming.len() + typed.len() + self.structured_len().await;
+        if pending >= self.config.max_pending {
             return Err(QueueError::QueueFull);
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let deadline = params
-            .timeout_ms
-            .map(|ms| Instant::now() + Duration::from_millis(ms));
         let (tx, rx) = tokio::sync::oneshot::channel();
         typed.push_back(TypedQueuedRequest {
             id,

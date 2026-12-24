@@ -68,6 +68,7 @@ async fn models_list_handshakes_before_request_and_receives_capabilities() {
             total_memory_bytes: 256,
             models: vec![ModelInfo {
                 handle_id: 5,
+                model_id: None,
                 name: "onnx-embeddings".into(),
                 format: "onnx".into(),
                 size_bytes: 256,

@@ -8,8 +8,7 @@ use super::auth::{AuthError, SessionAuth, SessionToken};
 use super::health_handler::HealthHandler;
 use super::protocol::{
     decode_message, encode_message, InferenceErrorCode, InferenceRequest, InferenceResponse,
-    IpcMessage, ModelInfo, ModelsListResponse, ProtocolError, ProtocolVersion, StreamChunk,
-    WarmupResponse,
+    IpcMessage, ProtocolError, ProtocolVersion, StreamChunk, WarmupResponse,
 };
 use crate::engine::InferenceEngine;
 use crate::health::HealthChecker;
@@ -114,6 +113,8 @@ pub struct IpcHandler {
     pub(super) model_lifecycle: Arc<crate::models::ModelLifecycle>,
     /// Path-validating loader bound to the runtime's base path (B-41, #106).
     pub(super) model_loader: Arc<crate::models::ModelLoader>,
+    /// Process-local, bounded status for detached authenticated cold switches.
+    pub(super) switch_journal: Arc<super::switch_journal::SwitchJournal>,
     /// Streaming path (gguf feature) and typed capability listing.
     pub(super) inference_engine: Arc<InferenceEngine>,
 }
@@ -148,6 +149,7 @@ impl IpcHandler {
             model_registry,
             model_lifecycle,
             model_loader,
+            switch_journal: Arc::new(super::switch_journal::SwitchJournal::default()),
             inference_engine,
         }
     }
@@ -180,7 +182,7 @@ impl IpcHandler {
                 let response = IpcMessage::HandshakeAck {
                     session_id: session_token.as_str().to_string(),
                     protocol_version: negotiated_version,
-                    features: vec![super::protocol_typed::TYPED_INFERENCE_FEATURE.to_string()],
+                    features: super::handler_selection::handshake_features(),
                 };
                 Ok((response, Some(session_token)))
             }
@@ -191,13 +193,10 @@ impl IpcHandler {
                 Ok((IpcMessage::InferenceResponse(response), None))
             }
 
-            IpcMessage::TypedInferenceRequest(request) => {
-                // Connection servers route this beside the reader (cancellable);
-                // direct `process` callers get the same authenticated path.
-                self.require_auth(session).await?;
-                let cancel = tokio_util::sync::CancellationToken::new();
-                let response = self.handle_typed_controlled(request, cancel).await;
-                Ok((IpcMessage::TypedInferenceResponse(response), None))
+            // Typed (#171) and structured (#315): the same authenticated path.
+            message @ (IpcMessage::TypedInferenceRequest(_)
+            | IpcMessage::StructuredInferenceRequest(_)) => {
+                Ok((self.handle_queued_direct(message, session).await?, None))
             }
 
             IpcMessage::HealthCheck { check_type } => {
@@ -208,7 +207,10 @@ impl IpcHandler {
 
             IpcMessage::MetricsRequest => {
                 // NO AUTH REQUIRED for metrics (orchestrator pattern, same as health)
-                let snapshot = self.metrics_store.snapshot();
+                let mut snapshot = self.metrics_store.snapshot();
+                if let Some(limits) = self.model_lifecycle.resource_limits() {
+                    snapshot.record_budget(limits);
+                }
                 Ok((IpcMessage::MetricsResponse(snapshot), None))
             }
 
@@ -247,6 +249,17 @@ impl IpcHandler {
                 Ok((IpcMessage::CapabilitiesResponse(response), None))
             }
 
+            IpcMessage::SelectionTraceRequest(request) => {
+                self.require_auth(session).await?; // AUTH REQUIRED; advisory (#50)
+                Ok((self.handle_selection_trace(request).await, None))
+            }
+
+            IpcMessage::AdaptiveStatusRequest => {
+                // AUTH REQUIRED (inside `adaptive_status`); read-only (#50)
+                let response = self.adaptive_status(session).await?;
+                Ok((IpcMessage::AdaptiveStatusResponse(response), None))
+            }
+
             IpcMessage::ModelLoadRequest(request) => {
                 // AUTH REQUIRED: load mutates runtime state (B-41, #106)
                 self.require_auth(session).await?;
@@ -261,6 +274,14 @@ impl IpcHandler {
                 Ok((IpcMessage::ModelUnloadResponse(response), None))
             }
 
+            IpcMessage::ModelSwitchRequest(request) => {
+                self.require_auth(session).await?;
+                Ok((self.start_model_switch(request), None))
+            }
+            IpcMessage::ModelSwitchStatusRequest(request) => {
+                self.require_auth(session).await?;
+                Ok((self.read_model_switch(request), None))
+            }
             _ => {
                 let error = IpcMessage::Error {
                     code: 400,
@@ -334,52 +355,6 @@ impl IpcHandler {
         WarmupResponse::success(model_id, elapsed_ms)
     }
 
-    async fn handle_models_request(&self, authenticated: bool) -> ModelsListResponse {
-        let mut models = self.model_registry.list_models().await;
-        self.append_releasing(&mut models);
-        let total_memory_bytes = models.iter().map(|m| m.memory_bytes).sum();
-
-        let mut capabilities = std::collections::HashMap::new();
-        for m in models.iter().filter(|_| authenticated) {
-            if let Some(id) = self.model_lifecycle.get_model_id(m.handle_id).await {
-                let caps = self.inference_engine.model_capabilities(&id).await;
-                capabilities.insert(m.handle_id, caps);
-            }
-        }
-        let model_infos: Vec<ModelInfo> = models
-            .into_iter()
-            .map(|m| {
-                let avg_latency_ms = if m.request_count > 0 {
-                    m.total_latency_ms / m.request_count as f64
-                } else {
-                    0.0
-                };
-                ModelInfo {
-                    handle_id: m.handle_id,
-                    name: m.name,
-                    format: m.format,
-                    size_bytes: m.size_bytes,
-                    memory_bytes: m.memory_bytes,
-                    state: m.state.as_str().to_string(),
-                    request_count: m.request_count,
-                    avg_latency_ms,
-                    loaded_at: format_system_time(m.loaded_at),
-                    capabilities: capabilities
-                        .remove(&m.handle_id)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|c| super::protocol_typed::capability_name(c).to_string())
-                        .collect(),
-                }
-            })
-            .collect();
-
-        ModelsListResponse {
-            models: model_infos,
-            total_memory_bytes,
-        }
-    }
-
     /// Process streaming inference request. Sends token chunks via sender.
     ///
     /// Creates a token stream channel, spawns inference on a blocking task,
@@ -420,7 +395,7 @@ impl IpcHandler {
 
         #[cfg(feature = "gguf")]
         {
-            self.run_streaming_inference(request, sender, cancel).await
+            self.relay_streaming(request, session, sender, cancel).await
         }
     }
 }
@@ -435,6 +410,9 @@ impl IpcHandler {
 #[path = "handler_control.rs"]
 mod handler_control;
 
+#[path = "handler_models_list.rs"]
+mod models_list;
+
 #[cfg(feature = "gguf")]
 #[path = "stream_relay.rs"]
 mod stream_relay;
@@ -444,6 +422,9 @@ mod inference_control;
 
 #[path = "handler_typed.rs"]
 mod typed_control;
+
+#[path = "handler_structured.rs"]
+mod structured_control;
 
 /// Map a worker error string to a structured `InferenceErrorCode`.
 ///
@@ -472,48 +453,5 @@ fn classify_worker_error(msg: &str) -> InferenceErrorCode {
 }
 
 #[cfg(test)]
-mod classify_tests {
-    use super::*;
-
-    #[test]
-    fn context_overflow_is_input_invalid() {
-        for msg in [
-            "Context length exceeded: max 4096, got 5000",
-            "Inference failed: Input validation failed: prompt contains 5000 tokens, \
-             leaving no room in the 4096-token context",
-        ] {
-            assert_eq!(classify_worker_error(msg), InferenceErrorCode::InputInvalid);
-        }
-    }
-
-    #[test]
-    fn other_worker_errors_keep_their_codes() {
-        assert_eq!(
-            classify_worker_error("Queue full: 3/3 pending requests"),
-            InferenceErrorCode::AdmissionRejected
-        );
-        assert_eq!(
-            classify_worker_error("Model not loaded: qwen"),
-            InferenceErrorCode::ModelNotLoaded
-        );
-        assert_eq!(
-            classify_worker_error("Inference failed: Model error: decode: -1"),
-            InferenceErrorCode::ExecutionFailed
-        );
-    }
-
-    #[test]
-    fn stopped_requests_get_explicit_codes() {
-        let cancelled = crate::engine::inference::InferenceError::Cancelled.to_string();
-        assert_eq!(
-            classify_worker_error(&cancelled),
-            InferenceErrorCode::Cancelled
-        );
-        let expired =
-            crate::engine::inference::InferenceError::DeadlineExceeded { timeout_ms: 350 };
-        assert_eq!(
-            classify_worker_error(&expired.to_string()),
-            InferenceErrorCode::DeadlineExceeded
-        );
-    }
-}
+#[path = "handler_classify_tests.rs"]
+mod classify_tests;

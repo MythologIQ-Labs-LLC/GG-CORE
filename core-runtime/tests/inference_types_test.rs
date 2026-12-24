@@ -140,6 +140,7 @@ fn output_generation_result_created() {
         text: "Generated text here".to_string(),
         tokens_generated: 10,
         finish_reason: FinishReason::Stop,
+        prompt_tokens: None,
     };
     let output = InferenceOutput::Generation(result);
     assert!(output.is_generation());

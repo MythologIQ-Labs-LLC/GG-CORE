@@ -40,6 +40,16 @@ gpu:
 models:
   pvcName: "models-pvc"
   mountPath: "/models"
+  # Optional: one pre-staged model that `serve` loads at startup. `file` is a
+  # plain file name at the root of the volume; `id` is the model id clients
+  # use. Both or neither. The daemon only loads paths under models/ relative
+  # to its working directory, so with a preload mountPath must end in /models
+  # and the container runs from its parent directory. Nothing is downloaded:
+  # the file (and its manifest.json, when used) must already be on the volume.
+  # Empty leaves the Pod not-ready until an authenticated client loads a model.
+  preload:
+    file: ""
+    id: ""
 
 # Runtime configuration
 # All values map directly to GG_CORE_* environment variables.
@@ -80,8 +90,21 @@ config:
   sessionTimeout: 3600          # GG_CORE_SESSION_TIMEOUT (seconds)
   shutdownTimeout: 30           # GG_CORE_SHUTDOWN_TIMEOUT (seconds)
 
+# Seconds between SIGTERM and SIGKILL when a Pod stops. Must exceed
+# config.shutdownTimeout (the daemon's drain) or rendering fails. The margin
+# covers unload and exit after the drain; it is a chosen value, not measured.
+terminationGracePeriodSeconds: 45
+
 # Health probes using exec (NO HTTP)
 probes:
+  # Keep slow daemon startup from triggering liveness restarts.
+  # Model readiness remains a separate IPC check.
+  startup:
+    enabled: true
+    initialDelaySeconds: 0
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 60
   liveness:
     enabled: true
     initialDelaySeconds: 30
@@ -95,11 +118,17 @@ probes:
     timeoutSeconds: 3
     failureThreshold: 3
 
-# Security context
+# Security context (container). Hardened by default: the daemon needs no
+# privilege escalation and no Linux capabilities (#164).
 securityContext:
   runAsNonRoot: true
   runAsUser: 1000
+  runAsGroup: 1000
+  allowPrivilegeEscalation: false
   readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
 
 # Pod security
 podSecurityContext:

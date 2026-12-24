@@ -217,3 +217,17 @@ fn assert_len(bytes: u64, threads: u32, pos: usize, cap: usize, remaining: usize
         assert_eq!(len, bulk(pos, threads, bytes, cap).min(remaining));
     }
 }
+
+#[test]
+fn gpu_offload_uses_cap_sized_chunks() {
+    assert_eq!(cost_bytes(37_000_000_000, true), 0);
+    assert_eq!(cost_bytes(REF, false), REF);
+    // #289: a 37-token prompt on a 37 GB offloaded model is one batch.
+    assert_eq!(
+        sequence(37, 16, cost_bytes(37_000_000_000, true), 512),
+        [37]
+    );
+    assert_eq!(sequence(1100, 16, 0, 512), [512, 512, 76]);
+    assert_eq!(sequence(1100, 1, 0, 512), [512, 512, 76]);
+    assert_eq!(sequence(40, 16, 0, 16), [16, 16, 8]);
+}

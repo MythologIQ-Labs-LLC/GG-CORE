@@ -18,6 +18,7 @@ fn test_manifest(model_id: &str) -> ModelManifest {
         architecture: ModelArchitecture::Gguf,
         license: "MIT".to_string(),
         labels: None,
+        shards: Vec::new(),
     }
 }
 

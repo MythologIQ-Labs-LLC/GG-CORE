@@ -4,6 +4,9 @@ All notable changes to GG-CORE (Greatest Good - Contained Offline Restricted Exe
 
 ## [Unreleased]
 
+### Fixed (Unix restart after a crash, #161, #164)
+- A Unix daemon killed without its shutdown path (SIGKILL, OOM, power loss) left its socket file behind, and every later `serve` on that path failed with `Address already in use` until someone deleted the file. `serve` now removes that file before the sandbox starts, but only when the entry is a socket owned by the daemon's user, in a directory that passes the existing ownership rule, and connections to it are refused. A live daemon, a regular file, a link or a socket owned by anyone else is still never removed. systemd's `RuntimeDirectory=` already hid this for the packaged unit.
+
 ### Changed (model release wait, #183)
 - `gg-core-cli models unload <id> --wait-ms N` exits `0` only when the model's memory was released, and `4` when the wait expires with instances still held. It exits `1` when a release receipt names another model or is self-contradictory. Plain `models unload <id>` is unchanged.
 - **Rust source compatibility:** `ipc::protocol_types::IpcMessage` is now `#[non_exhaustive]`. This is a one-time source break for external crates that match it exhaustively; add a wildcard arm. Later frame types are then not breaking (#112). The wire format is unchanged.

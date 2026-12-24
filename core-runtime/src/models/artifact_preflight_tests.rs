@@ -29,6 +29,7 @@ impl Fixture {
             architecture: ModelArchitecture::Gguf,
             license: "Apache-2.0".into(),
             labels: None,
+            shards: Vec::new(),
         };
         let sidecar = models.join("m.gguf.manifest.json");
         std::fs::write(&sidecar, serde_json::to_vec(&approved).unwrap()).unwrap();

@@ -90,6 +90,10 @@ GPU (CUDA, Metal, multi-GPU), model hot-swap and adaptive speculative decoding e
 - `docs/ARCHITECTURE_PLAN.md` - Workspace interface contract
 - `docs/REPO_HYGIENE_AUDIT.md` - What was archived or removed, and why
 
+## Temporary v1 accelerated delivery profile (branch-scoped)
+
+Only on `develop/v1.0.0` and its explicitly reserved work branches: read `docs/integration/V1_ACCELERATED_DELIVERY.md` and `docs/integration/V1_ACCELERATED_ASSURANCE.md` before implementation. The profile changes verification placement, not release acceptance or authority. Protected main and all other initiatives retain standard CI-guarded operation. Remove/deactivate this active pointer at profile exit before protected integration.
+
 ## Windows code signing
 
 GG-CORE is in the MythologIQ Labs Windows code-signing scope. Follow the canonical standard, `MythologIQ-Labs-LLC/Myth-Tech-Forge` at `docs/WINDOWS_CODE_SIGNING_STANDARD.md`; don't improvise a different signing path.

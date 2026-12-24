@@ -11450,3 +11450,605 @@ No GitHub Actions minutes were used before the merge. Frozen `v0.10.0-rc.1` (`fd
 **Decision**: Gate OPEN for the exact scoped blueprint, six audit passes completed. Prior #206 tip verified independently; no full historical validation, local Claude tribunal, implemented-code qualification, native PASS, merge or release authority claimed. Report retained in docs/integration/V1_REGULAR_FILE_CUSTODY_AUDIT.md.
 
 **Integration reconciliation**: Proposed on this branch as #207 on predecessor `1fbb2cbef5b4d4e8f6696bc500cdf880882ab82be1ca61ec8e0f52b5d3a38cf1` (chain `83fe6468737586d9a605d76842b044deef1a8b4a8316cf006bbf70b7473e571a`). Main merged #313 as #207 first, so this entry is appended as #208 on the actual main tip `403c37e8a562956409f8188ff24edfaf6742a124c787ae92bb910aaa6a7964ba`; the report and its content hash are unchanged, and the Previous and Chain hashes were recomputed. Historical main entries were not edited.
+
+---
+
+### Entry #209: GATE TRIBUNAL — Helm GPU resource preservation (#164)
+
+**Entry ID**: `68f4970efbb3`
+**Timestamp**: 2026-11-29
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L2
+**Verdict**: PASS
+
+**Target**: `8c2892bc7f6792dc8ac32a891cfc8b07f511bf4d`, plan SHA256 `63da1212a02497fde7dee571e0e558b10feffd450fdd70663469da136ccee1e3`.
+
+**Content Hash** (SHA256 of report): `7965cd9b6043e91eb406c50810312bb332080ecf192ff01ded06804e6bddbda7`
+
+**Previous Hash**: `26bab4142647c4f32382eb879be37aef713607622982dc9aabfbc800de1c16d0`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `68f4970efbb3a3e0e4512c6d506dfe4c7d4fcb5f4d67d61c19d7c369c563ac7e`
+
+**Decision**: Scope-limited implementation allowed; branch-local pending append must follow #312 actual main integration. Report docs/integration/V1_HELM_GPU_RESOURCE_AUDIT.md. No merge or release GO.
+
+**Integration preparation**: Original branch-local entry #208, chain `f90448bf79ae621d4a5cdb61c67e24c163cf39e6dc9feadd1421b1260cafded1`. Renumbered and rechained on the prospective custody-first integration tree; content hash and original report unchanged. Not proof that custody has merged or that this combined tree is qualified.
+
+---
+
+### Entry #210: GATE TRIBUNAL — backend receipt consistency (#196)
+
+**Entry ID**: `9f072f391bd1`
+**Timestamp**: 2026-11-29
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L2
+**Verdict**: PASS
+
+**Target**: `f927b9ef236130f75e1c09a7d52ebaca0bd07446`, plan SHA256 `8e3f30fdf424820915da824f48a483478d10fdfeadff99629e51613094302d64`.
+
+**Content Hash** (SHA256 of report): `d6a1cf5e35c9d1e49efefa29135547c714066b2b037ab9fdd77e491f12a546aa`
+
+**Previous Hash**: `68f4970efbb3a3e0e4512c6d506dfe4c7d4fcb5f4d67d61c19d7c369c563ac7e`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `9f072f391bd1ab9f2a1a138c4a10f8235fae5a9cdf2c56ea53f19aa0adb6b1a6`
+
+**Decision**: Scoped implementation allowed. Independent review and exact-head tests still required. Branch-local append must be reconciled in integration order. Report: docs/integration/V1_BACKEND_RECEIPT_CONSISTENCY_AUDIT.md. No release GO.
+
+**Integration preparation**: Original branch-local entry #208, chain `e9e0821000a6e0e328a746bae0aaf1a1bc09158a50da20e1bc16d8a3f74d8903`. Renumbered and rechained on the prospective custody-first integration tree; content hash and original report unchanged. Not proof that custody has merged or that this combined tree is qualified.
+
+---
+
+### Entry #211: IMPLEMENTATION — backend receipt consistency (#196)
+
+**Entry ID**: `6066b750f75e`
+**Timestamp**: 2026-11-29
+**Phase**: IMPLEMENT
+**Author**: ChatGPT
+**Risk Grade**: L2
+
+**Files Modified** (SHA256 of concatenated file bytes in the listed order):
+
+- docs/performance/BACKEND_EVIDENCE_MATRIX.md
+- scripts/summarize_backend_bench.py
+- scripts/test_summarize_backend_bench.py
+- scripts/validate_backend_bench.py
+
+**Content Hash**: `99d53ac6abdcb138aea1e1cef500d09b088bb212de37da3aa70d44116b965b56`
+
+**Previous Hash**: `9f072f391bd1ab9f2a1a138c4a10f8235fae5a9cdf2c56ea53f19aa0adb6b1a6`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `6066b750f75e5d6fb762c0ee16a2e2ee1d3b2655a19ed5160990ac4cb5c364a1`
+
+**Decision**: Scoped implementation and synthetic test pass. Baseline Python source and test blobs reproduced exactly from protected main; CPython 3.13.5 red: 32 tests, six failing subtests; green: 32/32 tests, py_compile success; three mutants independently rejected by the new tests. Committed source/test blobs match the tested bytes. No native qualification or independent review claim. Reconcile both new ledger entries before integration.
+
+**Integration preparation**: Original branch-local entry #209, chain `0b008a28f32445009dc4a34eb38551b3977acd9bc6568c020de7ef6f97ce92b9`. Renumbered and rechained on the prospective custody-first integration tree; content hash and original report unchanged. Not proof that custody has merged or that this combined tree is qualified.
+
+---
+
+### Entry #212: GATE TRIBUNAL — GPU resource namespace guard (#164)
+
+**Entry ID**: `f02a9e1807e3`
+**Timestamp**: 2026-11-29
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L2
+**Verdict**: PASS
+
+**Target**: `5b3271a2913f4b6eb7d2e7afb55e9e8edf463080`, plan SHA256 `78029f4654f97a646444f3f253ebf788d718315de1293261dcd97d3be3040fd8`.
+
+**Content Hash** (SHA256 of report): `204d89ea13e36a436dc5b2e3642799fa940b6657a4b4b0c6b936e801d636cc4e`
+
+**Previous Hash**: `6066b750f75e5d6fb762c0ee16a2e2ee1d3b2655a19ed5160990ac4cb5c364a1`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `f02a9e1807e35fe1e3b793f897a68098f43157ebfd0b374b5ccbae143ed01560`
+
+**Decision**: Scope-limited implementation allowed. Exact-head tests and independent review pending. Report docs/integration/V1_HELM_GPU_NAMESPACE_AUDIT.md. Prospective integration only; no release GO.
+
+---
+
+### Entry #213: IMPLEMENTATION — GPU resource namespace guard (#164)
+
+**Entry ID**: `f7c6b9e83381`
+**Timestamp**: 2026-11-29
+**Phase**: IMPLEMENT
+**Author**: ChatGPT
+**Risk Grade**: L2
+
+**Files Modified** (SHA256 of concatenated file bytes in the listed order):
+
+- k8s/helm/gg-core/templates/_helpers.tpl
+- scripts/qualification/helm_k8s_security_matrix.sh
+
+**Content Hash**: `78567be7f8004b325463af6f1eb66349827480f47dbda6bfa2b8573673683bab`
+
+**Previous Hash**: `f02a9e1807e35fe1e3b793f897a68098f43157ebfd0b374b5ccbae143ed01560`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `f7c6b9e83381a9c8d82a890fcb2038d6f678299e35ef339ea79a6f669fbd7c9e`
+
+**Decision**: Go 1.23.2 text/template stand-in harness against exact helper bytes: baseline nine invalid names accepted, corrected 13/13 positive/negative controls passed. Stand-ins are not Helm/Sprig; actual pinned Helm matrix and independent review pending. Guard removal recreates the baseline defect. No runtime or workflow edit, cluster or release claim. Prospective integration entries only.
+
+---
+
+### Entry #214: REMEDIATION — Helm assertion serialization (#164)
+
+**Entry ID**: `fa9dc7189ef5`
+**Timestamp**: 2026-11-29
+**Phase**: REMEDIATE
+**Author**: ChatGPT
+**Risk Grade**: L2 test-only
+
+**Content Hash** (SHA256 of scripts/qualification/helm_k8s_security_matrix.sh): `2d5ef59dbe50108fd86778c8ab0d3d9c3c08def34a6b0250d08b50e45b00b00f`
+
+**Previous Hash**: `f7c6b9e83381a9c8d82a890fcb2038d6f678299e35ef339ea79a6f669fbd7c9e`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `fa9dc7189ef5bb65036ea9fcf3b4997710f7c9d01a80fe2ee9755c9a986a8805`
+
+**Decision**: First Helm run 46308824759 failed with unbound variable cpu at line 19 of the matrix. The connector-side string replacement incorrectly interpreted five regex end anchors as replacement metacharacters, damaging test arguments. Restore exact intended anchored assertions by literal slicing; production guard and negative cases unchanged. Prior failure retained, fresh Helm and benchmark checks required. No release GO.
+
+---
+
+### Entry #215: REMEDIATION — extracted Helm deployment source guards (#164)
+
+**Entry ID**: `c706736b8e8e`
+**Timestamp**: 2026-12-01
+**Phase**: REMEDIATE
+**Author**: ChatGPT
+**Risk Grade**: L2 test-only
+
+**Files Modified** (SHA256 of concatenated file bytes in the listed order):
+
+- core-runtime/tests/k8s_chart_auth_contract.rs
+- core-runtime/tests/k8s_chart_optional_monitoring.rs
+
+**Content Hash**: `7e37054ab1d3d04babe0eb98ea4691e2704ec003d0178a1d2d30bc8d89ca0495`
+
+**Previous Hash**: `fa9dc7189ef5bb65036ea9fcf3b4997710f7c9d01a80fe2ee9755c9a986a8805`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `c706736b8e8ec49e0d4e0b8c77cb564172d68f404debb84b0630b1bd75df03e7`
+
+**Decision**: Address Codex P1 finding 4742531771. Both static test files now inspect bluegreen-deployment.yaml, not service-only template. The monitoring source guard had also become vacuous for blue/green serving pods. JavaScript equivalents of all eight static assertions against exact repository text reproduce two failing baseline checks and pass 8/8 with corrected target; three injected mutations (missing auth reference, token automount, HTTP scrape annotation) rejected. These are source-text checks, not compiled Rust execution. No assertions weakened, production/template/workflow changes, new dependencies or hosted CI. Final independent review and compiled full CI required. Prospective ledger entry; later mapped-loader branch must reconcile its competing numbering after actual integration.
+
+---
+
+### Entry #216: REMEDIATION — Helm source guard false positives (#164)
+
+**Entry ID**: `b98999a1fe8e`
+**Timestamp**: 2026-12-01
+**Phase**: REMEDIATE
+**Author**: ChatGPT
+**Risk Grade**: L2 test-only
+
+**Files Modified** (SHA256 of concatenated file bytes in listed order):
+
+- core-runtime/tests/k8s_chart_auth_contract.rs
+- core-runtime/tests/k8s_chart_optional_monitoring.rs
+
+**Content Hash**: `7648e32deb930f54c0ca3f5a594bf938bd9f330a81d27bfc8d0c2a1b3172946e`
+
+**Previous Hash**: `c706736b8e8ec49e0d4e0b8c77cb564172d68f404debb84b0630b1bd75df03e7`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `b98999a1fe8e4ce0fb8b0de311c43f11e4ca727456837d6a3c3cbfd6d1eed74f`
+
+**Decision**: Independent review 7317702897 compiled and passed eight tests and ten mutations on predecessor ab9c0b71. Address two directly related weak assertions: require selector and pod labels in each deployment and one explicit disabled flag at the expected indentation in each monitoring block. Equivalent source-text checks passed for all three deployment files and monitoring values; four mutations rejected (removed pod/selector labels, enabled flag masked by nested false, duplicate flag). Compiled execution of this successor remains pending. Static guards are not YAML semantic or installed security proof. Broader preexisting chart hardening findings remain #164 scope; no template, runtime or workflow edits. No new CI allocation or release GO. Prospective ledger only.
+
+---
+
+### Entry #217: REMEDIATION — rustfmt gate (#164)
+
+**Entry ID**: `b5b89c1c014a`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: REMEDIATE
+**Author**: ChatGPT
+**Risk Grade**: L2 test formatting only
+
+**Content Hash** (SHA256 of core-runtime/tests/k8s_chart_optional_monitoring.rs): `1302e405820035b502f208fb3ba7bd7552ecb977fd9a381c163247524cc4ac68`
+
+**Previous Hash**: `b98999a1fe8e4ce0fb8b0de311c43f11e4ca727456837d6a3c3cbfd6d1eed74f`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `b5b89c1c014aa5ad4d169a423659611b33713449afab3baabccbfbb8691c3fd7`
+
+**Decision**: Rust run 46786688996: 11/14 successful jobs, three formatting failures. Apply exact two rustfmt diffs from Ubuntu job 143138370992; non-whitespace equality verified. No assertion or runtime change. Predecessor all platform tests, five feature jobs, benchmark, MSRV and supply-chain passed; CodeQL and targeted Helm/benchmark passed. Clippy not reached. Independent final review blocked by Codex quota (7331641825). Fresh CI authorization and exact-head independent review required. No merge or release GO.
+
+---
+
+### Entry #218: GATE TRIBUNAL — yanked pin-project-lite remediation (#314)
+
+**Entry ID**: `6f8c2d15c0b9`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L3
+**Verdict**: PASS
+
+**Target**: `94d092e5ab6aa8d6bf172542a26472b0ba78b39e`, plan SHA256 `29fc6126946a67202b48f64a376a3b109a9aed08dd28cad60b2bcdc9ee1be541`.
+
+**Content Hash** (SHA256 of report): `7fae149d4e506d6c79554423657a8a4fcd949c831bd20b8a889a3b1c6e0c894c`
+
+**Previous Hash**: `b5b89c1c014aa5ad4d169a423659611b33713449afab3baabccbfbb8691c3fd7`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `6f8c2d15c0b904b20392be4da5446ab9a1485f36d4e577ebdb28c7d5027db41d`
+
+**Decision**: Stage registry-backed patch update only. No policy weakening or CI authorization. Independent review and actual resolver/locked compilation required. Prospective integration ledger.
+
+---
+
+### Entry #219: IMPLEMENTATION — pin-project-lite soundness update (#314)
+
+**Entry ID**: `6088eb86dab0`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: IMPLEMENT
+**Author**: ChatGPT
+**Risk Grade**: L3
+
+**Content Hash** (SHA256 of core-runtime/Cargo.lock): `12ae817a989a5c5855753286602d494feba64749ff35ffe08a5af49e5889e26e`
+
+**Previous Hash**: `6f8c2d15c0b904b20392be4da5446ab9a1485f36d4e577ebdb28c7d5027db41d`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `6088eb86dab0e0a1b0411b784277bfd53be6881db062c37ce49a10fcf7eddb51`
+
+**Decision**: Replaced exactly one registry package's version and checksum (0.2.16 to 0.2.19) with verified index values. All other lock bytes unchanged. No runtime dependency additions in registry record, no policy exceptions. Source-only lock edit; Cargo resolver, independent review, locked builds and cargo-deny remain pending. No CI initiated. Prospective ledger; downstream WS1/WS2 dependency impact must be reconciled and requalified as applicable.
+
+---
+
+### Entry #220: ALIGN — owner-authorized temporary accelerated v1 delivery
+
+**Entry ID**: `3beb539bfa1d`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: ALIGN
+**Author**: ChatGPT
+**Risk Grade**: L3 delivery boundary
+
+**Content Hash** (SHA256 of V1_ACCELERATED_DELIVERY.md): `cfc960b895aea5f7f6e1bad9ea55ec04ea866d92d9e4723f00794d3a13941477`
+
+**Previous Hash**: `6088eb86dab0e0a1b0411b784277bfd53be6881db062c37ce49a10fcf7eddb51`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `3beb539bfa1decef13abbaa533fdc3fc98630e3ea3913c5b8258947f947c4277`
+
+**Decision**: Isolated v1-only accelerated delivery authorized by owner; baseline imported #314 candidate 4089f2e8683616bb23bffe36c4d4230eebd6d549, not qualified. Existing main/RC/CI/release controls unchanged. Retain targeted verification, risk review and all final acceptance; track deferred obligations and coordinate Claude lanes. No new hosted allocation, protected integration, tag or release. Branch-local prospective ledger must reconcile actual main on final integration.
+
+---
+
+**Correction** (Claude integrator, 2026-12-02, owner-directed): the chain hash was recorded as `5d394021d1ceee594df16f360ee99a39d1cee5f119d59360ecdeb4bd1812455c`, which is not SHA256(content|previous); corrected to `3beb539bfa1decef13abbaa533fdc3fc98630e3ea3913c5b8258947f947c4277`. Content hash, previous hash and decision unchanged; Entries #221+ re-chained from the corrected value.
+
+### Entry #221: GATE TRIBUNAL — mapped model custody (#50)
+
+**Entry ID**: `7afdab59358c`
+**Timestamp**: 2026-11-30
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L3
+**Verdict**: PASS
+
+**Target**: `f80efc4b633139710006c300e04f245753b7b5a3`, plan SHA256 `44e2cdadbcf22be4ff916f9b0b8c20e15d7bf2a485f4fdda57bc7a9c0fa1baff`.
+
+**Content Hash** (SHA256 of report): `8ae98c524922f5970b3bb95c81f787ad3d3813fe5afbf1681f86edd94a619118`
+
+**Previous Hash**: `3beb539bfa1decef13abbaa533fdc3fc98630e3ea3913c5b8258947f947c4277`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `7afdab59358c24ededd9b69f6cee644a1147595ea2ad00f03126ed04ad013009`
+
+**Decision**: Scope-limited implementation allowed; prospective #314-based ledger only. Independent review and compiled regressions required. Report docs/integration/V1_MAPPED_MODEL_CUSTODY_AUDIT.md. No release GO.
+
+**Reconciliation**: recorded as prospective Entry #215 on `fix/50-mapped-model-custody` (head a71cecf0ef40da64766a5e4eddede123f51e47f2); renumbered #221 and re-chained after Entry #220 on `develop/v1.0.0` by the Claude integrator. Content hash and decision text unchanged.
+
+---
+
+### Entry #222: IMPLEMENTATION — mapped model custody (#50)
+
+**Entry ID**: `2ce9e47a4f5d`
+**Timestamp**: 2026-11-30
+**Phase**: IMPLEMENT
+**Author**: ChatGPT
+**Risk Grade**: L3
+
+**Files Modified** (SHA256 of concatenated file bytes in the listed order):
+
+- core-runtime/src/models/loader.rs
+- core-runtime/src/models/loader_tests.rs
+
+**Content Hash**: `e85442254dcc06159c91d01888acae99fadd7c652979ca780539db66b1fdc945`
+
+**Previous Hash**: `7afdab59358c24ededd9b69f6cee644a1147595ea2ad00f03126ed04ad013009`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `2ce9e47a4f5d4f85b336f18ece8d6522a594b733693b8e6788b85cdd2b660c83`
+
+**Decision**: Source correction and regression controls staged. Linux OS primitive reproduced blocking old open and nonblocking refusal; compiled Rust tests NOT RUN (toolchain unavailable). No independent review, merge, native or release qualification. Renumber against actual integrated ledger before merge.
+
+**Reconciliation**: recorded as prospective Entry #216 on `fix/50-mapped-model-custody` (head a71cecf0ef40da64766a5e4eddede123f51e47f2); renumbered #222 and re-chained after Entry #221 on `develop/v1.0.0` by the Claude integrator. Content hash and decision text unchanged.
+
+---
+
+### Entry #223: VERIFY PREPARATION — mapped FIFO marker handling (#50)
+
+**Entry ID**: `5e49cdf1b0ca`
+**Timestamp**: 2026-11-30
+**Phase**: VERIFY PREPARATION
+**Author**: ChatGPT
+**Risk Grade**: L3 test-only
+
+**Content Hash** (SHA256 of core-runtime/src/models/loader_tests.rs): `a277dad9584f58d12bcc58b4810cdd013203b8e1a7d0829d58ec318edb808fc7`
+
+**Previous Hash**: `2ce9e47a4f5d4f85b336f18ece8d6522a594b733693b8e6788b85cdd2b660c83`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `5e49cdf1b0ca8b13ff905040d9f6578ac8846b1b0da701c0b734fb10d9d9b3c3`
+
+**Decision**: Static review corrected libtest marker matching to allow the test-name prefix, as in the existing custody mutation test. Require successful exact child exit and both markers. No compiled test execution; no qualification verdict.
+
+**Reconciliation**: recorded as prospective Entry #217 on `fix/50-mapped-model-custody` (head a71cecf0ef40da64766a5e4eddede123f51e47f2); renumbered #223 and re-chained after Entry #222 on `develop/v1.0.0` by the Claude integrator. Content hash and decision text unchanged.
+
+---
+
+### Entry #224: GATE TRIBUNAL — typed custody errors (#50)
+
+**Entry ID**: `3d20deeaf44b`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: GATE
+**Author**: ChatGPT (manual checklist)
+**Risk Grade**: L3
+**Verdict**: PASS
+
+**Target**: `dec9a1beffffac463db11a6d3a1b4e9fa6f4ed64`, plan SHA256 `c08b87fe7e39a03747cd799dc8549af3e73d659c2d2d2c71a68ae1d2e737c31f`.
+
+**Content Hash** (SHA256 of report): `956fe91df186a00dff53066227ad862108ebeeb4a5d61e6c1a57db1e7660ed20`
+
+**Previous Hash**: `5e49cdf1b0ca8b13ff905040d9f6578ac8846b1b0da701c0b734fb10d9d9b3c3`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `3d20deeaf44be9e012cca18a8894f287f3cc1665c283f99e749de5154fb1774d`
+
+**Decision**: Scope-limited typed I/O correction authorized by manual blueprint gate. Independent review and compiled qualification pending. Prospective #50 ledger must be reconciled after actual integration order. No CI or release GO.
+
+**Reconciliation**: recorded as prospective Entry #218 on `fix/50-mapped-model-custody` (head a71cecf0ef40da64766a5e4eddede123f51e47f2); renumbered #224 and re-chained after Entry #223 on `develop/v1.0.0` by the Claude integrator. Content hash and decision text unchanged.
+
+---
+
+### Entry #225: IMPLEMENTATION — preserve mapped-loader I/O error kind (#50)
+
+**Entry ID**: `3a53dd3b4793`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: IMPLEMENT
+**Author**: ChatGPT
+**Risk Grade**: L3
+
+**Files Modified** (SHA256 of concatenated file bytes in listed order):
+
+- core-runtime/src/models/integrity_open.rs
+- core-runtime/src/models/integrity.rs
+- core-runtime/src/models/loader.rs
+- core-runtime/src/models/loader_tests.rs
+
+**Content Hash**: `3281da7278313d1b3a49b6af0e23ead3d48d6e6bd5872f4493a0f74153c4120d`
+
+**Previous Hash**: `3d20deeaf44be9e012cca18a8894f287f3cc1665c283f99e749de5154fb1774d`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `3a53dd3b47932e6d529af89ed34acdd5ee13efc23dfb01e0e2e56ea4515cbeee`
+
+**Decision**: Typed internal custody open preserves OS ErrorKind; public integrity wrapper still returns ModelError with existing diagnostic text. Mapped loader uses From<io::Error>. Added missing and removed file regression controls. Precheck, nonblocking nofollow flags, Windows checks and regular-file check retained; raw OS errno not preserved by contextual wrapping. Source-only verification; rustfmt, compilation, Linux/Windows tests, mutation and independent review pending. No hosted CI or integration GO. Prospective numbering.
+
+**Reconciliation**: recorded as prospective Entry #219 on `fix/50-mapped-model-custody` (head a71cecf0ef40da64766a5e4eddede123f51e47f2); renumbered #225 and re-chained after Entry #224 on `develop/v1.0.0` by the Claude integrator. Content hash and decision text unchanged.
+
+---
+
+### Entry #226: VERIFY PREPARATION — mapped custody mutation harness (#50)
+
+**Entry ID**: `e498055c7fa1`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: VERIFY PREPARATION
+**Author**: ChatGPT
+**Risk Grade**: L3 test tooling only
+
+**Files Modified** (SHA256 of concatenated file bytes in the listed order):
+
+- core-runtime/src/models/loader_tests.rs
+- scripts/qualification/mapped_custody_mutation.py
+
+**Content Hash**: `79fcb2fae5d9075edbc11cd95c2b7e2169406944fc48a7d1b7a87596dbb3fee0`
+
+**Previous Hash**: `3a53dd3b47932e6d529af89ed34acdd5ee13efc23dfb01e0e2e56ea4515cbeee`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `e498055c7fa1cd29b91bdff1cc248730e6ccbc7c72166f94f1e0fb8ef7f20fa3`
+
+**Decision**: Existing #50 gate and independent review require compiled red/green public mapping controls. Add standalone manual qualification harness, no workflow or production edit. Require clean detached worktree, dedicated temporary target, exact test execution and failure-specific markers, reject compile error/skipped tests, restore original bytes and rerun positives. Python py_compile and nine synthetic result/seam controls passed on exact script bytes (SHA256 092d229cd73996b51996657f527c528abbb9217aba8219a41e8c48ceff9a6d1b). Actual Rust tests and mutation execution NOT RUN. No CI or merge. Prospective numbering only.
+
+**Reconciliation**: recorded as prospective Entry #220 on `fix/50-mapped-model-custody` (head a71cecf0ef40da64766a5e4eddede123f51e47f2); renumbered #226 and re-chained after Entry #225 on `develop/v1.0.0` by the Claude integrator. Content hash and decision text unchanged.
+
+---
+
+### Entry #227: INTEGRATION — C1 runtime/custody and C2 adaptive switching staged for develop/v1.0.0
+
+**Entry ID**: `d0056ddb4202`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: INTEGRATION (accelerated delivery, development-only)
+**Author**: Claude
+**Risk Grade**: L3 integration
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `ecad59edd1269e622f1e6c0e903631ae844a90f473f9610cd49accd7fed0bf52`
+
+**Previous Hash**: `e498055c7fa1cd29b91bdff1cc248730e6ccbc7c72166f94f1e0fb8ef7f20fa3`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `d0056ddb4202775d083be0c2c8d2cec1b5f56ab2121f2e1cbcd777426a97d7a2`
+
+**Decision**: History-preserving merges onto develop `df7ecb9`: #226 `0d24341` (automatic, tree equals prospective `d1066a4`), #50 `a71cecf` (ledger #215-#220 renumbered #221-#226), WS2 `da5aa20` (one `backend_dispatch.rs` conflict; #312 custody kept). Targeted Windows gates on exact C1 `50c8b70` and C2 `0e7504f` passed (fmt, clippy default and `onnx,gguf,ffi`, cargo-deny with a yanked-crate negative control, targeted and full lib suites, security integration tests, mapped custody mutation). Linux on the integrated trees and fresh native release-binary acceptance are NOT RUN and recorded as assurance debt (A02-A04, A12). Corrected develop Entry #220 chain hash and re-chained #221+ (A09), stale generated `gg_core.h` (A10). No main merge, tag, release or new hosted allocation.
+
+---
+
+### Entry #228: VERIFY — integrated standalone journey harness and first PASS (#161)
+
+**Entry ID**: `b5cf2fcd4d84`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: VERIFY (accelerated delivery, development-only)
+**Author**: Claude
+**Risk Grade**: L2 test tooling
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `a95564f62d0f4daff2ca34bc330a95931d6f083f02d4fa830612f24b83b4f4ca`
+
+**Previous Hash**: `d0056ddb4202775d083be0c2c8d2cec1b5f56ab2121f2e1cbcd777426a97d7a2`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `b5cf2fcd4d843fae336c1f329a753d2466b5cf78539e809d19f3d98568607deb`
+
+**Decision**: Add a public-CLI journey harness (no production change) and record its first exact-binary PASS (14/14) on an integrated release build of the develop tree, offline Windows VM. NOT_RUN never counts as PASS; Linux, graceful shutdown, N7, reclamation and the S1-S14 matrix remain deferred (A02, A04, A12, A14). No hosted CI, main merge, tag or release.
+
+---
+
+### Entry #229: INTEGRATION — C3 development checkpoint: #305, GPU C2, #186 replay, #50 selection trace, switching completion
+
+**Entry ID**: `662f66275661`
+**Timestamp**: 2026-12-02 UTC
+**Phase**: INTEGRATION (accelerated delivery, development-only)
+**Author**: Claude
+**Risk Grade**: L3 integration
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `16b606009ca7f415591c5c1b8578850eb44eda3969a7ef28155938ea692e589a`
+
+**Previous Hash**: `b5cf2fcd4d843fae336c1f329a753d2466b5cf78539e809d19f3d98568607deb`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `662f6627566189e08964a8d897a30055a06d026421dfc26fc37fecb42a917b83`
+
+**Decision**: History-preserving integration onto develop `bda1804` under the owner's accelerated directive: #305 unused `interprocess` removal with a Cargo-regenerated fuzz lock; WS2 offline `models switch-journal-archive --confirm` (daemon-stopped, byte-preserving, never overwrites, explicit replay boundary); opt-in chat templates (chatml, phi3, llama3, gemma); ChatGPT GPU C2 reconciliation `4035922` (#224) with independent-review fixes; ChatGPT #186 replay harness `f2cbe0a`; default Helm securityContext hardening; #50 advisory read-only selection trace `39439af` (L3 plan audited: revision 1 VETO, revision 2 PASS with conditions; owner-approved merge); streaming ingress refusal unified with unary/typed wording. Targeted Windows gate on exact `499207a`: locks, fmt, deny, clippy, lib 1309/0 and 1195/0, security ITs, fuzz check, release build, #186 replay 10/10, standalone journey 17/17 (incl. GGUF->ONNX->GGUF switch), selection smoke; 0 crashes. Native GPU, Linux (A12), S1-S14, N7/reclamation/shutdown and Helm render remain NOT RUN and deferred to C5. No main merge, tag, release or hosted CI.
+
+---
+
+### Entry #230: DECISION + INTEGRATION — S9 drain before unload is production; #164 chart correction
+
+**Entry ID**: `b664bc8fd881`
+**Timestamp**: 2026-12-03 UTC
+**Phase**: INTEGRATION (accelerated delivery, development-only)
+**Author**: Claude
+**Risk Grade**: L3 (switch policy), L2 (chart)
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `eb8c534c90242772ed597b6f677431087b4b830ab0e7bf3b96b7be4de66b8f17`
+
+**Previous Hash**: `662f6627566189e08964a8d897a30055a06d026421dfc26fc37fecb42a917b83`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `b664bc8fd8811ee9d94940cfb6417db4aa62f6145a2a2932cc13591906b29c6f`
+
+**Decision**: Implement the owner's S9 decision (2026-12-02, #137): the operator switch path uses `ReleasePolicy::DrainBeforeUnload`; a drain that does not finish within the wait refuses the switch and the source keeps serving. The original S9 FAIL under the former baseline is preserved, not reclassified. Independent review PASS WITH NOTES, findings fixed or recorded (A18). Native evidence on exact heads: journey 18/18 with drain refusal (`a3e485d`), real-model A->B->A under drain with reclamation (`09a9730`). #164: integrate ChatGPT hardening net delta (from `8baa4d2`, intermediate excluded) and startup probes (`d234e5a`); make rollout modes mutually exclusive with no selector change (chart 0.9.0, upgrade table and acceptance criteria documented); pinned Helm 3.18.6 matrix and static chart tests PASS on `6b9a598`. Installed Kubernetes, Linux, S1-S14 and GPU remain NOT RUN. No main merge, tag, release or hosted CI.
+
+---
+
+### Entry #231: VERIFY — A12 Linux targeted gate on integrated develop fc3487d
+
+**Entry ID**: `1474b06c4e41`
+**Timestamp**: 2026-12-03 UTC
+**Phase**: VERIFY (accelerated delivery, development-only)
+**Author**: Claude
+**Risk Grade**: L3 verification
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `0db3ba0ade7dad37ca8e14415878a28a197c3c8b6e7a99517f8a93e0085301ea`
+
+**Previous Hash**: `b664bc8fd8811ee9d94940cfb6417db4aa62f6145a2a2932cc13591906b29c6f`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `1474b06c4e41d1b5becf7dc261324f00bf935a675fe8f3b272e7a0d76c136164`
+
+**Decision**: Owner-authorized single Linux allocation via an isolated qualification-only branch against exact develop `fc3487d`. Run 47144331473 failed on a harness defect (no protoc) and is retained; one corrected run 47145823622 passed every step: fmt, locked metadata, mapped-custody mutation harness, seccomp journal with SIGSYS negative control, default and feature lib suites (1221/0, 1336/0), clippy default and features, security and chart ITs, fuzz check, clean tree. A12 closed for targeted model-free scope; Linux real-model and installed acceptance stay at C5. No production workflow change, main merge, tag or release.
+
+---
+
+### Entry #232: INTEGRATION + VERIFY — consolidated checkpoint f20c4f3 (native P0 matrix)
+
+**Entry ID**: `a98103beff23`
+**Timestamp**: 2026-12-03 UTC
+**Phase**: INTEGRATION + VERIFY (accelerated delivery, development-only)
+**Author**: Claude
+**Risk Grade**: L3
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `8ac26d7bcedaa17e1740e6ec796e102a6bc9bbf7a1918e0b2ff7aae1e8e02b6f`
+
+**Previous Hash**: `1474b06c4e41d1b5becf7dc261324f00bf935a675fe8f3b272e7a0d76c136164`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `a98103beff23cf806b8302bfac3f7835ce7fb4e1df4318a507ebaf51922925c7`
+
+**Decision**: Integrate the following, each after independent review, with review defects fixed on the integration line:
+- #137 draft fence `66740c8`;
+- #171 typed stdin `136545b`;
+- the GPU C3 remainder `fc44d28`, with the Metal registry-name fix;
+- #50 selection evidence `1f1e494`, with fmt, `addr_eq`, an observable engine mismatch and 31 parser tests.
+
+Hold #315 `18c70f4` pending the successor handoff. Consolidated native checkpoint on exact `f20c4f3` in the offline Windows VM:
+- full targeted batch PASS (lib 1354/0 and 1239/0);
+- real-model switch, replay 10/10 and journey 18/18;
+- N7 matrix: 266 records, all quiesced, max tail 1.75 s;
+- reclamation probe A-E PASS;
+- graceful shutdown clean, with no crash, AV or dump.
+
+No hosted CI, main merge, tag or release.
+
+---
+
+### Entry #233: VERIFY (development) — first native CUDA execution of gguf-cuda on RTX 5070 Ti
+
+**Entry ID**: `82e2314b3045`
+**Timestamp**: 2026-12-03 UTC
+**Phase**: VERIFY (development measurement, not gate evidence)
+**Author**: Claude
+**Risk Grade**: L3 verification
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `69b1fd41126b829289d5d8b425be9eb5f3b8a19429521f206409daf5981e98f0`
+
+**Previous Hash**: `a98103beff23cf806b8302bfac3f7835ce7fb4e1df4318a507ebaf51922925c7`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `82e2314b30451318fc2603a74305295da37fde143c7471dc10e6534040b794a9`
+
+**Decision**: The owner approved a CUDA 12.9.1 toolkit install, verified by MD5 and NVIDIA signature, in the offline VM; the VM compiled develop `3f1b85a` with `gguf-cuda` for sm_120a, and the hash-verified test binaries ran on the host RTX 5070 Ti with the network on. All CUDA test binaries passed: full offload; about 5.1x decode throughput over CPU; preflight OOM refusal; hidden-device refusal with no CPU fallback; stream cancellation; concurrent slots matching serial output; and VRAM returning to baseline over 3 cycles. Greedy CPU/GPU output parity is not qualified (divergence after a shared prefix) and needs an owner tolerance decision. The official offline gate was not run. No release claim.
+
+---
+
+### Entry #234: INTEGRATION (build-first) — all-lane v1 candidate on the development line, unqualified
+
+**Entry ID**: `73e7e9fbfc4d`
+**Timestamp**: 2026-12-03 UTC
+**Phase**: INTEGRATION (build-first; development-only; NOT compiled, NOT qualified)
+**Author**: Claude
+**Risk Grade**: L3
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `96d8c4f271b5a8ba9ea5feeb1e3b73a8d09f1ff89ee7fcec72e9975bb04df772`
+
+**Previous Hash**: `82e2314b30451318fc2603a74305295da37fde143c7471dc10e6534040b794a9`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `73e7e9fbfc4db315cc8277c814030a27f31fa9f168f62cb63597452cfe823c8b`
+
+**Decision**: Under the owner's build-first directive, integrate every remaining v1 implementation lane into `develop/v1.0.0` as a non-release development line without executing tests:
+- main maintenance (#316/#319) and metrics 0.24.6 (#317);
+- #50 custody, environment identity and adaptive tiers;
+- #171 C/Python typed bindings;
+- CUDA (#318 port, allocator, flash-attention policy, pre-weight projection, MoE placement), and a Metal allocator;
+- #315 structured inference with all review fixes;
+- usage accounting and artifact pins over IPC;
+- prefix KV reuse, q8_0 KV and operator speculation;
+- packaging, install and rollback.
+
+Host-only checks passed (fmt, locked metadata). The full qualification inventory is recorded in `V1_BUILD_FIRST_CANDIDATE.md` and awaits owner authorization. No main merge, tag, release, VM, CI or GPU execution.
+
+---
+
+### Entry #235: VERIFY (owner-authorized qualification) — build-first candidate qualified natively; CUDA dev run
+
+**Entry ID**: `dc13f19e81f8`
+**Timestamp**: 2026-12-04 UTC
+**Phase**: VERIFY (native qualification on the offline Windows VM; CUDA development run, not gate evidence)
+**Author**: Claude
+**Risk Grade**: L3 verification
+
+**Content Hash** (SHA256 of docs/integration/V1_ACCELERATED_ASSURANCE.md): `af44a5deac7ed26c98abceae197edfc6edd1f05c74422da9edd4e0d37b99f9ba`
+
+**Previous Hash**: `73e7e9fbfc4db315cc8277c814030a27f31fa9f168f62cb63597452cfe823c8b`
+
+**Chain Hash** (SHA256 of content + "|" + previous): `dc13f19e81f8cbf87ad0973991b0bcea5744fcbffa25f91e9162cf91cbd7346f`
+
+**Decision**: Under the owner's "Authorize qualification" on develop `d56101f`, qualification found and fixed defects on `claude/v1-gpu-int`:
+- three compile-matrix passes, plus C-header export hygiene (`20ce903`, `6e84892`, `3731944`);
+- the regenerated header (`90184d3`);
+- the adaptive fixture digest and the speculative prime split (`56d5fc9`);
+- hardware-independent `gpu_test` assertions (`a864add`).
+
+On exact `56d5fc9`, with one release binary (`7a4016c5...77f8`), the following PASS:
+- library suites: 1663/1495/1725, all with 0 failed;
+- security, chart, FFI typed, ONNX, Python, real-model switch and adaptive;
+- journey, replay, N7 (266 records, all quiesced, max tail 1.11 s), reclamation A-E, graceful shutdown;
+- S1-S14 under drain.
+
+CUDA dev run on the RTX 5070 Ti, `a864add`: all binaries pass except `gguf_cuda_hidden_device_test`, which Smart App Control blocked; it passed 2/2 on `56d5fc9`. CPU/GPU greedy parity remains not qualified.
+
+Not run: Linux, packaging clean host, wheel/pytest, C example, Metal, the official offline CUDA gate, a q8_0 real-model check and structured generation over IPC.
+
+No main merge, tag, release or hosted CI.

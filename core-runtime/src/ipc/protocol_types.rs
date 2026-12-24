@@ -7,28 +7,10 @@ use crate::engine::InferenceParams;
 use crate::health::HealthReport;
 use crate::telemetry::{ExportableSpan, MetricsSnapshot};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ModelInfo {
-    pub handle_id: u64,
-    pub name: String,
-    pub format: String,
-    pub size_bytes: u64,
-    pub memory_bytes: u64,
-    pub state: String,
-    pub request_count: u64,
-    pub avg_latency_ms: f64,
-    pub loaded_at: String,
-    /// Tasks the loaded model serves (`text_generation`, `embedding`,
-    /// `text_classification`). Absent from older daemons.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub capabilities: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ModelsListResponse {
-    pub models: Vec<ModelInfo>,
-    pub total_memory_bytes: u64,
-}
+// `ModelInfo`/`ModelsListResponse` live in `protocol_model_types` (WS2
+// Razor move); `protocol` re-exports both modules, so paths are unchanged.
+use super::protocol_model_types::ModelsListResponse;
+use super::protocol_usage_types::WireFinishReason;
 
 pub const CURRENT_PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::V1;
 pub const MIN_PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::V1;
@@ -117,6 +99,13 @@ pub struct InferenceResponse {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_code: Option<InferenceErrorCode>,
+    /// Usage (additive, `protocol_usage_types`); omitted when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_tokens: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_tokens: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish_reason: Option<WireFinishReason>,
 }
 
 impl InferenceResponse {
@@ -133,29 +122,22 @@ impl InferenceResponse {
             finished,
             error: None,
             error_code: None,
+            prompt_tokens: None,
+            completion_tokens: None,
+            finish_reason: None,
         }
     }
 
     pub fn error(request_id: RequestId, error: String) -> Self {
-        Self {
-            request_id,
-            output: String::new(),
-            tokens_generated: 0,
-            finished: true,
-            error: Some(error),
-            error_code: Some(InferenceErrorCode::ExecutionFailed),
-        }
+        Self::error_coded(request_id, error, InferenceErrorCode::ExecutionFailed)
     }
 
     pub fn error_coded(request_id: RequestId, error: String, code: InferenceErrorCode) -> Self {
-        Self {
-            request_id,
-            output: String::new(),
-            tokens_generated: 0,
-            finished: true,
-            error: Some(error),
-            error_code: Some(code),
-        }
+        let mut response = Self::success(request_id, String::new(), 0, true);
+        response.error = Some(error);
+        response.error_code = Some(code);
+        response.finish_reason = Some(WireFinishReason::from_error_code(code));
+        response
     }
 }
 
@@ -167,37 +149,39 @@ pub struct StreamChunk {
     pub text: Option<String>,
     pub is_final: bool,
     pub error: Option<String>,
+    /// Usage on the terminal frame (additive); omitted when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_tokens: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_tokens: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish_reason: Option<WireFinishReason>,
 }
 
 impl StreamChunk {
-    pub fn token(request_id: RequestId, token: u32) -> Self {
+    fn frame(id: RequestId, token: u32, text: Option<String>, is_final: bool) -> Self {
         Self {
-            request_id,
+            request_id: id,
             token,
-            text: None,
-            is_final: false,
+            text,
+            is_final,
             error: None,
+            prompt_tokens: None,
+            completion_tokens: None,
+            finish_reason: None,
         }
+    }
+
+    pub fn token(request_id: RequestId, token: u32) -> Self {
+        Self::frame(request_id, token, None, false)
     }
 
     pub fn token_with_text(request_id: RequestId, token: u32, text: String) -> Self {
-        Self {
-            request_id,
-            token,
-            text: Some(text),
-            is_final: false,
-            error: None,
-        }
+        Self::frame(request_id, token, Some(text), false)
     }
 
     pub fn final_token(request_id: RequestId, token: u32) -> Self {
-        Self {
-            request_id,
-            token,
-            text: None,
-            is_final: true,
-            error: None,
-        }
+        Self::frame(request_id, token, None, true)
     }
 
     /// Terminal frame for a normally-completed stream that carries no new token
@@ -205,33 +189,18 @@ impl StreamChunk {
     /// `is_final` with `error == None` marks a clean completion, distinct from
     /// the `error` terminal (B-24a).
     pub fn complete(request_id: RequestId) -> Self {
-        Self {
-            request_id,
-            token: 0,
-            text: None,
-            is_final: true,
-            error: None,
-        }
+        Self::frame(request_id, 0, None, true)
     }
 
     pub fn final_token_with_text(request_id: RequestId, token: u32, text: String) -> Self {
-        Self {
-            request_id,
-            token,
-            text: Some(text),
-            is_final: true,
-            error: None,
-        }
+        Self::frame(request_id, token, Some(text), true)
     }
 
     pub fn error(request_id: RequestId, error: String) -> Self {
-        Self {
-            request_id,
-            token: 0,
-            text: None,
-            is_final: true,
-            error: Some(error),
-        }
+        let mut chunk = Self::frame(request_id, 0, None, true);
+        chunk.error = Some(error);
+        chunk.finish_reason = Some(WireFinishReason::Error);
+        chunk
     }
 }
 
@@ -359,6 +328,10 @@ pub enum IpcMessage {
     TypedInferenceRequest(super::protocol_typed::TypedInferenceRequest),
     #[serde(rename = "typed_inference_response")]
     TypedInferenceResponse(super::protocol_typed::TypedInferenceResponse),
+    #[serde(rename = "structured_inference_request")]
+    StructuredInferenceRequest(super::protocol_structured::StructuredInferenceRequest),
+    #[serde(rename = "structured_inference_response")]
+    StructuredInferenceResponse(super::protocol_structured::StructuredInferenceResponse),
     #[serde(rename = "model_release_wait_request")]
     ModelReleaseWaitRequest(super::protocol_release_types::ModelReleaseWaitRequest),
     #[serde(rename = "model_release_wait_response")]
@@ -367,6 +340,22 @@ pub enum IpcMessage {
     CapabilitiesRequest,
     #[serde(rename = "capabilities_response")]
     CapabilitiesResponse(super::protocol_capability_types::CapabilitiesResponse),
+    #[serde(rename = "model_switch_request")]
+    ModelSwitchRequest(super::protocol_switch_types::ModelSwitchRequest),
+    #[serde(rename = "model_switch_response")]
+    ModelSwitchResponse(super::protocol_switch_types::ModelSwitchStatusResponse),
+    #[serde(rename = "model_switch_status_request")]
+    ModelSwitchStatusRequest(super::protocol_switch_types::ModelSwitchStatusRequest),
+    #[serde(rename = "model_switch_status_response")]
+    ModelSwitchStatusResponse(super::protocol_switch_types::ModelSwitchStatusResponse),
+    #[serde(rename = "selection_trace_request")]
+    SelectionTraceRequest(super::protocol_selection_types::SelectionTraceRequest),
+    #[serde(rename = "selection_trace_response")]
+    SelectionTraceResponse(super::protocol_selection_types::SelectionTraceResponse),
+    #[serde(rename = "adaptive_status_request")]
+    AdaptiveStatusRequest,
+    #[serde(rename = "adaptive_status_response")]
+    AdaptiveStatusResponse(super::protocol_adaptive_types::AdaptiveStatusResponse),
     #[serde(rename = "error")]
     Error { code: u32, message: String },
 }

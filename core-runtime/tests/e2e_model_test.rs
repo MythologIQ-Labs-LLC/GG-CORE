@@ -26,6 +26,8 @@ mod tests {
             n_ctx: 512,
             n_threads: 4,
             n_gpu_layers: 0,
+            n_contexts: 1,
+            ..Default::default()
         };
         GgufGenerator::load("qwen-0.5b".to_string(), model_path, &config).ok()
     }
@@ -80,7 +82,7 @@ mod tests {
                     // No sanitizer here: this test exercises the raw token path.
                     let r = gen.generate_stream(prompt, &inf_config, &sender, None, None);
                     let terminal = match &r {
-                        Ok(()) => StreamTerminal::Complete,
+                        Ok(usage) => StreamTerminal::Complete(usage.clone()),
                         Err(e) => StreamTerminal::Error(e.to_string()),
                     };
                     let _ = tokio::runtime::Handle::current().block_on(sender.end(terminal));
@@ -111,7 +113,7 @@ mod tests {
         println!("Streamed {} tokens", tokens);
 
         match result {
-            Ok(()) => {
+            Ok(_usage) => {
                 assert!(tokens > 0, "Should have streamed at least 1 token");
                 println!("=== STREAMING SUCCESS ===");
             }

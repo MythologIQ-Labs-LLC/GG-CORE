@@ -28,7 +28,7 @@ These are distinct plans, not interchangeable claims. Hybrid placement does not 
 
 - [Backend capability contract](../integration/V1_BACKEND_CAPABILITY_CONTRACT.md) and [model selection policy](../../core-runtime/src/models/model_selection_policy.rs): advisory, quality-floor-first selection and local configured resource headroom; not an execution authorization.
 - [Backend dispatch](../../core-runtime/src/models/backend_dispatch.rs) and [GGUF loader](../../core-runtime/src/engine/gguf/backend.rs): manifest-driven dispatch and a native GPU-layer configuration seam. The production dispatch at the reviewed baseline uses the default GPU-layer setting; #224 is separate active work.
-- [Working memory estimator](../../core-runtime/src/engine/gguf/working_memory.rs): conservative FP16 KV and compute-buffer accounting; MoE and recurrent/hybrid architecture shapes are explicitly unsupported. Retain fail-closed admission until architecture-specific bounds are validated.
+- [Working memory estimator](../../core-runtime/src/engine/gguf/working_memory.rs): conservative FP16 KV and compute-buffer accounting; MoE and recurrent/hybrid architecture shapes are explicitly unsupported there. Two unqualified exceptions sit in the [MoE bound](../../core-runtime/src/engine/gguf/offload_moe.rs): scalar-metadata MoE models with experts in host memory, and `qwen4exp` with experts on either side. Retain fail-closed admission for every other architecture until its own bound is validated.
 - Existing scheduler, model lifecycle, cancellation, secure inference façade and local IPC remain the only execution and authority boundaries. Library-only MoE or GPU modules must not be promoted by documentation.
 
 ## How

@@ -171,3 +171,20 @@ fn estimate_covers_measured_need_at_2k_4k_8k_contexts() {
         assert!((e8 - e4) as f64 >= a.kv_bytes as f64, "{}", a.name);
     }
 }
+
+#[test]
+fn zero_context_or_microbatch_is_unadmittable() {
+    for a in anchors() {
+        let valid = ContextShape::new(4096);
+        assert_ne!(working_memory_estimate(&a.dims, &valid), UNADMITTABLE);
+        for shape in [
+            ContextShape::new(0),
+            ContextShape {
+                n_ubatch: 0,
+                ..valid
+            },
+        ] {
+            assert_eq!(working_memory_estimate(&a.dims, &shape), UNADMITTABLE);
+        }
+    }
+}

@@ -16,8 +16,14 @@ pub mod filter;
 pub mod flash_attn;
 pub mod gguf;
 pub mod gpu;
+pub(crate) mod gpu_admission;
 pub mod gpu_allocator;
+#[cfg(feature = "cuda")]
+pub mod gpu_allocator_cuda;
+pub(crate) mod gpu_ledger;
 pub mod gpu_manager;
+#[cfg_attr(not(feature = "gguf"), allow(dead_code))]
+pub(crate) mod gpu_physical;
 pub mod gpu_pool;
 pub mod inference;
 pub mod inference_types;
@@ -37,8 +43,10 @@ pub mod output;
 pub mod prefill;
 pub mod request_control;
 pub mod simd_tokenizer;
+mod stream_usage;
 mod streaming;
 mod streaming_bound;
+pub mod structured;
 mod tokenizer;
 
 // --- Advanced modules (requires `advanced` feature, provided by TierSynergy) ---
@@ -74,14 +82,16 @@ pub use degraded_mode::{
 pub use error::InferenceError;
 pub use filter::{FilterConfig, OutputFilter};
 pub use flash_attn::{FlashAttn, FlashAttnConfig};
+pub(crate) use inference::AdmissionFence;
 pub use inference::{InferenceEngine, InferenceParams, InferenceResult};
+pub use input::{validate_batch_len, MAX_BATCH_SIZE, MAX_INPUT_TOKENS, MAX_TEXT_BYTES};
 pub use input::{ChatMessage, ChatRole, InferenceInput};
-pub use input::{MAX_BATCH_SIZE, MAX_INPUT_TOKENS, MAX_TEXT_BYTES};
 pub use output::{ClassificationResult, EmbeddingResult, EntityResult};
 pub use output::{FinishReason, GenerationResult, InferenceOutput};
 pub use prefill::{PrefillConfig, PrefillExecutor, PrefillResult};
-pub use request_control::StopControl;
+pub use request_control::{ReuseScope, StopControl};
 pub use simd_tokenizer::SimdTokenizer;
+pub use stream_usage::StreamUsage;
 pub use streaming::STREAM_STALLED;
 pub use streaming::{StreamItem, StreamSendError, StreamTerminal, TokenStream, TokenStreamSender};
 pub use streaming_bound::{StreamBound, DEFAULT_STREAM_STALL, MIN_STREAM_STALL};
@@ -92,11 +102,11 @@ pub use tokenizer::{TokenizerError, TokenizerWrapper};
 pub use gguf::LlamaBackendInner;
 pub use gguf::{GgufConfig, GgufGenerator};
 pub use gpu::{DevicePlacement, GpuBackend, GpuConfig, GpuDevice, GpuError, GpuMemory};
-#[cfg(feature = "cuda")]
-pub use gpu_allocator::CudaGpuAllocator;
-#[cfg(feature = "metal")]
+#[cfg(all(feature = "metal", target_os = "macos"))]
 pub use gpu_allocator::MetalGpuAllocator;
 pub use gpu_allocator::{GpuAllocation, GpuAllocator, MockGpuAllocator};
+#[cfg(feature = "cuda")]
+pub use gpu_allocator_cuda::CudaGpuAllocator;
 pub use gpu_manager::GpuManager;
 pub use gpu_pool::GpuMemoryPool;
 pub use model::Model;
@@ -140,9 +150,7 @@ pub use multi_gpu_tensor::TensorParallelExecutor;
 
 // CUDA backend re-exports
 #[cfg(feature = "cuda")]
-pub use cuda::{
-    CudaBackend, CudaDeviceInfo, CudaError, CudaExecutionStream, CudaMemoryBuffer, FlashAttention,
-};
+pub use cuda::{CudaBackend, CudaDeviceInfo, CudaError, CudaExecutionStream, CudaMemoryBuffer};
 
 // Metal backend re-exports
 #[cfg(all(feature = "metal", target_os = "macos"))]

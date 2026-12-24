@@ -7,6 +7,7 @@ independently unauthenticated: RECORDED_PASS is not verified acceptance.
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 
@@ -21,9 +22,34 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def unique_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        require(key not in obj, "duplicate JSON key")
+        obj[key] = value
+    return obj
+
+
+def finite_float(value):
+    number = float(value)
+    require(math.isfinite(number), "non-finite JSON number")
+    return number
+
+
+def reject_constant(_value):
+    raise ValueError("non-JSON numeric constant")
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"),
+                      object_pairs_hook=unique_object, parse_float=finite_float,
+                      parse_constant=reject_constant)
+
+
 def validate_manifest(manifest):
     require(isinstance(manifest, dict), "manifest must be an object")
-    require(manifest.get("schema_version") == 1, "manifest schema_version must be 1")
+    require(type(manifest.get("schema_version")) is int and manifest["schema_version"] == 1,
+            "manifest schema_version must be integer 1")
     cases = manifest.get("cases")
     require(isinstance(cases, list) and cases, "nonempty cases required")
     seen = set()
@@ -36,7 +62,8 @@ def validate_manifest(manifest):
         require(row.get("interface") in ("embedded_rust", "ipc", "ffi", "python", "cli"),
                 "invalid interface: " + ident)
         require(row.get("tier") in ("source", "installed"), "invalid tier: " + ident)
-        require(row.get("platform") in PLATFORMS, "invalid platform: " + ident)
+        require(isinstance(row.get("platform"), str) and row["platform"] in PLATFORMS,
+                "invalid platform: " + ident)
         flags = row.get("features")
         require(isinstance(flags, list) and all(isinstance(f, str) and f for f in flags),
                 "invalid features: " + ident)
@@ -80,12 +107,20 @@ def report(manifest, submitted, source_sha):
                 "actual platform required: " + ident)
         require(declaration["platform"] in ("any", platform), "wrong platform: " + ident)
         require(item.get("features") == declaration["features"], "feature mismatch: " + ident)
+        for key in ("evidence_ref", "model_license_ref", "owner_decision_ref"):
+            value = item.get(key)
+            require(value is None or isinstance(value, str), "invalid reference: " + key)
         if state == "PASS":
+            if "required_cli_target" in declaration:
+                require(item.get("observed_target") == declaration["required_cli_target"],
+                        "wrong or missing CLI target: " + ident)
             require(isinstance(item.get("evidence_ref"), str) and item["evidence_ref"].strip(),
                     "PASS needs evidence_ref: " + ident)
-            if declaration["tier"] == "installed":
+            if (declaration["tier"] == "installed" or item.get("binary_path") is not None
+                    or item.get("binary_sha256") is not None):
                 file_hash(item.get("binary_path"), item.get("binary_sha256"), "binary")
-            if declaration["model_required"]:
+            if (declaration["model_required"] or item.get("model_path") is not None
+                    or item.get("model_sha256") is not None):
                 file_hash(item.get("model_path"), item.get("model_sha256"), "model")
                 if declaration["tier"] == "installed":
                     require(isinstance(item.get("model_license_ref"), str)
@@ -117,6 +152,10 @@ def report(manifest, submitted, source_sha):
             "owner_decision_ref": None if item is None else item.get("owner_decision_ref"),
             "evidence_ref": None if item is None else item.get("evidence_ref"),
         })
+        if "required_cli_target" in definition:
+            outcomes[-1]["required_cli_target"] = definition["required_cli_target"]
+            outcomes[-1]["observed_target"] = (
+                item["observed_target"] if status == "RECORDED_PASS" else None)
     return {
         "schema_version": 1,
         "source_sha": source_sha,
@@ -128,20 +167,55 @@ def report(manifest, submitted, source_sha):
     }
 
 
+def platform_matrix(manifest):
+    """Expand the bundled inventory for #112. Platform coverage alone cannot
+    attest OS version, architecture, accelerator, ABI or the #160 model cells.
+    """
+    supplied = validate_manifest(manifest)
+    baseline = read_json(Path(__file__).with_name("conformance_inventory.json"))
+    for ident, required in validate_manifest(baseline).items():
+        require(supplied.get(ident) == required, "missing or modified required case: " + ident)
+    rows = []
+    platforms = ("windows", "linux", "macos")
+    for case in supplied.values():
+        if case["platform"] != "any":
+            rows.append(dict(case))
+            continue
+        for platform in platforms:
+            rows.append(dict(case, id=case["id"] + "_" + platform, platform=platform))
+    for platform in platforms:
+        for interface in ("embedded_rust", "ipc"):
+            rows.append(dict(id=interface + "_external_installed_" + platform,
+                             platform=platform, interface=interface, tier="installed",
+                             features=[], model_required=False))
+    # Rust std::env::consts::ARCH spells Apple arm64 as aarch64.
+    for row in rows:
+        if row["interface"] == "cli" and row["tier"] == "installed":
+            arch = "aarch64" if row["platform"] == "macos" else "x86_64"
+            row["required_cli_target"] = row["platform"] + "-" + arch
+    expanded = dict(manifest, cases=rows)
+    validate_manifest(expanded)
+    return expanded
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, default=Path(__file__).with_name("conformance_inventory.json"))
+    parser.add_argument("--platform-matrix", action="store_true",
+                        help="expand generic cases by OS and require installed Rust and IPC cases")
     parser.add_argument("--evidence", type=Path, help="JSON list of caller-provided evidence assertions")
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--fail-on-incomplete", action="store_true")
     args = parser.parse_args(argv)
     try:
-        manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
-        evidence = json.loads(args.evidence.read_text(encoding="utf-8")) if args.evidence else []
+        manifest = read_json(args.manifest)
+        if args.platform_matrix:
+            manifest = platform_matrix(manifest)
+        evidence = read_json(args.evidence) if args.evidence else []
         output = report(manifest, evidence, args.source_sha)
-    except (ValueError, OSError, json.JSONDecodeError) as exc:
+    except (ValueError, OSError, RecursionError) as exc:
         parser.error(str(exc))
-    print(json.dumps(output, indent=2, sort_keys=True))
+    print(json.dumps(output, indent=2, sort_keys=True, allow_nan=False))
     if args.fail_on_incomplete and output["counts"]["RECORDED_PASS"] != len(output["cases"]):
         return 1
     return 0

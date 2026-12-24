@@ -6,7 +6,7 @@ const RBAC: &str = include_str!("../../k8s/helm/gg-core/templates/rbac.yaml");
 const GRAFANA: &str = include_str!("../../k8s/helm/gg-core/templates/grafana-dashboard.yaml");
 const PROMETHEUS: &str = include_str!("../../k8s/helm/gg-core/templates/prometheus-rules.yaml");
 const CANARY: &str = include_str!("../../k8s/helm/gg-core/templates/canary-deployment.yaml");
-const BLUEGREEN: &str = include_str!("../../k8s/helm/gg-core/templates/bluegreen-service.yaml");
+const BLUEGREEN: &str = include_str!("../../k8s/helm/gg-core/templates/bluegreen-deployment.yaml");
 
 #[test]
 fn unqualified_monitoring_is_disabled_by_default() {
@@ -28,9 +28,31 @@ fn unqualified_monitoring_is_disabled_by_default() {
         .split_once("serviceMonitor:")
         .expect("service monitor")
         .0;
-    assert!(grafana.contains("enabled: false"));
-    assert!(prometheus.contains("enabled: false"));
-    assert!(monitor.contains("serviceMonitor:\n    enabled: false"));
+    let dashboard = grafana
+        .split_once("    dashboard:\n")
+        .expect("dashboard block")
+        .1;
+    let rules = prometheus
+        .split_once("    rules:\n")
+        .expect("rules block")
+        .1;
+    let service = monitor
+        .split_once("  serviceMonitor:\n")
+        .expect("service monitor block")
+        .1;
+    for (name, block, indent) in [
+        ("dashboard", dashboard, "      "),
+        ("rules", rules, "      "),
+        ("serviceMonitor", service, "    "),
+    ] {
+        let prefix = format!("{indent}enabled:");
+        let expected = format!("{indent}enabled: false");
+        let mut flags = block
+            .lines()
+            .filter(|line| line.starts_with(prefix.as_str()));
+        assert_eq!(flags.next(), Some(expected.as_str()), "{name}: enabled");
+        assert!(flags.next().is_none(), "{name}: duplicate enabled");
+    }
 }
 
 #[test]

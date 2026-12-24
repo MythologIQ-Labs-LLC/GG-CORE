@@ -225,3 +225,27 @@ async fn worker_wakes_for_typed_work() {
         "wait_and_dequeue returns None so the loop services the typed lane"
     );
 }
+
+#[tokio::test]
+async fn classification_collision_is_refused_through_the_actual_queue() {
+    let output = InferenceOutput::Classification(ClassificationResult {
+        label: "first@example.com".into(),
+        confidence: 0.8,
+        all_labels: vec![
+            ("first@example.com".into(), 0.8),
+            ("second@example.com".into(), 0.2),
+        ],
+    });
+    let (engine, calls) = setup(InferenceCapability::TextClassification, output).await;
+    let result = run(
+        &engine,
+        text("hello"),
+        InferenceCapability::TextClassification,
+        false,
+    )
+    .await;
+    let error = result.expect_err("redaction must not produce duplicate success labels");
+    assert!(error.contains("classification labels violate the typed contract"));
+    assert!(!error.contains("example.com"));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}

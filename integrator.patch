@@ -1,0 +1,193 @@
+# integrator.patch -- build/inference-opt (prefix KV reuse, q8_0 KV, operator speculation)
+#
+# Apply from the repository root:   git apply --check integrator.patch && git apply integrator.patch
+# Text before the first "diff --git" line is ignored by git apply.
+#
+# These edits are outside the build/inference-opt file lane, so they are
+# delivered here instead of committed. Without them every new capability
+# stays inert (defaults unchanged): the engine-side code compiles and is
+# tested, but the daemon never selects it.
+#
+# 1. engine/gguf/offload.rs: build the context shape with
+#    working_memory::shape_for_config(model, config), so GgufConfig::kv_type
+#    reaches the llama context params AND the admission estimate, and
+#    GgufConfig::prefix_cache reaches the shape (prefix-reuse real tests
+#    depend on this).
+# 2. models/backend_dispatch.rs: thread GG_CORE_KV_TYPE / GG_CORE_PREFIX_CACHE
+#    from GgufEnvConfig into the loader's GgufConfig (like flash_attn).
+# 3. models/backend_dispatch_config_tests.rs, tests/gguf_cuda_qual/common.rs:
+#    struct literals gain the new fields (GgufEnvConfig: kv_type,
+#    prefix_cache, speculative; GgufConfig: ..Default::default()).
+# 4. engine/inference.rs run_controlled (the scheduler worker's unary path):
+#    enter InferenceEngine::try_speculative_controlled after admit +
+#    check_context; a miss (None) runs the plain path; a stop wins.
+# 5. lib.rs + runtime_facade.rs: Runtime::new builds the engine through
+#    init_engine, which applies GG_CORE_SPECULATIVE via
+#    configure_operator_speculation (advanced builds only).
+#
+# NOT in this patch (needs a design decision outside the lane):
+# 6. Prefix-reuse scope wiring. No caller identity reaches the backend
+#    today: QueuedRequest carries no session/caller field. To enable reuse
+#    on the daemon path, (a) carry an opaque 32-byte scope from the
+#    authenticated IPC session into QueuedRequest (derive it as a keyed hash
+#    of the session id, never the raw token; one scope per authenticated
+#    session or per operator-defined tenant), (b) pass it to
+#    InferenceEngine::run_controlled / run_stream_sync, and (c) for a GGUF
+#    target call GgufGenerator::generate_scoped / generate_stream_scoped
+#    (via Model::as_any downcast) instead of Model::infer_cancellable /
+#    generate_stream. A None scope is exactly today's path. Until then
+#    GG_CORE_PREFIX_CACHE=on has no effect on the daemon.
+# 7. Streaming speculation: run_stream_sync is not speculated (unary only).
+#
+diff --git a/core-runtime/src/engine/gguf/offload.rs b/core-runtime/src/engine/gguf/offload.rs
+index c31f492..2313f00 100644
+--- a/core-runtime/src/engine/gguf/offload.rs
++++ b/core-runtime/src/engine/gguf/offload.rs
+@@ -18,7 +18,7 @@ use crate::engine::gpu_admission;
+ use crate::engine::gpu_admission::GPU_ALLOCATION_GATE;
+ use crate::engine::InferenceError;
+ 
+-use super::working_memory::{shape_for, ContextShape};
++use super::working_memory::{shape_for_config, ContextShape};
+ use super::GgufConfig;
+ 
+ #[path = "offload_devices.rs"]
+@@ -73,10 +73,10 @@ pub(super) fn load_weights(
+     let params = devices::model_params(backend, config.n_gpu_layers)?;
+     let model = LlamaModel::load_from_file(backend, path, &params)
+         .map_err(|e| InferenceError::ModelError(format!("load: {e}")))?;
+-    let (mut shape, bytes) = shape_for(&model, config.n_ctx);
+-    shape.gpu_offload = config.n_gpu_layers > 0;
+-    // The estimate keeps the non-flash score bound whatever the policy.
+-    shape.flash_attn = config.flash_attn;
++    // One shape for params and estimate: n_ctx, GPU offload, flash policy
++    // (the estimate keeps the non-flash score bound whatever the policy),
++    // KV cache type and the prefix-reuse policy.
++    let (shape, bytes) = shape_for_config(&model, config);
+     if shape.gpu_offload {
+         check_context_memory(bytes)?;
+     }
+diff --git a/core-runtime/src/models/backend_dispatch.rs b/core-runtime/src/models/backend_dispatch.rs
+index 538eafc..9f4fa86 100644
+--- a/core-runtime/src/models/backend_dispatch.rs
++++ b/core-runtime/src/models/backend_dispatch.rs
+@@ -145,6 +145,8 @@ fn gguf_load_config(env: &crate::config::GgufEnvConfig, workers: usize) -> GgufC
+         n_threads: crate::engine::gguf::threads::per_context_for_host(env.n_threads, workers),
+         n_gpu_layers: env.n_gpu_layers,
+         flash_attn: env.flash_attn,
++        kv_type: env.kv_type,
++        prefix_cache: env.prefix_cache,
+         ..GgufConfig::default()
+     }
+ }
+diff --git a/core-runtime/src/models/backend_dispatch_config_tests.rs b/core-runtime/src/models/backend_dispatch_config_tests.rs
+index a067480..6668068 100644
+--- a/core-runtime/src/models/backend_dispatch_config_tests.rs
++++ b/core-runtime/src/models/backend_dispatch_config_tests.rs
+@@ -15,6 +15,9 @@ fn configured_context_and_threads_reach_the_model_loader() {
+         n_threads: 6,
+         n_gpu_layers: 3,
+         flash_attn: crate::engine::gguf::FlashAttentionPolicy::Enabled,
++        kv_type: crate::engine::gguf::KvCacheKind::Q8_0,
++        prefix_cache: true,
++        speculative: crate::engine::gguf::SpeculativeMode::Off,
+     };
+     let load = gguf_load_config(&runtime, 4);
+     assert_eq!(load.n_ctx, 8192);
+@@ -24,6 +27,8 @@ fn configured_context_and_threads_reach_the_model_loader() {
+         load.flash_attn, runtime.flash_attn,
+         "flash policy reaches the loader"
+     );
++    assert_eq!(load.kv_type, runtime.kv_type, "KV type reaches the loader");
++    assert!(load.prefix_cache, "prefix-reuse policy reaches the loader");
+ }
+ 
+ #[test]
+diff --git a/core-runtime/tests/gguf_cuda_qual/common.rs b/core-runtime/tests/gguf_cuda_qual/common.rs
+index c5c4a6d..8be0868 100644
+--- a/core-runtime/tests/gguf_cuda_qual/common.rs
++++ b/core-runtime/tests/gguf_cuda_qual/common.rs
+@@ -99,6 +99,7 @@ pub fn load_with_flash(
+         n_gpu_layers,
+         n_contexts: 1,
+         flash_attn,
++        ..Default::default()
+     };
+     GgufGenerator::load("qwen".into(), path, &config).map_err(|e| e.to_string())
+ }
+diff --git a/core-runtime/src/engine/inference.rs b/core-runtime/src/engine/inference.rs
+index 937fc34..a393671 100644
+--- a/core-runtime/src/engine/inference.rs
++++ b/core-runtime/src/engine/inference.rs
+@@ -181,6 +181,18 @@ impl InferenceEngine {
+         }
+         let model = self.admit(model_id, Some(control)).await?;
+         self.check_context(prompt)?;
++        // Operator speculation (GG_CORE_SPECULATIVE, off by default); any
++        // miss runs the plain path. A stop always wins over its result.
++        #[cfg(all(feature = "gguf", feature = "advanced"))]
++        if let Some(r) = self
++            .try_speculative_controlled(model_id, &model, prompt, params, control)
++            .await
++        {
++            return match control.stop_error() {
++                Some(stopped) => Err(stopped),
++                None => r,
++            };
++        }
+         Self::infer_controlled(&model, prompt, params, max_memory_bytes, control).await
+     }
+ 
+diff --git a/core-runtime/src/lib.rs b/core-runtime/src/lib.rs
+index 9a67e34..6422ed6 100644
+--- a/core-runtime/src/lib.rs
++++ b/core-runtime/src/lib.rs
+@@ -163,7 +163,7 @@ impl Runtime {
+         let (memory_pool, gpu_memory, context_cache) = Self::init_memory(&config);
+         let model_loader = Arc::new(ModelLoader::new(config.base_path.clone()));
+         let model_registry = Arc::new(ModelRegistry::new());
+-        let inference_engine = Arc::new(InferenceEngine::new(config.max_context_length));
++        let inference_engine = Arc::new(Self::init_engine(&config));
+         let (request_queue, batch_processor, resource_limits, output_cache) =
+             Self::init_scheduler(&config);
+         // Loads share the worker's limits: resident weights + per-request
+diff --git a/core-runtime/src/runtime_facade.rs b/core-runtime/src/runtime_facade.rs
+index 2605d06..fb189e0 100644
+--- a/core-runtime/src/runtime_facade.rs
++++ b/core-runtime/src/runtime_facade.rs
+@@ -127,6 +127,35 @@ impl Runtime {
+         Ok(stream)
+     }
+ 
++    /// The inference engine with operator speculation applied
++    /// (`GG_CORE_SPECULATIVE`, off by default). The daemon's resolver
++    /// already refused invalid GGUF settings at startup (`config::try_load`);
++    /// a value unreadable here leaves speculation off and is logged.
++    pub(crate) fn init_engine(config: &RuntimeConfig) -> crate::engine::InferenceEngine {
++        #[allow(unused_mut)]
++        let mut engine = crate::engine::InferenceEngine::new(config.max_context_length);
++        #[cfg(feature = "advanced")]
++        match crate::config::load_gguf_config() {
++            Ok(gguf) => {
++                if let Err(error) = engine.configure_operator_speculation(&gguf.speculative) {
++                    tracing::error!(
++                        target: "gg_core::speculative",
++                        %error,
++                        "operator speculation not applied"
++                    );
++                }
++            }
++            Err(error) => {
++                tracing::warn!(
++                    target: "gg_core::speculative",
++                    %error,
++                    "GGUF settings unreadable; speculation off"
++                );
++            }
++        }
++        engine
++    }
++
+     pub(crate) fn init_memory(config: &RuntimeConfig) -> (MemoryPool, GpuMemory, ContextCache) {
+         (
+             MemoryPool::new(config.memory_pool.clone()),

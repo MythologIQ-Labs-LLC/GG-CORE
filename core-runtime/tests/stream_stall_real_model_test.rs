@@ -31,6 +31,8 @@ mod tests {
             n_ctx: 1024,
             n_threads: 4,
             n_gpu_layers: 0,
+            n_contexts: 1,
+            ..Default::default()
         };
         GgufGenerator::load("qwen-0.5b".into(), path, &config).ok()
     }
@@ -74,7 +76,7 @@ mod tests {
         let frames = rest + 1;
         eprintln!("frames delivered before the stall: {frames}; terminal: {terminal:?}");
         assert!(
-            !matches!(terminal, Some(StreamTerminal::Complete)),
+            !matches!(terminal, Some(StreamTerminal::Complete(_))),
             "a stalled stream resumed and reported Complete"
         );
         assert!(frames <= 40, "only the buffered frames may be delivered");

@@ -1,0 +1,5 @@
+# AUDIT REPORT: typed custody errors (#50)
+
+Manual six-pass L3 blueprint gate, not independent review. Target dec9a1beffffac463db11a6d3a1b4e9fa6f4ed64. Verdict PASS for scoped implementation.
+
+Security: preserve precheck, flags, positive disk and reparse checks, handle metadata; no fallbacks. Error translation only, all refusals remain errors. Ghost: existing mapped API and integrity callers remain reachable. Razor: single internal IO function and thin adapter, no additional module complexity; existing functions and files bounded. Dependencies: std only, existing libc/windows-sys. Orphan: typed entrypoint used by public mapped loader and existing integrity wrapper. Macro: no protocol, backend dispatch, memory admission or authority changes. Preserve diagnostic substrings; OS error classification is distinct from raw errno preservation. Existing hash/backend security checks must be compiled and rerun. No byte-attestation or mutable-mmap protection claim. Independent exact-head review and native Linux/Windows controls pending.

@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::engine::{StreamTerminal, TokenStream};
+use crate::engine::{StreamTerminal, StreamUsage, TokenStream};
 
 const STALL: Duration = Duration::from_millis(150);
 const GENEROUS: Duration = Duration::from_secs(2);
@@ -21,9 +21,12 @@ async fn end_on_a_full_channel_returns_within_stall() {
     let (tx, _rx) = TokenStream::new(1, bound(STALL));
     tx.token(1).await.expect("first slot");
     let start = Instant::now();
-    let result = tokio::time::timeout(GENEROUS, tx.end(StreamTerminal::Complete))
-        .await
-        .expect("bounded end must not hang");
+    let result = tokio::time::timeout(
+        GENEROUS,
+        tx.end(StreamTerminal::Complete(StreamUsage::default())),
+    )
+    .await
+    .expect("bounded end must not hang");
     assert_eq!(result, Err(StreamSendError::Stalled));
     assert!(start.elapsed() < GENEROUS);
 }
@@ -45,7 +48,10 @@ async fn a_stall_closes_the_sender_for_good() {
 async fn a_stalled_stream_never_reads_as_complete() {
     let (tx, rx) = TokenStream::new(1, bound(STALL));
     tx.token(1).await.expect("first slot");
-    assert!(tx.end(StreamTerminal::Complete).await.is_err());
+    assert!(tx
+        .end(StreamTerminal::Complete(StreamUsage::default()))
+        .await
+        .is_err());
     drop(tx);
     let (_tokens, terminal) = rx.collect().await;
     assert!(matches!(terminal, StreamTerminal::Error(_)));

@@ -28,21 +28,25 @@ pub(crate) const SOCKET_MODE: u32 = 0o600;
 
 /// Identity of one bound filesystem socket, for conservative cleanup.
 #[cfg(unix)]
-type SocketIdentity = (u64, u64);
+pub(super) type SocketIdentity = (u64, u64);
+
+/// Relative sockets use the current directory as their parent.
+#[cfg(unix)]
+pub(super) fn socket_parent(path: &str) -> &std::path::Path {
+    std::path::Path::new(path)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."))
+}
 
 /// Reject an untrusted socket-parent pathname before binding. The inode
 /// checks on cleanup cannot prevent another principal replacing our socket
 /// in a group/world-writable directory or swapping a symlinked parent.
-/// Relative sockets use the current directory as their parent.
 #[cfg(unix)]
-fn validate_socket_parent(path: &str) -> std::io::Result<()> {
+pub(super) fn validate_socket_parent(path: &str) -> std::io::Result<()> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-    let parent = std::path::Path::new(path)
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| std::path::Path::new("."));
-    let metadata = std::fs::symlink_metadata(parent)?;
+    let metadata = std::fs::symlink_metadata(socket_parent(path))?;
     // A root daemon can bind inside an attacker-owned 0700 directory.
     // Permission bits alone therefore cannot establish ownership of the path.
     // Only a directory owned by our effective uid can host our socket.
@@ -68,7 +72,8 @@ fn trusted_socket_parent(mode: u32, owner_uid: u32, effective_uid: u32) -> bool 
 
 /// Bind without deleting an occupied path. The prior unconditional unlink
 /// could erase an ordinary file or disconnect another daemon's live listener.
-/// A crash-stale socket requires explicit operator inspection and removal.
+/// `stale_socket.rs` removes a provably dead socket earlier, before the sandbox;
+/// whatever is still here at `bind` is refused.
 #[cfg(unix)]
 fn bind_owned_socket(path: &str) -> std::io::Result<(tokio::net::UnixListener, SocketIdentity)> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
@@ -96,7 +101,7 @@ fn bind_owned_socket(path: &str) -> std::io::Result<(tokio::net::UnixListener, S
 /// parent directory must remain under the operator's control. Startup
 /// refuses writable or symlinked immediate parent paths.
 #[cfg(unix)]
-fn remove_owned_socket(path: &str, identity: SocketIdentity) -> std::io::Result<()> {
+pub(super) fn remove_owned_socket(path: &str, identity: SocketIdentity) -> std::io::Result<()> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
 
     match std::fs::symlink_metadata(path) {

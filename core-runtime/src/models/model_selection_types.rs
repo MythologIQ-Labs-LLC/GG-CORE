@@ -33,7 +33,7 @@ pub struct ModelOffer<'a> {
 /// Host-selected degraded model planning preference. No preference changes
 /// required quality, task, custody, model pin or execution authority.
 /// This is advisory ordering, not a promise of model readiness or admission.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum DegradedModelPreference {
@@ -138,8 +138,22 @@ pub enum ModelAction<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct CandidateAssessment<'a> {
     pub model_id: &'a str,
+    /// The offer's custody fact, reported whatever the refusal precedence.
+    pub custody_verified: bool,
     pub refusal: Option<CandidateRefusal>,
     pub estimated_total_ms: Option<u64>,
+}
+
+impl<'a> CandidateAssessment<'a> {
+    /// The assessment of `offer` from its planner verdict (cost or refusal).
+    pub(crate) fn of(offer: &ModelOffer<'a>, verdict: Result<u64, CandidateRefusal>) -> Self {
+        Self {
+            model_id: offer.model_id,
+            custody_verified: offer.custody_verified,
+            refusal: verdict.err(),
+            estimated_total_ms: verdict.ok(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]

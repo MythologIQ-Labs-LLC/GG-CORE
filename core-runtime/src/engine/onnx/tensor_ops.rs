@@ -55,6 +55,27 @@ pub(super) fn select_hidden_state(
         })
 }
 
+/// The embedding width the graph declares on the output the embedder pools
+/// (`last_hidden_state`, else the only output; as [`select_hidden_state`]):
+/// its static last dimension, when positive. `None` when undeclared or
+/// symbolic, so the caller keeps its default.
+pub(super) fn declared_embedding_dim(model: &candle_onnx::onnx::ModelProto) -> Option<usize> {
+    use candle_onnx::onnx::tensor_shape_proto::dimension::Value as Dim;
+    use candle_onnx::onnx::type_proto::Value;
+    let outputs = &model.graph.as_ref()?.output;
+    let output = outputs
+        .iter()
+        .find(|o| o.name == "last_hidden_state")
+        .or_else(|| outputs.first().filter(|_| outputs.len() == 1))?;
+    let Value::TensorType(tensor) = output.r#type.as_ref()?.value.as_ref()? else {
+        return None;
+    };
+    match tensor.shape.as_ref()?.dim.last()?.value.as_ref()? {
+        Dim::DimValue(width) if *width > 0 => usize::try_from(*width).ok(),
+        _ => None,
+    }
+}
+
 /// Mean-pool hidden states over the attention mask.
 ///
 /// `hidden` is `[1, seq, dim]`, `attention_mask` is `[1, seq]`; masked

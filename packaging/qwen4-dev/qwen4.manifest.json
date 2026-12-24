@@ -1,0 +1,19 @@
+{
+    "model_id":  "qwen4",
+    "name":  "Qwen4-35B-A3B GSQ-RCO IQ3_XXS (split, n-gram Q8_0)",
+    "version":  "38e9fe2",
+    "capabilities":  [
+                         "text_generation"
+                     ],
+    "sha256":  "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033",
+    "size_bytes":  15537914144,
+    "architecture":  "gguf",
+    "license":  "Apache-2.0",
+    "shards":  [
+                   {
+                       "file":  "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf",
+                       "sha256":  "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e",
+                       "size_bytes":  21760487616
+                   }
+               ]
+}

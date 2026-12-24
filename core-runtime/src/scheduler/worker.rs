@@ -10,7 +10,7 @@ use tokio::task::JoinHandle;
 use super::queue::{QueuedRequest, RequestQueue};
 use crate::engine::inference::{InferenceError, InferenceResult};
 use crate::engine::InferenceEngine;
-use crate::memory::ResourceLimits;
+use crate::memory::{ResourceGuard, ResourceLimits};
 use crate::models::lifecycle::ModelLifecycle;
 use crate::models::registry::ModelRegistry;
 use crate::security::SecurityPipeline;
@@ -70,7 +70,7 @@ pub(super) async fn execute_request(
         return;
     }
 
-    let _guard = match acquire_guard(engine, resource_limits, &model_id).await {
+    let guard = match acquire_guard(engine, resource_limits, &model_id).await {
         Ok(g) => g,
         Err(msg) => {
             telemetry::record_admission_rejection(&model_id, &msg);
@@ -80,7 +80,7 @@ pub(super) async fn execute_request(
     };
     let start = std::time::Instant::now();
     let max_memory = resource_limits.map(ResourceLimits::max_memory_per_call);
-    let result = run_blocking(engine, &request, control.clone(), max_memory).await;
+    let result = run_blocking(engine, &request, control.clone(), max_memory, guard).await;
     let latency_ms = start.elapsed().as_millis() as u64;
     trace_stop_release(&result, &control, request.id, latency_ms);
 
@@ -95,7 +95,7 @@ pub(super) async fn execute_request(
 /// backend kept computing after the caller was answered. Both stop conditions
 /// are reported because the handler raises the cancel flag for a deadline
 /// too. Covers the non-streaming path only; no prompt or caller data.
-fn trace_stop_release(
+pub(super) fn trace_stop_release(
     result: &InferResult,
     control: &crate::engine::StopControl,
     queue_id: u64,
@@ -170,17 +170,20 @@ async fn run_blocking(
     request: &QueuedRequest,
     control: crate::engine::StopControl,
     max_memory: Option<usize>,
+    guard: Option<ResourceGuard>,
 ) -> InferResult {
     let engine = Arc::clone(engine);
     let model_id = request.model_id.clone();
     let prompt = request.prompt.clone();
-    let params = request.params.clone();
-    let handle = tokio::runtime::Handle::current();
+    let (params, scope) = (request.params.clone(), request.reuse_scope);
     let span = stop_scope(request.id, false);
-    tokio::task::spawn_blocking(move || {
+    run_blocking_admitted(None, move || {
         let _entered = span.enter();
-        let run = engine.run_controlled(&model_id, &prompt, &params, &control, max_memory);
-        handle.block_on(tracing::Instrument::instrument(run, span.clone()))
+        // The closure owns the guard even if the awaiting worker is aborted.
+        let mut guard = guard;
+        let budget = (max_memory, guard.as_mut());
+        let run = engine.run_scoped_admitted(&model_id, &prompt, &params, &control, budget, scope);
+        block_on_native(tracing::Instrument::instrument(run, span.clone()))
     })
     .await
     .unwrap_or_else(|e| {
@@ -190,7 +193,7 @@ async fn run_blocking(
     })
 }
 
-async fn record_result(
+pub(super) async fn record_result(
     result: &InferResult,
     model_id: &str,
     latency_ms: u64,
@@ -218,7 +221,7 @@ fn send_response(request: QueuedRequest, result: Result<InferenceResult, String>
 
 #[path = "worker_admission.rs"]
 mod admission;
-pub(super) use admission::acquire_guard;
+pub(super) use admission::{acquire_guard, block_on_native, run_blocking_admitted};
 
 #[cfg(test)]
 #[path = "worker_tests.rs"]
@@ -239,3 +242,7 @@ mod stop_tests;
 #[cfg(test)]
 #[path = "worker_hol_tests.rs"]
 mod hol_tests;
+
+#[cfg(test)]
+#[path = "worker_admission_abort_tests.rs"]
+mod abort_admission_tests;

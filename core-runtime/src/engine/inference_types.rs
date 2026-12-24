@@ -4,7 +4,7 @@
 
 use thiserror::Error;
 
-use crate::engine::InferenceConfig;
+use crate::engine::{FinishReason, GenerationResult, InferenceConfig};
 
 #[derive(Error, Debug)]
 pub enum InferenceError {
@@ -69,6 +69,12 @@ impl Default for InferenceParams {
 }
 
 impl InferenceParams {
+    /// Maximum explicit timeout whose duration fits in a signed 64-bit
+    /// nanosecond count (~292 years). Platform clocks have different ranges;
+    /// a u64 millisecond value alone does not establish a portable deadline.
+    /// Use None for no deadline instead of an unbounded numeric sentinel.
+    pub const MAX_TIMEOUT_MS: u64 = i64::MAX as u64 / 1_000_000;
+
     pub fn validate(&self) -> Result<(), InferenceError> {
         if self.max_tokens == 0 || u32::try_from(self.max_tokens).is_err() {
             return Err(InferenceError::InvalidParams(
@@ -95,6 +101,16 @@ impl InferenceParams {
                 "timeout_ms must be > 0".into(),
             ));
         }
+        if self.timeout_ms.is_some_and(|ms| {
+            ms > Self::MAX_TIMEOUT_MS
+                || std::time::Instant::now()
+                    .checked_add(std::time::Duration::from_millis(ms))
+                    .is_none()
+        }) {
+            return Err(InferenceError::InvalidParams(
+                "timeout_ms exceeds the supported clock range".into(),
+            ));
+        }
         Ok(())
     }
 
@@ -118,12 +134,33 @@ impl InferenceParams {
 }
 
 /// Result of inference execution.
+///
+/// `tokens_generated` is the completion token count. `prompt_tokens` and
+/// `finish_reason` are usage facts the backend reported; `None` means the
+/// backend did not measure them (never a guess).
 #[derive(Debug, Clone)]
 pub struct InferenceResult {
     /// Generated text output.
     pub output: String,
     pub tokens_generated: usize,
     pub finished: bool,
+    /// Tokenized prompt length, when the backend measured it.
+    pub prompt_tokens: Option<usize>,
+    /// Why generation stopped, when the backend reported it.
+    pub finish_reason: Option<FinishReason>,
+}
+
+impl From<GenerationResult> for InferenceResult {
+    /// A completed generation with the backend's usage facts.
+    fn from(gen: GenerationResult) -> Self {
+        Self {
+            output: gen.text,
+            tokens_generated: gen.tokens_generated as usize,
+            finished: true,
+            prompt_tokens: gen.prompt_tokens.map(|n| n as usize),
+            finish_reason: Some(gen.finish_reason),
+        }
+    }
 }
 
 #[cfg(test)]

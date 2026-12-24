@@ -1,0 +1,122 @@
+//! External-consumer success path of the typed inference FFI (#171) on the
+//! committed tiny ONNX embedder (synthetic weights, 8 dimensions: proves the
+//! serving path, not model quality), loaded through the canonical
+//! `core_model_load` path with a generated digest-bearing manifest.
+//!
+//! A missing fixture prints `NOT RUN: <reason>`, never a silent pass;
+//! `GG_CORE_REQUIRE_ONNX_FIXTURE=1` makes it a failure.
+
+#![cfg(all(feature = "ffi", feature = "onnx"))]
+
+use std::ffi::{c_char, CStr, CString};
+use std::path::{Path, PathBuf};
+use std::ptr;
+
+use gg_core::ffi::{
+    core_authenticate, core_classify, core_embed, core_embed_batch,
+    core_free_classification_result, core_free_embedding_result, core_free_model_metadata,
+    core_model_info, core_model_load, core_runtime_create, core_runtime_destroy,
+    core_session_release, CoreClassificationResult, CoreConfig, CoreEmbeddingResult, CoreErrorCode,
+    CoreModelMetadata, CoreRuntime, CoreSession,
+};
+
+const REL: &str = "models/tiny-embedder/model.onnx";
+const DIM: usize = 8;
+
+/// Stage the committed fixture plus its manifest under a private base.
+fn stage() -> Option<(tempfile::TempDir, PathBuf)> {
+    let src =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/models/onnx/tiny-embedder");
+    if !src.join("model.onnx").is_file() || !src.join("tokenizer.json").is_file() {
+        let required = std::env::var("GG_CORE_REQUIRE_ONNX_FIXTURE").as_deref() == Ok("1");
+        assert!(!required, "ONNX fixture required but missing at {src:?}");
+        eprintln!("NOT RUN: ffi_typed_onnx_test: ONNX fixture missing at {src:?}");
+        return None;
+    }
+    let dir = tempfile::tempdir().expect("private base");
+    let base = std::fs::canonicalize(dir.path()).expect("canonical base");
+    let model = base.join(REL);
+    std::fs::create_dir_all(model.parent().unwrap()).expect("model dir");
+    std::fs::copy(src.join("model.onnx"), &model).expect("copy graph");
+    std::fs::copy(
+        src.join("tokenizer.json"),
+        model.with_file_name("tokenizer.json"),
+    )
+    .expect("copy tokenizer");
+    let sha = gg_core::models::integrity::file_sha256_hex(&model).expect("digest");
+    let size = std::fs::metadata(&model).expect("size").len();
+    let manifest = format!(
+        r#"{{"model_id":"tiny-embedder","name":"tiny-embedder","version":"1.0.0",
+        "capabilities":["embedding"],"sha256":"{sha}","size_bytes":{size},
+        "architecture":"onnx","license":"MIT"}}"#
+    );
+    std::fs::write(model.with_file_name("model.onnx.manifest.json"), manifest).expect("manifest");
+    Some((dir, base))
+}
+
+/// Runtime + session on `base`, with the embedder loaded; returns its id.
+unsafe fn open(base: &Path) -> (*mut CoreRuntime, *mut CoreSession, CString) {
+    let token = CString::new("typed-onnx-token").unwrap();
+    let base_c = CString::new(base.to_str().expect("UTF-8 base")).unwrap();
+    let config = CoreConfig {
+        base_path: base_c.as_ptr(),
+        auth_token: token.as_ptr(),
+        ..Default::default()
+    };
+    let (mut rt, mut session) = (ptr::null_mut(), ptr::null_mut());
+    assert_eq!(core_runtime_create(&config, &mut rt), CoreErrorCode::Ok);
+    assert_eq!(
+        core_authenticate(rt, token.as_ptr(), &mut session),
+        CoreErrorCode::Ok
+    );
+    let (rel, mut handle) = (CString::new(REL).unwrap(), 0u64);
+    assert_eq!(
+        core_model_load(rt, rel.as_ptr(), &mut handle),
+        CoreErrorCode::Ok
+    );
+    let mut meta = CoreModelMetadata::default();
+    assert_eq!(core_model_info(rt, handle, &mut meta), CoreErrorCode::Ok);
+    let model_id = CStr::from_ptr(meta.name).to_owned();
+    core_free_model_metadata(&mut meta);
+    (rt, session, model_id)
+}
+
+unsafe fn rows(out: &CoreEmbeddingResult) -> &[f32] {
+    std::slice::from_raw_parts(out.vectors, out.count * out.dimensions)
+}
+
+#[test]
+fn embed_batch_and_capability_refusal_through_the_c_abi() {
+    let Some((_dir, base)) = stage() else { return };
+    // SAFETY: handles and strings below are live for every call that uses them.
+    unsafe {
+        let (rt, session, model) = open(&base);
+        let text = CString::new("the greatest good").unwrap();
+        let mut one = CoreEmbeddingResult::default();
+        let code = core_embed(rt, session, model.as_ptr(), text.as_ptr(), 30_000, &mut one);
+        assert_eq!(code, CoreErrorCode::Ok);
+        assert_eq!((one.count, one.dimensions), (1, DIM));
+        assert!(rows(&one).iter().all(|v| v.is_finite()));
+
+        let items = ["alpha", "beta", "gamma"].map(|s| CString::new(s).unwrap());
+        let ptrs: Vec<*const c_char> = items.iter().map(|s| s.as_ptr()).collect();
+        let mut batch = CoreEmbeddingResult::default();
+        let code = core_embed_batch(rt, session, model.as_ptr(), ptrs.as_ptr(), 3, 0, &mut batch);
+        assert_eq!(code, CoreErrorCode::Ok);
+        assert_eq!((batch.count, batch.dimensions), (3, DIM));
+        assert!(rows(&batch).iter().all(|v| v.is_finite()));
+
+        // An embedder does not serve classification: explicit refusal.
+        let mut cls = CoreClassificationResult::default();
+        let code = core_classify(rt, session, model.as_ptr(), text.as_ptr(), 0, &mut cls);
+        assert_eq!(code, CoreErrorCode::InvalidParams);
+        assert!(cls.label.is_null());
+
+        core_free_embedding_result(&mut one);
+        core_free_embedding_result(&mut batch);
+        core_free_classification_result(&mut cls);
+        assert!(one.vectors.is_null() && batch.vectors.is_null());
+        core_session_release(session);
+        core_runtime_destroy(rt);
+    }
+}

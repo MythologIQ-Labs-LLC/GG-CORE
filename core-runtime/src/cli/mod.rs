@@ -17,15 +17,24 @@
 
 pub mod config_cmd;
 pub mod health;
+pub mod infer_output;
 pub mod ipc_client;
 pub mod ipc_client_auth;
+pub mod models_adaptive_cmd;
 pub mod models_cmd;
+pub mod models_journal_cmd;
 pub mod models_lifecycle_cmd;
 pub mod models_release_cmd;
+pub mod models_select_cmd;
+pub mod models_switch_cmd;
 pub mod probe_args;
 pub mod status;
+mod status_budget;
 pub mod status_format;
+mod stream_receipt;
+pub mod structured_cmd;
 pub mod typed_cmd;
+mod typed_reply_shape;
 pub mod verify_cmd;
 
 pub use health::{run_health, run_liveness, run_readiness};

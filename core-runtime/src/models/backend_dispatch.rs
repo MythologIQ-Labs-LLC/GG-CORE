@@ -13,13 +13,13 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::engine::error::InferenceError;
-use crate::engine::gguf::{load_gguf_model, GgufConfig};
-use crate::engine::onnx::{load_onnx_from_manifest, plan_onnx_load, OnnxConfig};
+use crate::engine::onnx::plan_onnx_load;
 use crate::engine::Model;
-use crate::models::integrity::{
-    check_identity_unchanged, custody_identity, verify_manifest_hash, FileIdentity,
-};
 use crate::models::manifest::{ModelArchitecture, ModelManifest};
+
+#[path = "backend_dispatch_gguf.rs"]
+mod gguf_settings;
+use gguf_settings::gguf_load_config;
 
 /// Selected model backend. A manifest declaring an unknown serving format
 /// MUST NOT downgrade into a different backend. Explicit GGUF manifests are
@@ -136,39 +136,10 @@ pub fn read_sibling_manifest(model_path: &Path) -> Result<Option<ModelManifest>,
     Ok(Some(manifest))
 }
 
-/// Map the already parsed daemon settings into actual model-load settings.
-/// `workers` = contexts the caller's path can run at once (thread policy,
-/// HOL plan Addendum A). Pure, so it is testable without a native fixture.
-fn gguf_load_config(env: &crate::config::GgufEnvConfig, workers: usize) -> GgufConfig {
-    GgufConfig {
-        n_ctx: env.n_ctx,
-        n_threads: crate::engine::gguf::threads::per_context_for_host(env.n_threads, workers),
-        ..GgufConfig::default()
-    }
-}
-
-/// Load the backend a model file selects, resolving a model-specific or
-/// legacy sibling `manifest.json`. A parsed manifest's declared `sha256` is verified against
-/// the file BEFORE any backend reads it, and the path's file identity is
-/// re-checked AFTER the backend loaded it by path; a different file object at
-/// that point fails the load (nothing is registered; the model is dropped).
-/// A manifest-free GGUF gets the same regular-file custody and re-check,
-/// without a digest. The re-check is path-identity evidence, not proof of the loaded bytes. Single-context
-/// (embedded) GGUF threads; see [`load_model_dispatch_for_workers`].
-pub fn load_model_dispatch(
-    model_path: &Path,
-    model_id: &str,
-) -> Result<Arc<dyn Model>, InferenceError> {
-    load_model_dispatch_for_workers(model_path, model_id, 1)
-}
-
-/// [`load_model_dispatch`] for a model that `workers` concurrent contexts
-/// will share: GGUF auto threads split across them (HOL plan Addendum A).
-pub fn load_model_dispatch_for_workers(
-    model_path: &Path,
-    model_id: &str,
-    workers: usize,
-) -> Result<Arc<dyn Model>, InferenceError> {
+/// Resolve and validate the backend a model file selects without reading model bytes
+/// (sibling manifest, backend choice, unsupported/undescribed refusals). Shared by the
+/// loader and the non-disruptive cold-switch preflight so both apply identical rules.
+pub(crate) fn plan_backend(model_path: &Path) -> Result<BackendChoice, InferenceError> {
     let manifest = read_sibling_manifest(model_path)?;
     let choice = choose_backend(manifest);
 
@@ -188,9 +159,7 @@ pub fn load_model_dispatch_for_workers(
         ));
     }
 
-    // Reject unsupported declarations before hashing/loading untrusted
-    // model bytes. ONNX must be a supported embedding/classifier plan;
-    // text generation remains unimplemented until independently qualified.
+    // Reject unsupported declarations before hashing; ONNX generation is not implemented.
     match &choice {
         BackendChoice::Unsupported(arch) => {
             return Err(InferenceError::ModelError(format!(
@@ -203,34 +172,35 @@ pub fn load_model_dispatch_for_workers(
         }
         BackendChoice::GgufDefault => {}
     }
-
-    let hashed: Option<FileIdentity> = match &choice {
-        BackendChoice::Onnx(m) | BackendChoice::GgufManifest(m) => {
-            Some(verify_manifest_hash(model_path, m)?)
-        }
-        // No digest to verify, but the same regular-file custody: a
-        // directory, FIFO, device or final symlink never reaches the backend.
-        BackendChoice::GgufDefault => Some(custody_identity(model_path)?),
-        BackendChoice::Unsupported(_) => None,
-    };
-    let model = match choice {
-        BackendChoice::Onnx(m) => load_onnx_from_manifest(&m, model_path, &OnnxConfig::default()),
-        BackendChoice::GgufManifest(_) | BackendChoice::GgufDefault => {
-            // Both manifest-free and verified GGUF models use the same
-            // configured loader, with no model-family-specific behavior.
-            let env = crate::config::load_gguf_config().map_err(|e| {
-                InferenceError::ModelError(format!("invalid GGUF configuration: {e}"))
-            })?;
-            let gguf = gguf_load_config(&env, workers);
-            load_gguf_model(model_path, model_id, &gguf)
-        }
-        BackendChoice::Unsupported(_) => unreachable!("unsupported backend rejected before load"),
-    }?;
-    if let Some(identity) = hashed {
-        check_identity_unchanged(model_path, &identity)?;
-    }
-    Ok(model)
+    Ok(choice)
 }
+
+/// Load the backend a model file selects (model-specific or legacy sibling `manifest.json`,
+/// via [`plan_backend`]). A manifest's `sha256` is verified BEFORE any backend reads the file;
+/// a manifest-free GGUF gets the same regular-file custody without a digest. The path's file
+/// identity is re-checked AFTER the by-path load; a different file object fails the load
+/// (nothing registered, model dropped). Path-identity evidence, not proof of the loaded bytes.
+/// Single-context (embedded) GGUF threads; see [`load_model_dispatch_for_workers`].
+pub fn load_model_dispatch(
+    model_path: &Path,
+    model_id: &str,
+) -> Result<Arc<dyn Model>, InferenceError> {
+    load_model_dispatch_for_workers(model_path, model_id, 1)
+}
+
+/// [`load_model_dispatch`] for a model that `workers` concurrent contexts
+/// will share: GGUF auto threads split across them (HOL plan Addendum A).
+pub fn load_model_dispatch_for_workers(
+    model_path: &Path,
+    model_id: &str,
+    workers: usize,
+) -> Result<Arc<dyn Model>, InferenceError> {
+    load_dispatch_caused(model_path, model_id, workers).map_err(|failed| failed.error)
+}
+
+#[path = "backend_dispatch_load.rs"]
+mod load;
+pub(crate) use load::load_dispatch_caused;
 
 #[cfg(test)]
 #[path = "backend_dispatch_tests.rs"]
@@ -239,7 +209,6 @@ mod tests;
 #[cfg(test)]
 #[path = "backend_dispatch_config_tests.rs"]
 mod config_tests;
-
 #[cfg(test)]
 #[path = "backend_dispatch_custody_tests.rs"]
 mod custody_tests;

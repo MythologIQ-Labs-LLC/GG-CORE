@@ -1,9 +1,8 @@
 //! Request queue management.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
 use tokio::sync::{Mutex, Notify};
 
 use super::priority::{Priority, PriorityQueue};
@@ -12,8 +11,22 @@ pub use typed::{TypedQueuedRequest, TypedResponseRx};
 
 #[path = "typed_queue.rs"]
 mod typed;
+
+#[path = "queue_enqueue.rs"]
+mod enqueue;
+
+#[path = "queue_pressure.rs"]
+mod pressure;
+pub(crate) use pressure::QueuePressure;
+
+#[path = "queue_switch.rs"]
+mod switch;
+
+#[path = "structured_queue.rs"]
+mod structured;
 use crate::engine::inference::InferenceResult;
 use crate::engine::InferenceParams;
+pub(super) use structured::StructuredQueuedRequest;
 
 pub use super::queued_request::{QueuedRequest, ResponseTx};
 
@@ -46,7 +59,10 @@ pub struct RequestQueue {
     queue: Arc<Mutex<PriorityQueue<QueuedRequest>>>,
     streaming: Arc<Mutex<VecDeque<StreamingQueuedRequest>>>,
     typed: Arc<Mutex<VecDeque<TypedQueuedRequest>>>,
+    structured: Mutex<VecDeque<StructuredQueuedRequest>>,
+    adaptive_gate: Arc<tokio::sync::RwLock<()>>,
     next_id: AtomicU64,
+    closed: AtomicBool,
     config: RequestQueueConfig,
     notify: Arc<Notify>,
 }
@@ -57,96 +73,27 @@ impl RequestQueue {
             queue: Arc::new(Mutex::new(PriorityQueue::new())),
             streaming: Arc::new(Mutex::new(VecDeque::new())),
             typed: Arc::new(Mutex::new(VecDeque::new())),
+            structured: Mutex::new(VecDeque::new()),
+            adaptive_gate: Arc::new(tokio::sync::RwLock::new(())),
             next_id: AtomicU64::new(1),
+            closed: AtomicBool::new(false),
             config,
             notify: Arc::new(Notify::new()),
         }
     }
 
-    /// Enqueue a new request. Returns request ID and queue position.
-    pub async fn enqueue(
-        &self,
-        model_id: String,
-        prompt: String,
-        params: InferenceParams,
-        priority: Priority,
-    ) -> Result<(u64, usize), QueueError> {
-        self.enqueue_inner(model_id, prompt, params, priority, None, None)
-            .await
+    /// Permanently seal this queue for shutdown. Taking the main queue lock
+    /// is the linearization point shared with every enqueue path (main,
+    /// streaming, typed and structured), so a producer racing shutdown either
+    /// joins the pending drain or refuses.
+    pub(crate) async fn close(&self) {
+        let _queue = self.queue.lock().await;
+        self.closed.store(true, Ordering::Release);
+        self.notify.notify_waiters();
     }
 
-    /// Enqueue with a response channel. Returns (id, receiver).
-    pub async fn enqueue_with_response(
-        &self,
-        model_id: String,
-        prompt: String,
-        params: InferenceParams,
-        priority: Priority,
-    ) -> Result<(u64, ResponseRx), QueueError> {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let (id, _pos) = self
-            .enqueue_inner(model_id, prompt, params, priority, Some(tx), None)
-            .await?;
-        Ok((id, rx))
-    }
-
-    /// Enqueue with a response channel and a caller-owned cancel flag. The
-    /// caller sets the flag on cancel, disconnect, or its own deadline; the
-    /// worker observes it before execution, between prefill chunks, and per
-    /// generated token.
-    pub async fn enqueue_controlled(
-        &self,
-        model_id: String,
-        prompt: String,
-        params: InferenceParams,
-        priority: Priority,
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
-    ) -> Result<(u64, ResponseRx), QueueError> {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let (id, _pos) = self
-            .enqueue_inner(
-                model_id,
-                prompt,
-                params,
-                priority,
-                Some(tx),
-                Some(cancelled),
-            )
-            .await?;
-        Ok((id, rx))
-    }
-
-    async fn enqueue_inner(
-        &self,
-        model_id: String,
-        prompt: String,
-        params: InferenceParams,
-        priority: Priority,
-        response_tx: Option<ResponseTx>,
-        cancelled: Option<Arc<std::sync::atomic::AtomicBool>>,
-    ) -> Result<(u64, usize), QueueError> {
-        check_context(&prompt, self.config.max_context_tokens)?;
-
-        let mut queue = self.queue.lock().await;
-        let streaming = self.streaming.lock().await;
-        let typed = self.typed.lock().await;
-        let total = queue.len() + streaming.len() + typed.len();
-        drop((streaming, typed));
-        if total >= self.config.max_pending {
-            return Err(QueueError::QueueFull);
-        }
-
-        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        let mut request = QueuedRequest::with_tx(id, model_id, prompt, params, response_tx);
-        if let Some(flag) = cancelled {
-            request.cancelled = flag;
-        }
-        let position = queue.len();
-        queue.push(request, priority);
-        drop(queue);
-
-        self.notify.notify_one();
-        Ok((id, position))
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
     }
 
     /// Cancel a pending request by ID. Returns true if found.
@@ -158,7 +105,7 @@ impl RequestQueue {
                 return true;
             }
         }
-        false
+        self.cancel_structured(request_id).await
     }
 
     /// Dequeue the highest priority request, skipping cancelled/expired.
@@ -174,17 +121,22 @@ impl RequestQueue {
         }
     }
 
-    /// Wait for a notification then dequeue.
     /// Wait until there is work: a main-queue request, or `None` when a
-    /// *streaming* request is pending (the worker services that queue first
-    /// on its next iteration). Both queues share one `Notify`, so the
-    /// streaming check is what turns a streaming wake-up into a return.
+    /// streaming, typed or structured request is pending (the worker services
+    /// those lanes on its next rotation). All lanes share one `Notify`, so the
+    /// lane checks turn such a wake-up into a return.
     pub async fn wait_and_dequeue(&self) -> Option<QueuedRequest> {
         loop {
+            if self.is_closed() {
+                return None;
+            }
             if let Some(req) = self.dequeue().await {
                 return Some(req);
             }
-            if self.streaming_len().await > 0 || self.typed_len().await > 0 {
+            if self.streaming_len().await > 0
+                || self.typed_len().await > 0
+                || self.structured_len().await > 0
+            {
                 return None;
             }
             self.notify.notified().await;
@@ -204,69 +156,6 @@ impl RequestQueue {
     /// Check if queue is empty.
     pub async fn is_empty(&self) -> bool {
         self.queue.lock().await.is_empty()
-    }
-
-    /// Convenience path for callers without an external cancellation owner.
-    pub async fn enqueue_streaming(
-        &self,
-        model_id: String,
-        prompt: String,
-        config: crate::engine::InferenceConfig,
-        token_sender: super::streaming_queue::TokenStreamTx,
-    ) -> Result<u64, QueueError> {
-        self.enqueue_streaming_controlled(
-            model_id,
-            prompt,
-            config,
-            token_sender,
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-    }
-
-    /// Enqueue a stream whose lifetime is controlled by its authenticated IPC
-    /// connection. The same token reaches the GGUF generation loop.
-    pub async fn enqueue_streaming_controlled(
-        &self,
-        model_id: String,
-        prompt: String,
-        config: crate::engine::InferenceConfig,
-        token_sender: super::streaming_queue::TokenStreamTx,
-        cancelled: tokio_util::sync::CancellationToken,
-    ) -> Result<u64, QueueError> {
-        check_context(&prompt, self.config.max_context_tokens)?;
-        if config.timeout_ms == 0 {
-            return Err(QueueError::InvalidTimeout);
-        }
-        let deadline = Instant::now()
-            .checked_add(std::time::Duration::from_millis(config.timeout_ms))
-            .ok_or(QueueError::InvalidTimeout)?;
-
-        let queue = self.queue.lock().await;
-        let mut streaming = self.streaming.lock().await;
-        let typed = self.typed.lock().await;
-        let pending = queue.len() + streaming.len() + typed.len();
-        drop(typed);
-        if pending >= self.config.max_pending {
-            return Err(QueueError::QueueFull);
-        }
-
-        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        streaming.push_back(StreamingQueuedRequest {
-            id,
-            model_id,
-            prompt,
-            config,
-            enqueued_at: Instant::now(),
-            deadline: Some(deadline),
-            cancelled,
-            token_sender,
-        });
-        drop(streaming);
-        drop(queue);
-
-        self.notify.notify_one();
-        Ok(id)
     }
 
     /// Dequeue streaming work, including cancelled or expired requests.
@@ -296,6 +185,8 @@ fn check_context(prompt: &str, max: usize) -> Result<(), QueueError> {
 #[derive(Debug)]
 pub enum QueueError {
     QueueFull,
+    AdaptiveSwitching,
+    ShuttingDown,
     InvalidTimeout,
     ContextTooLarge { estimated_tokens: usize, max: usize },
 }
@@ -304,6 +195,10 @@ impl std::fmt::Display for QueueError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::QueueFull => write!(f, "request queue is full"),
+            Self::AdaptiveSwitching => {
+                write!(f, "adaptive model switch in progress; retry admission")
+            }
+            Self::ShuttingDown => write!(f, "request queue is shutting down"),
             Self::InvalidTimeout => write!(f, "invalid streaming timeout"),
             Self::ContextTooLarge {
                 estimated_tokens,

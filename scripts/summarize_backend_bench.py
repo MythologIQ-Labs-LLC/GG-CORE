@@ -8,10 +8,11 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from statistics import mean
 
 from validate_backend_bench import (
     BACKENDS, TASKS, MAX_LINE_BYTES, MAX_RECEIPTS, MAX_TOTAL_BYTES,
-    _reject_constant, _unique_object, bounded_lines, validate,
+    bounded_lines, parse_receipt, validate,
 )
 
 
@@ -24,9 +25,7 @@ def read_receipts(path):
         if len(rows) >= MAX_RECEIPTS:
             raise ValueError("receipt count exceeds safe limit")
         try:
-            row = json.loads(raw.decode("utf-8"),
-                             object_pairs_hook=_unique_object,
-                             parse_constant=_reject_constant)
+            row = parse_receipt(raw)
         except (ValueError, UnicodeError, RecursionError) as exc:
             raise ValueError(f"line {number}: invalid JSON: {exc}") from exc
         try:
@@ -45,7 +44,7 @@ def safe_median(samples):
     middle = len(ordered) // 2
     if len(ordered) % 2:
         return ordered[middle]
-    return ordered[middle - 1] / 2 + ordered[middle] / 2
+    return float(mean((ordered[middle - 1], ordered[middle])))
 
 
 def describe_receipt(row):

@@ -21,8 +21,16 @@ is stricter:
      every recovery request succeeded on a live daemon
   R5 S2->S3 <= last_decode_ms + 5 ms (0 + 5 ms for a setup-phase stop) in
      >= 95% of traced running stops; every traced running stop must be timed
-     (exactly one S2, S3 and S4) and every running-stop cell represented
-  R6 trace on/off uncancelled throughput median ratio within 0.97..1.03
+     (exactly one S2, S3 and S4) and every running-stop cell represented.
+     For a prefillDeadline stop the origin is the deadline instant, not the
+     answer: when S2 carries `deadline_lag_ms` the join anchors at
+     t(S2) - lag and S3 must follow that anchor (S3 may precede S2 by the
+     lag, which is the answering task's scheduling delay, not a backend
+     fault). Without the field the legacy S2 anchor applies unchanged.
+  R6 trace on/off uncancelled throughput median ratio within 0.97..1.03;
+     throughput rows may carry guest contention samples (`guestOtherCpuPct`,
+     `daemonCpuPct`, `hostLoad`) which are reported next to the ratio and
+     per-rep paired ratios; they never widen the band
   R7 exactly one uncancelled output hash per config across --hash-labels
   R8 (optional --require-stream) each label/config/rep has a real active
      streaming cancel: first text before stop, exactly one ACK and failed
@@ -46,9 +54,11 @@ Usage: python -I n7_stop_stage_report.py <out-dir> [--trace FILE] [--results FIL
 """
 
 import argparse
+import hashlib
 import json
 import math
 import pathlib
+import re
 import statistics
 import sys
 
@@ -57,6 +67,7 @@ RUNNING = ("prefillCancel", "prefillDeadline", "decodeCancel")
 CODES = {"prefillCancel": "cancelled", "decodeCancel": "cancelled",
          "queuedCancel": "cancelled", "prefillDeadline": "deadline_exceeded"}
 FRAMES = "cancel_response,inference_response"
+APPROVED_MODEL_SHA = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
 
 
 class BadInput(Exception):
@@ -70,10 +81,11 @@ def validate_trace_fields(event):
         value = event.get(field)
         if value is not None and (type(value) is not int or value < 0):
             raise BadInput(f"stop-trace field {field} must be a nonnegative integer")
-    value = event.get("last_decode_ms")
-    if value is not None and (type(value) not in (int, float)
-                              or not math.isfinite(value) or value < 0):
-        raise BadInput("stop-trace last_decode_ms must be finite and nonnegative")
+    for field in ("last_decode_ms", "deadline_lag_ms"):
+        value = event.get(field)
+        if value is not None and (type(value) not in (int, float)
+                                  or not math.isfinite(value) or value < 0):
+            raise BadInput(f"stop-trace {field} must be finite and nonnegative")
     for field in ("matched", "stream"):
         if field in event and type(event[field]) is not bool:
             raise BadInput(f"stop-trace field {field} must be boolean")
@@ -157,6 +169,84 @@ def validate(rows):
             ms = r.get("ms")
             if type(ms) not in (int, float) or not math.isfinite(ms) or ms <= 0:
                 raise BadInput(f"throughput row without positive finite ms: {r}")
+        if r["kind"] == "throughput":
+            for field in ("guestOtherCpuPct", "daemonCpuPct"):
+                contention_pct(r, field)  # optional; malformed when present and not a finite percentage
+
+
+def runtime_inventory(entries):
+    if not isinstance(entries, list):
+        raise BadInput("missing runtime inventory")
+    out = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise BadInput("invalid runtime entry")
+        name, digest, size = (entry.get(k) for k in ("path", "sha256", "size"))
+        if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", name)
+                or name.casefold() in out or not isinstance(digest, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                or type(size) is not int or size <= 0):
+            raise BadInput("invalid or duplicate runtime entry")
+        out[name.casefold()] = (digest, size)
+    return out
+
+
+def verify_installed(rows, a):
+    pins = {}
+    for item in a.installed_manifest:
+        parts = item.split("=", 2)
+        if len(parts) != 3:
+            raise BadInput("expected LABEL=SHA256=MANIFEST")
+        label, digest, path = parts
+        if label not in a.labels or label in pins or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise BadInput("invalid or duplicate manifest pin")
+        try:
+            raw = pathlib.Path(path).read_bytes()
+            if hashlib.sha256(raw).hexdigest() != digest:
+                raise BadInput("manifest pin mismatch")
+            doc = json.loads(raw)
+        except (OSError, ValueError) as exc:
+            raise BadInput("invalid manifest input") from exc
+        if (not isinstance(doc, dict) or doc.get("schema") != "gg-core-offline-package/v1"
+                or doc.get("name") != "GG-CORE" or doc.get("target") != "windows-x86_64"
+                or not isinstance(doc.get("commit"), str)
+                or not re.fullmatch(r"[0-9a-f]{40}", doc["commit"])
+                or not isinstance(doc.get("files"), list)):
+            raise BadInput("invalid package identity")
+        entries = doc["files"]
+        if any(not isinstance(e, dict) or not isinstance(e.get("path"), str) for e in entries):
+            raise BadInput("invalid manifest entry")
+        inventory = runtime_inventory([e for e in entries if
+                                       e["path"].lower() == "gg-core-cli.exe"
+                                       or e["path"].lower().endswith(".dll")])
+        required = {"gg-core-cli.exe", "msvcp140.dll", "vcomp140.dll",
+                    "vcruntime140.dll", "vcruntime140_1.dll"}
+        if not required <= inventory.keys():
+            raise BadInput("missing required app-local files")
+        pins[label] = (digest, doc["commit"], inventory)
+    if set(pins) != set(a.labels):
+        raise BadInput("every label requires a trusted pin")
+    if pins[a.trace_label] != pins[a.off_label]:
+        raise BadInput("trace on/off package mismatch")
+    seen = set()
+    for row in rows:
+        if row.get("kind") != "identity":
+            continue
+        label = row.get("label")
+        if not isinstance(label, str) or label not in pins or label in seen:
+            raise BadInput("unexpected or duplicate identity receipt")
+        seen.add(label)
+        digest, producer, expected = pins[label]
+        if (row.get("custody") != "pinned-installed-package"
+                or row.get("manifest_sha256") != digest
+                or row.get("producer") != producer
+                or row.get("exe_sha256") != expected["gg-core-cli.exe"][0]
+                or row.get("model_sha256") != APPROVED_MODEL_SHA
+                or row.get("trace_enabled") is not (label == a.trace_label)
+                or runtime_inventory(row.get("runtime_files")) != expected):
+            raise BadInput("installed receipt identity mismatch")
+    if seen != set(pins):
+        raise BadInput("missing installed identity receipt")
 
 
 def split_tag(tag):
@@ -177,14 +267,28 @@ def stages_for(events, request_id, kind):
     if len(s2) != 1:
         return {"incomplete": True, "missing": "S2" if not s2 else "duplicate S2", "queued_reached_backend": False}
     qid, t2 = s2[0].get("queue_id"), s2[0]["t"]
+    # Stop origin. An explicit cancel is signalled by the answering task, so
+    # S2 causally precedes the backend's observation. A daemon-side deadline
+    # is a wall-clock instant that the answering task (after its timer wakes
+    # and it is scheduled) and the backend checkpoint observe independently:
+    # S3 may precede S2 by the answer's lag. A daemon that reports that lag
+    # (`deadline_lag_ms` on S2) lets the join anchor at the deadline instant
+    # itself; without it the legacy S2 anchor stays (no silent widening).
+    anchor, anchor_kind = t2, "answer"
+    lag = s2[0].get("deadline_lag_ms")
+    if kind == "prefillDeadline" and lag is not None:
+        anchor, anchor_kind = t2 - lag / 1000, "daemon_deadline"
+    elif kind == "prefillDeadline":
+        anchor_kind = "answer_legacy"
     # No one-second lookback: a prior S3 cannot demonstrate a later stop.
     s3 = [e for e in events if msg(e, "backend stop observed") and e.get("queue_id") == qid]
     s4 = [e for e in events if msg(e, "worker released after stop") and e.get("queue_id") == qid]
-    row = {"queue_id": qid, "kind": s2[0].get("kind"), "n_s3": len(s3), "n_s4": len(s4)}
+    row = {"queue_id": qid, "kind": s2[0].get("kind"), "n_s3": len(s3), "n_s4": len(s4),
+           "anchor": anchor_kind}
     if s1:
         row["ack_ms"] = round((t2 - s1[0]["t"]) * 1000, 2)
     if s3:
-        row.update(observe_ms=round((s3[0]["t"] - t2) * 1000, 1), phase=s3[0].get("phase"),
+        row.update(observe_ms=round((s3[0]["t"] - anchor) * 1000, 1), phase=s3[0].get("phase"),
                    last_decode_ms=s3[0].get("last_decode_ms"), last_decode_tokens=s3[0].get("last_decode_tokens"))
     if s3 and s4:
         row["release_ms"] = round((s4[0]["t"] - s3[0]["t"]) * 1000, 1)
@@ -198,7 +302,7 @@ def stages_for(events, request_id, kind):
     no_s1 = explicit and (len(s1) != 1 or s1[0].get("matched") is not True)
     wrong_kind = s2[0].get("kind") != CODES[kind] or not isinstance(qid, int)
     bad_order = (explicit and len(s1) == 1 and s1[0]["t"] > t2
-                 or len(s3) == 1 and s3[0]["t"] < t2
+                 or len(s3) == 1 and s3[0]["t"] < anchor
                  or len(s3) == 1 and len(s4) == 1 and s4[0]["t"] < s3[0]["t"])
     row["incomplete"] = bool(any_drop or no_s1 or no_s3 or no_s4 or reached or bad_order or wrong_kind)
     row["missing"] = ("dropped lines" if any_drop else "invalid S1" if no_s1
@@ -206,6 +310,23 @@ def stages_for(events, request_id, kind):
                       else "S3" if no_s3 else "S4" if no_s4 else None)
     row["queued_reached_backend"] = reached
     return row
+
+
+def stage_offsets(row, stages):
+    """Descriptive cross-clock estimates only. Never adjust a gate or clip a negative."""
+    origin, release = row.get("tailClockOriginUnixMs"), stages.get("s4_unix_ms")
+    if type(origin) is not int or release is None:
+        return
+    elapsed, wall = row.get("cpuObservationStartMs"), row.get("cpuObservationStartUnixMs")
+    if type(elapsed) is int and type(wall) is int:
+        stages["origin_residual_ms"] = wall - elapsed - origin
+    for field, label in (("tailWallMs", "last_activity"), ("confirmedQuietMs", "quiet")):
+        value = row.get(field)
+        if type(value) not in (int, float) or value < 0:
+            continue
+        if label == "quiet" and row.get("quiesced") is not True:
+            continue
+        stages[f"s4_to_{label}_ms"] = round((origin - release) + value, 1)
 
 
 def join(rows, traces, trace_label):
@@ -216,12 +337,7 @@ def join(rows, traces, trace_label):
         st = None
         if split_tag(r["tag"])[0] == trace_label:
             st = stages_for(traces.get(r["tag"], []), r["requestId"], r["kind"])
-            # Measure from the actual CPU-sampling start, not the terminal or
-            # a guessed deadline timestamp. Historical receipts without this
-            # field get no derived S4-to-quiet statistic (rather than fiction).
-            quiet_started = r.get("tailClockOriginUnixMs")
-            if st.get("s4_unix_ms") and type(quiet_started) is int:
-                st["s4_to_quiet_ms"] = round(quiet_started + (r.get("tailWallMs") or 0) - st["s4_unix_ms"], 1)
+            stage_offsets(r, st)
         joined.append({**r, "stages": st})
     return joined
 
@@ -233,7 +349,7 @@ def pct(values, q):
 
 def describe(joined):
     print("DESCRIPTIVE (all runs; stage columns from complete traces only)")
-    print("label kind config n tail_p50 tail_p95 tail_max incomplete observe_max last_decode_max release_max s4_to_quiet_max")
+    print("label kind config n tail_p50 tail_p95 tail_max incomplete observe_max last_decode_max release_max s4_to_quiet_max s4_to_last_activity_min s4_to_quiet_min origin_residual_abs_max")
     groups = {}
     for j in joined:
         label, cfg = split_tag(j["tag"])
@@ -243,8 +359,12 @@ def describe(joined):
         st = [j["stages"] for j in js if j["stages"]]
         ok = [s for s in st if not s["incomplete"]]
         col = lambda k: max((s[k] for s in ok if s.get(k) is not None), default=None)
+        def minimum(key):
+            return min((s[key] for s in ok if key in s), default=None)
+        residual = max((abs(s["origin_residual_ms"]) for s in ok if "origin_residual_ms" in s), default=None)
         print(label, kind, cfg, len(js), pct(tails, .5), pct(tails, .95), max((t for t in tails if t is not None), default=None),
-              len(st) - len(ok), col("observe_ms"), col("last_decode_ms"), col("release_ms"), col("s4_to_quiet_ms"))
+              len(st) - len(ok), col("observe_ms"), col("last_decode_ms"), col("release_ms"), col("s4_to_quiet_ms"),
+              minimum("s4_to_last_activity_ms"), minimum("s4_to_quiet_ms"), residual)
 
 
 def stop_ok(j):
@@ -293,25 +413,62 @@ def r5_observe(traced, joined, a, configs):
                 f"cells without a timed stop: {sorted(need - cells)[:4]}")
 
 
+def contention_pct(row, field):
+    """A recorded CPU-share sample in percent, or None when the harness did not record one."""
+    value = row.get(field)
+    if value is None:
+        return None
+    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+        raise BadInput(f"throughput row {field} must be a finite nonnegative number")
+    return value
+
+
+def contention_detail(on_rows, off_rows):
+    """Paired per-rep ratios and recorded guest/host contention for one config.
+
+    Interleaved per-rep measurement (harness revision 3) makes rep k of the
+    trace-on daemon a near-neighbour of rep k of the trace-off daemon, so the
+    paired ratios expose drift that a median hides. Contention is reported,
+    never used to relax R6: a contended run is a visibly contended run.
+    """
+    by_rep = lambda rows: {r.get("rep"): r for r in rows if type(r.get("rep")) is int}
+    on, off = by_rep(on_rows), by_rep(off_rows)
+    pairs = [on[k]["ms"] / off[k]["ms"] for k in sorted(on) if k in off and off[k]["ms"]]
+    other = [contention_pct(r, "guestOtherCpuPct") for r in on_rows + off_rows]
+    other = [v for v in other if v is not None]
+    hosts = sorted({str(r["hostLoad"]) for r in on_rows + off_rows if r.get("hostLoad") is not None})
+    out = ""
+    if pairs:
+        out += "(pairs " + ",".join(f"{p:.3f}" for p in pairs) + ")"
+    if other:
+        out += f"(guestOtherCpu max {max(other):.1f}%)"
+    if hosts:
+        out += "(host " + ";".join(hosts[:3]) + ")"
+    return out
+
+
 def throughput(rows, a, configs):
     tp = {}
     for r in rows:
         if r.get("kind") == "throughput":
             label, cfg = split_tag(r["tag"])
             tp.setdefault(cfg, {}).setdefault(label, []).append(r)
-    ratios, hashes, short = {}, {}, []
+    ratios, hashes, short, contention = {}, {}, [], {}
     for cfg in configs:
         for l in sorted({a.trace_label, a.off_label, *a.hash_labels}):
             good = [r for r in tp.get(cfg, {}).get(l, []) if r.get("ok") and r.get("outputSha")]
             if len(good) < a.reps:
                 short.append(f"{cfg}/{l}={len(good)}")
-        on = [r["ms"] for r in tp.get(cfg, {}).get(a.trace_label, []) if r.get("ok")]
-        off = [r["ms"] for r in tp.get(cfg, {}).get(a.off_label, []) if r.get("ok")]
+        on_rows = [r for r in tp.get(cfg, {}).get(a.trace_label, []) if r.get("ok")]
+        off_rows = [r for r in tp.get(cfg, {}).get(a.off_label, []) if r.get("ok")]
+        on = [r["ms"] for r in on_rows]
+        off = [r["ms"] for r in off_rows]
         ratios[cfg] = statistics.median(on) / statistics.median(off) if on and off else None
         hashes[cfg] = {r.get("outputSha") for l in a.hash_labels for r in tp.get(cfg, {}).get(l, [])}
+        contention[cfg] = contention_detail(on_rows, off_rows)
     r6 = not short and all(v is not None and 0.97 <= v <= 1.03 for v in ratios.values())
     r7 = not short and all(len(h) == 1 and None not in h for h in hashes.values())
-    d6 = " ".join(f"{c}={'none' if v is None else f'{v:.3f}'}" for c, v in ratios.items())
+    d6 = " ".join(f"{c}={'none' if v is None else f'{v:.3f}'}{contention[c]}" for c, v in ratios.items())
     if short:
         d6 += f"; throughput rows short: {short[:6]}"
     d7 = " ".join(f"{c}={sorted(map(str, h))}" for c, h in hashes.items())
@@ -432,7 +589,11 @@ def args_of(argv):
     p.add_argument("--rows", action="store_true")
     p.add_argument("--require-stream", action="store_true",
                    help="require qualified active streaming cancel for every matrix cell")
+    p.add_argument("--installed-manifest", action="append", default=[],
+                   metavar="LABEL=SHA256=MANIFEST")
     a = p.parse_args(argv)
+    if a.installed_manifest:
+        a.require_stream = True
     a.labels, a.hash_labels = a.labels.split(","), a.hash_labels.split(",")
     a.contexts, a.threads = a.contexts.split(","), a.threads.split(",")
     return a
@@ -459,6 +620,8 @@ def main(argv):
         out = pathlib.Path(a.out)
         rows = load_jsonl(pathlib.Path(a.results) if a.results else out / "results.jsonl", "results")
         validate(rows)
+        if a.installed_manifest:
+            verify_installed(rows, a)
         joined = join(rows, load_traces(out, a.trace, rows), a.trace_label)
     except BadInput as e:
         print(f"MALFORMED INPUT: {e}")
@@ -466,6 +629,8 @@ def main(argv):
     if a.rows:
         for j in joined:
             print(json.dumps({k: j.get(k) for k in ("tag", "kind", "rep", "tailWallMs", "errorCode", "busyOk", "quiesced", "stages")}))
+    print("MODE: " + ("PINNED INSTALLED RECEIPTS" if a.installed_manifest
+                      else "HISTORICAL/DIAGNOSTIC ONLY (not installed acceptance)"))
     describe(joined)
     passed = rules(rows, joined, a)
     print(f"\nVERDICT: {'PASS' if passed else 'FAIL'}")

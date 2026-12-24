@@ -10,12 +10,14 @@ import json
 
 from daemon_json_contract import unique_json_pairs, reject_non_json_constant
 
-AUTH_REFUSAL = b"authentication failed"
+# The daemon's own token verdict; the CLI's generic "authentication failed" prefix also
+# wraps a connection-limit rejection that never evaluated the token.
+AUTH_REFUSAL = b"invalid handshake token"
 
 
 def auth_refused(result):
     """Non-zero exit whose stderr names the authentication refusal."""
-    return result.returncode != 0 and AUTH_REFUSAL in (result.stderr or b"").lower()
+    return result.returncode == 1 and AUTH_REFUSAL in (result.stderr or b"").lower()
 
 
 class NegativeError(Exception):

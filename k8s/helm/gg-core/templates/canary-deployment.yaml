@@ -30,6 +30,7 @@ spec:
       # Required even when serviceAccount.create=false or an external SA is set.
       automountServiceAccountToken: false
       serviceAccountName: {{ include "gg-core.serviceAccountName" . }}
+      terminationGracePeriodSeconds: {{ include "gg-core.terminationGracePeriodSeconds" . }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       {{- if .Values.socketVolumeInit.enabled }}
@@ -40,14 +41,18 @@ spec:
         - name: gg-core
           image: "{{ .Values.image.repository }}:{{ .Values.canary.stable.version | default .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "gg-core.preloadWorkingDir" . | nindent 10 }}
           args:
             - serve
+            {{- include "gg-core.preloadArgs" . | nindent 12 }}
           env:
             {{- include "gg-core.authTokenEnv" . | nindent 12 }}
             - name: GG_CORE_SOCKET_PATH
               value: {{ .Values.config.socketPath }}
             - name: GG_CORE_MAX_CONTEXT
               value: "{{ .Values.config.maxContextLength }}"
+            - name: GG_CORE_SHUTDOWN_TIMEOUT
+              value: "{{ .Values.config.shutdownTimeout }}"
             - name: GG_CORE_DEPLOYMENT_TYPE
               value: "stable"
             - name: GG_CORE_VERSION
@@ -55,11 +60,7 @@ spec:
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           resources:
-            {{- toYaml .Values.resources | nindent 12 }}
-          {{- if .Values.gpu.enabled }}
-            limits:
-              {{ .Values.gpu.resourceType }}: {{ .Values.gpu.count }}
-          {{- end }}
+            {{- include "gg-core.resources" (dict "resources" .Values.resources "gpu" .Values.gpu) | nindent 12 }}
           volumeMounts:
             - name: models
               mountPath: {{ .Values.models.mountPath }}
@@ -70,6 +71,7 @@ spec:
               mountPath: /tmp
             - name: cache
               mountPath: /cache
+          {{- include "gg-core.startupProbe" . | nindent 10 }}
           {{- if .Values.probes.liveness.enabled }}
           livenessProbe:
             exec:
@@ -145,6 +147,7 @@ spec:
       # Required even when serviceAccount.create=false or an external SA is set.
       automountServiceAccountToken: false
       serviceAccountName: {{ include "gg-core.serviceAccountName" . }}
+      terminationGracePeriodSeconds: {{ include "gg-core.terminationGracePeriodSeconds" . }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       {{- if .Values.socketVolumeInit.enabled }}
@@ -155,14 +158,18 @@ spec:
         - name: gg-core
           image: "{{ .Values.image.repository }}:{{ .Values.canary.canary.version }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "gg-core.preloadWorkingDir" . | nindent 10 }}
           args:
             - serve
+            {{- include "gg-core.preloadArgs" . | nindent 12 }}
           env:
             {{- include "gg-core.authTokenEnv" . | nindent 12 }}
             - name: GG_CORE_SOCKET_PATH
               value: {{ .Values.config.socketPath }}
             - name: GG_CORE_MAX_CONTEXT
               value: "{{ .Values.config.maxContextLength }}"
+            - name: GG_CORE_SHUTDOWN_TIMEOUT
+              value: "{{ .Values.config.shutdownTimeout }}"
             - name: GG_CORE_DEPLOYMENT_TYPE
               value: "canary"
             - name: GG_CORE_VERSION
@@ -170,11 +177,7 @@ spec:
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           resources:
-            {{- toYaml .Values.resources | nindent 12 }}
-          {{- if .Values.gpu.enabled }}
-            limits:
-              {{ .Values.gpu.resourceType }}: {{ .Values.gpu.count }}
-          {{- end }}
+            {{- include "gg-core.resources" (dict "resources" .Values.resources "gpu" .Values.gpu) | nindent 12 }}
           volumeMounts:
             - name: models
               mountPath: {{ .Values.models.mountPath }}
@@ -185,6 +188,7 @@ spec:
               mountPath: /tmp
             - name: cache
               mountPath: /cache
+          {{- include "gg-core.startupProbe" . | nindent 10 }}
           {{- if .Values.probes.liveness.enabled }}
           livenessProbe:
             exec:
@@ -229,48 +233,4 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
----
-# Canary Service (for weighted traffic splitting)
-apiVersion: v1
-kind: Service
-metadata:
-  name: {{ include "gg-core.fullname" . }}-canary
-  labels:
-    {{- include "gg-core.labels" . | nindent 4 }}
-    gg-core.io/service-type: canary
-spec:
-  type: ClusterIP
-  selector:
-    {{- include "gg-core.selectorLabels" . | nindent 4 }}
-    gg-core.io/deployment-type: canary
-  ports: []
----
-# Stable Service
-apiVersion: v1
-kind: Service
-metadata:
-  name: {{ include "gg-core.fullname" . }}-stable
-  labels:
-    {{- include "gg-core.labels" . | nindent 4 }}
-    gg-core.io/service-type: stable
-spec:
-  type: ClusterIP
-  selector:
-    {{- include "gg-core.selectorLabels" . | nindent 4 }}
-    gg-core.io/deployment-type: stable
-  ports: []
----
-# Pod Disruption Budget for Stable
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  name: {{ include "gg-core.fullname" . }}-stable-pdb
-  labels:
-    {{- include "gg-core.labels" . | nindent 4 }}
-spec:
-  minAvailable: {{ .Values.canary.pdb.minAvailable | default 1 }}
-  selector:
-    matchLabels:
-      {{- include "gg-core.selectorLabels" . | nindent 6 }}
-      gg-core.io/deployment-type: stable
 {{- end }}

@@ -88,3 +88,10 @@ confidence-threshold = 0.8
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# Owner-approved 2026-12-22 (#161, #289): the one admitted git source. It must
+# be pinned by full revision (Cargo.toml and Cargo.lock hold it, and
+# test_d4_source_identity.py checks it). The D4 source, security and licence
+# review is docs/release/D4_ENGINE_SOURCE_REVIEW.md; another revision needs
+# its own. Every other git source stays denied.
+required-git-spec = "rev"
+allow-git = ["https://github.com/dialai-ca/llama-cpp-rs"]

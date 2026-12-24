@@ -28,13 +28,16 @@ pub(super) fn stop_requested(should_stop: StopCheck<'_>) -> bool {
 pub(super) struct PrefillShape {
     /// Resolved threads of the context.
     pub threads: u32,
-    /// Model tensor bytes (`LlamaModel::size`).
+    /// Schedule cost basis: model tensor bytes on a CPU-only context, zero
+    /// under GPU offload ([`prefill_schedule::cost_bytes`]).
     pub model_bytes: u64,
 }
 
 /// Prefill a prompt on the deterministic schedule, checking `should_stop`
 /// before every chunk. Returns `Ok(false)` when stopped before the prompt
-/// was fully decoded; the context is then incomplete and must be discarded.
+/// was fully decoded; the context is then incomplete and must not be used
+/// for this request again: the lease drop resets and verifies it (empty
+/// KV) before reuse, or discards it (worker context reuse plan v4 §2).
 pub(super) fn decode_prompt(
     ctx: &mut LlamaContext<'_>,
     tokens: &[LlamaToken],
@@ -47,7 +50,12 @@ pub(super) fn decode_prompt(
     let cap = decode_batch_cap(ctx, 0, tokens.len(), false, Some(MAX_PREFILL_CHUNK))?;
     let size =
         |pos, left| prefill_schedule::chunk(pos, left, shape.threads, shape.model_bytes, cap);
-    decode_chunked(ctx, tokens, 0, false, &size, should_stop)
+    let start = std::time::Instant::now();
+    let complete = decode_chunked(ctx, tokens, 0, false, &size, should_stop)?;
+    if complete {
+        super::phase_metrics::prefilled(ctx, start.elapsed(), tokens.len(), 0);
+    }
+    Ok(complete)
 }
 
 /// Decode a token range in batches bounded by the live llama.cpp context.

@@ -69,12 +69,37 @@ pub fn daemon_sandbox_config(mode: SandboxMode, runtime_config: &RuntimeConfig) 
     }
 }
 
+/// #50 runtime and environment identity, computed once before any syscall
+/// filter: resolving the executable path needs `readlink` and the OS probe
+/// needs `uname`, neither of which the seccomp allowlist permits.
+fn record_boot_identity(mode: SandboxMode, runtime_config: &RuntimeConfig) {
+    use gg_core::models::{environment_identity, runtime_identity};
+    let _ = runtime_identity::runtime_sha256();
+    let mode = format!("{mode:?}").to_ascii_lowercase();
+    let _ = environment_identity::init_environment_identity(&mode, runtime_config);
+}
+
+/// Whether this daemon is configured for GPU layer offload
+/// (`GG_CORE_N_GPU_LAYERS` > 0), read through the canonical strict resolver.
+/// Unreadable settings mean no probe: availability stays unknown.
+fn gpu_offload_configured() -> bool {
+    gg_core::config::try_load().is_ok_and(|env| env.gguf.n_gpu_layers > 0)
+}
+
 /// Apply the daemon sandbox per mode. Returns a human-readable status line
 /// on success; an `Err` must abort startup.
 pub fn apply_daemon_sandbox(
     mode: SandboxMode,
     runtime_config: &RuntimeConfig,
 ) -> Result<String, String> {
+    // At most one accelerator probe per daemon, only when GPU offload is
+    // configured, never on a request. It must stay before the identity
+    // record (the driver it loads is part of that identity) and, on Linux,
+    // before the syscall filter.
+    if gpu_offload_configured() {
+        gg_core::models::accelerator_availability::warm_accelerator_availability();
+    }
+    record_boot_identity(mode, runtime_config);
     if mode == SandboxMode::Off {
         return Ok(format!(
             "Sandbox: OFF ({}persistent process isolation is NOT applied)",

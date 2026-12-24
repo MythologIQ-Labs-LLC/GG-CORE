@@ -26,6 +26,8 @@ fn ssn_result() -> InferenceResult {
         output: "SSN 123-45-6789".into(),
         tokens_generated: 4,
         finished: true,
+        prompt_tokens: None,
+        finish_reason: None,
     }
 }
 
@@ -40,11 +42,11 @@ fn test_apply_egress_redacts_pii_output() {
         .output;
     assert!(
         !output.contains("123-45-6789"),
-        "SSN literal must be redacted, got: {output}"
+        "SSN literal must be redacted (output not printed: it may hold the value)"
     );
     assert!(
         output.contains("[REDACTED"),
-        "redaction marker expected, got: {output}"
+        "redaction marker expected (output not printed: it may hold the value)"
     );
 }
 
@@ -60,8 +62,8 @@ fn test_apply_egress_passthrough_without_pipeline() {
 
 #[tokio::test]
 async fn test_streaming_execute_rejects_injection() {
-    let engine = InferenceEngine::new(4096); // no models registered
-    let pipeline = blocking_redacting_pipeline();
+    let engine = std::sync::Arc::new(InferenceEngine::new(4096)); // no models registered
+    let pipeline = std::sync::Arc::new(blocking_redacting_pipeline());
     let (tx, mut rx) = TokenStream::new(4, crate::engine::StreamBound::default());
     let request = StreamingQueuedRequest {
         id: 1,
@@ -72,6 +74,7 @@ async fn test_streaming_execute_rejects_injection() {
         deadline: None,
         cancelled: tokio_util::sync::CancellationToken::new(),
         token_sender: tx,
+        reuse_scope: None,
     };
 
     worker_streaming::execute(&engine, None, Some(&pipeline), request).await;
@@ -125,8 +128,8 @@ fn shared_worker_ingress_rejects_flattened_untrusted_assistant_history() {
 
 #[tokio::test]
 async fn streaming_history_quote_emits_explicit_rejected_terminal() {
-    let engine = InferenceEngine::new(4096); // intentionally model-free
-    let pipeline = blocking_redacting_pipeline();
+    let engine = std::sync::Arc::new(InferenceEngine::new(4096)); // intentionally model-free
+    let pipeline = std::sync::Arc::new(blocking_redacting_pipeline());
     let (tx, mut rx) = TokenStream::new(4, crate::engine::StreamBound::default());
     let request = StreamingQueuedRequest {
         id: 186,
@@ -137,17 +140,20 @@ async fn streaming_history_quote_emits_explicit_rejected_terminal() {
         deadline: None,
         cancelled: tokio_util::sync::CancellationToken::new(),
         token_sender: tx,
+        reuse_scope: None,
     };
     worker_streaming::execute(&engine, None, Some(&pipeline), request).await;
     let frame = tokio::time::timeout(std::time::Duration::from_secs(2), rx.next())
         .await
         .expect("blocked input must not stall")
         .expect("blocked stream must emit a terminal");
-    assert!(
-        matches!(
-            frame,
-            crate::engine::StreamItem::End(crate::engine::StreamTerminal::Rejected(_))
-        ),
-        "flattened historical signature must not bypass streaming ingress"
+    let crate::engine::StreamItem::End(crate::engine::StreamTerminal::Rejected(message)) = frame
+    else {
+        panic!("flattened historical signature must not bypass streaming ingress");
+    };
+    assert_eq!(
+        message,
+        crate::scheduler::worker_ingress::INGRESS_REJECTED,
+        "stream refusal wording must equal unary/typed (#186)"
     );
 }

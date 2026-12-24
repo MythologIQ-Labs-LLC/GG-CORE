@@ -18,12 +18,18 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 
 use crate::engine::error::InferenceError;
-use crate::models::manifest::ModelManifest;
 use crate::telemetry::{log_security_event, SecurityEvent};
 
 #[path = "integrity_open.rs"]
 mod open;
 pub use open::open_nofollow;
+pub(crate) use open::open_nofollow_io;
+
+#[path = "integrity_bounded.rs"]
+mod bounded;
+#[cfg(test)]
+pub(crate) use bounded::tests::Scripted;
+pub(crate) use bounded::{sha256_exact, SizedRead, StreamFault};
 
 /// Identity of the file that was hashed: device + inode on Unix; volume
 /// serial + NTFS file index on Windows (the handle-level identity that
@@ -42,6 +48,11 @@ pub struct FileIdentity {
 }
 
 impl FileIdentity {
+    /// Size of the file when its identity was captured.
+    pub fn size_bytes(&self) -> u64 {
+        self.len
+    }
+
     /// Identity of an open handle.
     fn of_open(file: &File) -> Result<Self, InferenceError> {
         let md = file
@@ -123,8 +134,18 @@ fn windows_file_id(file: &File) -> Result<(u32, u64), InferenceError> {
 pub fn hash_file(path: &Path) -> Result<(String, FileIdentity), InferenceError> {
     let mut file = open_nofollow(path)?;
     let identity = FileIdentity::of_open(&file)?;
+    let size = identity.size_bytes();
+    let digest = crate::telemetry::load_phase::timed_bytes("custody_hash", size, || {
+        digest_stream(&mut file)
+    })?;
+    Ok((digest, identity))
+}
+
+/// Lowercase hex SHA-256 of everything `file` yields. One MiB reads keep
+/// syscall overhead negligible against storage and SHA-256 throughput.
+fn digest_stream(file: &mut std::fs::File) -> Result<String, InferenceError> {
     let mut hasher = Sha256::new();
-    let mut buf = [0u8; 65536];
+    let mut buf = vec![0u8; 1 << 20];
     loop {
         let n = file
             .read(&mut buf)
@@ -134,7 +155,7 @@ pub fn hash_file(path: &Path) -> Result<(String, FileIdentity), InferenceError> 
         }
         hasher.update(&buf[..n]);
     }
-    Ok((hex::encode(hasher.finalize()), identity))
+    Ok(hex::encode(hasher.finalize()))
 }
 
 /// Regular-file custody without a digest, for the manifest-free GGUF path:
@@ -151,54 +172,10 @@ pub fn file_sha256_hex(path: &Path) -> Result<String, InferenceError> {
     hash_file(path).map(|(hex, _)| hex)
 }
 
-/// Verify the file's digest against the manifest's declared `sha256`.
-/// Returns the identity of the hashed file for a post-load re-check.
-pub fn verify_manifest_hash(
-    model_path: &Path,
-    manifest: &ModelManifest,
-) -> Result<FileIdentity, InferenceError> {
-    let (actual, identity) = hash_file(model_path)?;
-    // A pinned manifest attests both digest and declared on-disk length.
-    // Matching the hash alone must not mark contradictory metadata valid:
-    // consumers may rely on size_bytes for pre-admission and capacity plans.
-    if identity.len != manifest.size_bytes {
-        return Err(size_mismatch(model_path, manifest, identity.len));
-    }
-    if !actual.eq_ignore_ascii_case(&manifest.sha256) {
-        log_security_event(
-            SecurityEvent::ModelHashMismatch,
-            "model file hash does not match its manifest",
-            &[
-                ("model_id", &manifest.model_id),
-                ("path", &model_path.display().to_string()),
-                ("declared", &manifest.sha256),
-                ("actual", &actual),
-            ],
-        );
-        return Err(InferenceError::ModelError(format!(
-            "model hash mismatch for '{}': manifest declares sha256 {} but the file hashes to {}",
-            manifest.model_id, manifest.sha256, actual
-        )));
-    }
-    Ok(identity)
-}
-
-fn size_mismatch(model_path: &Path, manifest: &ModelManifest, actual: u64) -> InferenceError {
-    log_security_event(
-        SecurityEvent::ModelHashMismatch,
-        "model file size does not match its manifest",
-        &[
-            ("model_id", &manifest.model_id),
-            ("path", &model_path.display().to_string()),
-            ("declared_bytes", &manifest.size_bytes.to_string()),
-            ("actual_bytes", &actual.to_string()),
-        ],
-    );
-    InferenceError::ModelError(format!(
-        "model size mismatch for '{}': manifest declares {} bytes but file has {}",
-        manifest.model_id, manifest.size_bytes, actual
-    ))
-}
+#[path = "integrity_manifest.rs"]
+mod manifest_hash;
+pub use manifest_hash::verify_manifest_hash;
+pub(crate) use manifest_hash::verify_manifest_hash_caused;
 
 /// Confirm that `path` still names the file object whose identity was
 /// captured at hash time. `lstat` semantics: a symlink swapped in never

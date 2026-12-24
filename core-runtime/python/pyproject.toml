@@ -4,9 +4,10 @@ build-backend = "maturin"
 
 [project]
 name = "gg-core"
-version = "0.7.0"
+# Taken from core-runtime/Cargo.toml by maturin (1.0.0-rc.1 -> 1.0.0rc1),
+# so the wheel version matches the native module's __version__ (PEP 440 form).
+dynamic = ["version"]
 description = "Python bindings for GG-CORE - Greatest Good - Contained Offline Restricted Execution"
-readme = "README.md"
 requires-python = ">=3.8"
 license = { text = "Apache-2.0" }
 keywords = ["inference", "llm", "machine-learning", "ai"]
@@ -25,9 +26,9 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/MythologIQ/CORE"
-Documentation = "https://github.com/MythologIQ/CORE/wiki"
-Repository = "https://github.com/MythologIQ/CORE"
+Homepage = "https://github.com/MythologIQ-Labs-LLC/GG-CORE"
+Documentation = "https://github.com/MythologIQ-Labs-LLC/GG-CORE/blob/main/docs/README.md"
+Repository = "https://github.com/MythologIQ-Labs-LLC/GG-CORE"
 
 [tool.maturin]
 features = ["python"]

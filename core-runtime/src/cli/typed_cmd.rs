@@ -4,8 +4,10 @@
 //! `CORE_AUTH_TOKEN`, sends one `typed_inference_request`, and prints the
 //! typed JSON result. All policy is enforced by the daemon.
 
+use std::io::{self, Read};
 use std::time::Duration;
 
+use super::typed_reply_shape::ReplyShape;
 use super::{get_socket_path, CliError, CliIpcClient};
 use crate::ipc::protocol::{decode_message, encode_message, IpcMessage, RequestId};
 use crate::ipc::protocol_typed::{
@@ -23,6 +25,7 @@ impl CliIpcClient {
         request: TypedInferenceRequest,
     ) -> Result<TypedResult, CliError> {
         let request_id = request.request_id;
+        let shape = ReplyShape::from_request(&request)?;
         let bytes = encode_message(&IpcMessage::TypedInferenceRequest(request))
             .map_err(|e| CliError::Protocol(e.to_string()))?;
         // An authenticated legacy daemon may not understand typed frames.
@@ -32,7 +35,9 @@ impl CliIpcClient {
         let features = self.handshake_features_on(&mut stream).await?;
         ensure_typed_feature(&features)?;
         let reply = self.exchange_data(&mut stream, &bytes).await?;
-        decode_typed_reply(&reply, request_id)
+        let result = decode_typed_reply(&reply, request_id)?;
+        shape.validate(&result)?;
+        Ok(result)
     }
 }
 
@@ -54,11 +59,13 @@ fn decode_typed_reply(bytes: &[u8], expected_id: RequestId) -> Result<TypedResul
         IpcMessage::TypedInferenceResponse(resp) if resp.request_id != expected_id => Err(
             CliError::Protocol("Typed inference response request ID mismatch".into()),
         ),
-        IpcMessage::TypedInferenceResponse(resp) => match (resp.result, resp.error) {
-            (Some(result), None) => Ok(result),
-            (_, Some(err)) => Err(CliError::Protocol(err)),
-            (None, None) => Err(CliError::Protocol("empty typed response".into())),
-        },
+        IpcMessage::TypedInferenceResponse(resp) => {
+            match (resp.result, resp.error, resp.error_code) {
+                (Some(result), None, None) => Ok(result),
+                (None, Some(err), _) => Err(CliError::Protocol(err)),
+                _ => Err(CliError::Protocol("invalid typed response outcome".into())),
+            }
+        }
         IpcMessage::Error { message, .. } => Err(CliError::Protocol(message)),
         _ => Err(CliError::Protocol("Unexpected response type".into())),
     }
@@ -69,14 +76,24 @@ fn decode_typed_reply(bytes: &[u8], expected_id: RequestId) -> Result<TypedResul
 pub struct TypedArgs {
     pub model_id: String,
     pub texts: Vec<String>,
+    pub stdin: bool,
     pub timeout_ms: u64,
 }
 
-/// Parse `--model ID --text T [--text T2 ...] [--timeout-ms MS]`.
+/// Parse `--model ID` with repeated `--text` or one `--stdin`.
 pub fn parse_typed_args(args: &[String]) -> Result<TypedArgs, String> {
     let (mut model_id, mut texts, mut timeout_ms) = (None, Vec::new(), DEFAULT_TIMEOUT_MS);
+    let mut stdin = false;
     let mut i = 0;
     while i < args.len() {
+        if args[i] == "--stdin" {
+            if stdin {
+                return Err("--stdin must not be repeated".into());
+            }
+            stdin = true;
+            i += 1;
+            continue;
+        }
         let value = args.get(i + 1).cloned();
         match (args[i].as_str(), value) {
             ("--model", Some(v)) if model_id.is_none() => model_id = Some(v),
@@ -93,25 +110,56 @@ pub fn parse_typed_args(args: &[String]) -> Result<TypedArgs, String> {
         i += 2;
     }
     let model_id = model_id.ok_or("--model is required")?;
-    if texts.is_empty() {
-        return Err("at least one --text is required".into());
+    if stdin && !texts.is_empty() {
+        return Err("--stdin cannot be combined with --text".into());
+    }
+    if !stdin && texts.is_empty() {
+        return Err("at least one --text or --stdin is required".into());
     }
     Ok(TypedArgs {
         model_id,
         texts,
+        stdin,
         timeout_ms,
     })
 }
 
+/// Read exactly one UTF-8 document, bounded before allocating or submitting.
+/// Preserve whitespace, refuse oversize/invalid input and never echo its bytes.
+fn read_stdin_text(reader: impl Read) -> Result<String, String> {
+    use crate::engine::MAX_TEXT_BYTES;
+    let mut bytes = Vec::new();
+    reader
+        .take((MAX_TEXT_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "failed to read stdin".to_string())?;
+    if bytes.len() > MAX_TEXT_BYTES {
+        return Err(format!("stdin exceeds {MAX_TEXT_BYTES} bytes"));
+    }
+    if bytes.is_empty() {
+        return Err("stdin cannot be empty".into());
+    }
+    String::from_utf8(bytes).map_err(|_| "stdin is not valid UTF-8".into())
+}
+
 /// Run `embed` or `classify`. Returns a process exit code.
 pub async fn run_typed(task: TypedTask, args: &[String]) -> i32 {
-    let parsed = match parse_typed_args(args) {
+    let mut parsed = match parse_typed_args(args) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("{e}\nUsage: gg-core-cli embed|classify --model ID --text T [--text T2 ...] [--timeout-ms MS]");
+            eprintln!("{e}\nUsage: gg-core-cli embed|classify --model ID (--text T [--text T2 ...] | --stdin) [--timeout-ms MS]");
             return 1;
         }
     };
+    if parsed.stdin {
+        match read_stdin_text(io::stdin().lock()) {
+            Ok(text) => parsed.texts.push(text),
+            Err(error) => {
+                eprintln!("Error: {error}");
+                return 1;
+            }
+        }
+    }
     let input = match parsed.texts.len() {
         1 => TypedInput::Single(parsed.texts.into_iter().next().unwrap_or_default()),
         _ => TypedInput::Batch(parsed.texts),
@@ -147,3 +195,7 @@ pub async fn run_typed(task: TypedTask, args: &[String]) -> i32 {
 #[cfg(test)]
 #[path = "typed_cmd_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "typed_stdin_tests.rs"]
+mod stdin_tests;

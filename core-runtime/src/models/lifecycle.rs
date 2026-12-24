@@ -3,7 +3,6 @@
 //! Ensures ModelRegistry and InferenceEngine are always in sync.
 //! Provides O(1) bidirectional lookup between model_id and ModelHandle.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use thiserror::Error;
 use tokio::sync::RwLock;
@@ -28,51 +27,15 @@ pub enum LifecycleError {
     /// (`GG_CORE_MAX_TOTAL_MEMORY`, also the Windows Job Object cap).
     #[error("Insufficient memory budget: {0} (raise GG_CORE_MAX_TOTAL_MEMORY or unload a model)")]
     ResourceExhausted(String),
+
+    /// The model id was replaced after the caller observed its old handle.
+    #[error("Stale model handle: {0}")]
+    StaleHandle(String),
 }
 
-/// Bidirectional O(1) lookup between model_id and ModelHandle.
-struct LookupIndex {
-    id_to_handle: HashMap<String, ModelHandle>,
-    handle_to_id: HashMap<u64, String>,
-    /// Resident-weight budget per loaded model, released on unload once no
-    /// request still holds the model.
-    residents: HashMap<String, resident::Resident>,
-}
-
-impl LookupIndex {
-    fn new() -> Self {
-        Self {
-            id_to_handle: HashMap::new(),
-            handle_to_id: HashMap::new(),
-            residents: HashMap::new(),
-        }
-    }
-
-    fn insert(&mut self, model_id: String, handle: ModelHandle) {
-        self.handle_to_id.insert(handle.id(), model_id.clone());
-        self.id_to_handle.insert(model_id, handle);
-    }
-
-    fn remove_by_id(&mut self, model_id: &str) -> Option<ModelHandle> {
-        if let Some(handle) = self.id_to_handle.remove(model_id) {
-            self.handle_to_id.remove(&handle.id());
-            return Some(handle);
-        }
-        None
-    }
-
-    fn get_handle(&self, model_id: &str) -> Option<ModelHandle> {
-        self.id_to_handle.get(model_id).copied()
-    }
-
-    fn get_id(&self, handle_id: u64) -> Option<&str> {
-        self.handle_to_id.get(&handle_id).map(|s| s.as_str())
-    }
-
-    fn contains_id(&self, model_id: &str) -> bool {
-        self.id_to_handle.contains_key(model_id)
-    }
-}
+#[path = "lifecycle_index.rs"]
+mod lookup_index;
+use lookup_index::LookupIndex;
 
 /// Unified model lifecycle coordinator.
 ///
@@ -86,6 +49,8 @@ pub struct ModelLifecycle {
     limits: Option<crate::memory::ResourceLimits>,
     /// Unloaded instances whose memory is still held.
     releases: release::ReleaseTracker,
+    /// Operator mutation authority and authenticated model sources.
+    ops: operations::OpsState,
 }
 
 impl ModelLifecycle {
@@ -96,6 +61,7 @@ impl ModelLifecycle {
             index: Arc::new(RwLock::new(LookupIndex::new())),
             limits: None,
             releases: release::ReleaseTracker::default(),
+            ops: operations::OpsState::default(),
         }
     }
 
@@ -133,23 +99,41 @@ impl ModelLifecycle {
         model: Arc<dyn Model>,
         reservation: Option<crate::memory::ResidentGuard>,
     ) -> Result<ModelHandle, LifecycleError> {
+        // Own backend and reservation *before* the first suspension.
+        // An aborted registration waiting on the index lock must not drop
+        // the guard separately while a detached native task holds the model.
+        let format = super::model_format::format_of(model.as_ref());
+        let mut entry = resident::Resident::new(model, reservation);
+        let memory_usage = entry.memory_usage();
         let mut index = self.index.write().await;
-        let mut reservation = reservation;
         let admitted = if index.contains_id(&model_id) {
             Err(LifecycleError::AlreadyLoaded(model_id.clone()))
         } else {
-            resident::admit(self.limits.as_ref(), &mut reservation, model.memory_usage())
+            // Bytes allocated before admission against *these* limits are
+            // refused, never charged after the fact (plan v4 G / I2).
+            let limits = self.limits.as_ref();
+            entry
+                .provenance(limits)
+                .and_then(|()| resident::admit(limits, entry.reservation_mut(), memory_usage))
         };
         if let Err(e) = admitted {
-            drop(model); // free backend memory before the budget returns
-            drop(reservation);
+            // A backend destructor may block or panic. Never execute it while
+            // holding the lifecycle's exclusive index lock: unrelated loads,
+            // unloads and lookups must still make progress (#219).
+            drop(index);
+            // Resident releases only after the backend's last Arc is gone,
+            // and retains budget if native destruction panics (#219).
+            drop(entry);
             return Err(e);
         }
-        let handle = self.registry.register(metadata, model.memory_usage()).await;
-        self.engine
-            .register_model(model_id.clone(), handle, Arc::clone(&model))
-            .await;
-        let entry = resident::Resident::new(model, reservation);
+        // Acquire every fallible-by-cancellation lock before the first
+        // mutation. Once both permits exist, registry, engine, and the
+        // lifecycle index commit synchronously with no intervening await.
+        // Dropping this future while waiting cannot publish a partial model.
+        let mut registry_writer = self.registry.registration_writer().await;
+        let mut engine_writer = self.engine.registration_writer().await;
+        let handle = registry_writer.insert_with_format(metadata, memory_usage, format.into());
+        engine_writer.insert(model_id.clone(), entry.clone_model());
         index.residents.insert(model_id.clone(), entry);
         index.insert(model_id, handle);
 
@@ -162,26 +146,7 @@ impl ModelLifecycle {
     /// instance is recorded as releasing *before* it leaves the registry, so
     /// a concurrent listing never misses memory that is still held.
     pub async fn unload(&self, model_id: &str) -> Result<ModelHandle, LifecycleError> {
-        let mut index = self.index.write().await;
-
-        let handle = index
-            .get_handle(model_id)
-            .ok_or_else(|| LifecycleError::NotLoaded(model_id.into()))?;
-
-        let resident = index.residents.remove(model_id);
-        let (done, watch) = resident::release_channel();
-        if let Some(info) = self.registry_info(handle).await {
-            self.releases.push(model_id.to_string(), info, watch);
-        }
-        self.engine.unregister_model(model_id).await;
-        self.registry.unregister(handle).await;
-        index.remove_by_id(model_id);
-        // Budget returns once in-flight requests release the model.
-        if let Some(entry) = resident {
-            entry.release(done);
-        }
-
-        Ok(handle)
+        self.unload_matching(model_id, None).await
     }
 
     async fn registry_info(&self, handle: ModelHandle) -> Option<super::LoadedModelInfo> {
@@ -225,12 +190,33 @@ impl ModelLifecycle {
     }
 }
 
+/// Retire an abandoned prepared backend through the same panic-safe native
+/// model/reservation boundary used for unload and failed registration (#219).
+/// The model may still be held by a detached native task.
+pub(super) fn release_prepared_reservation(
+    model: Arc<dyn Model>,
+    guard: crate::memory::ResidentGuard,
+) {
+    let (done, _unused_watch) = resident::release_channel();
+    resident::Resident::new(model, Some(guard)).release(done);
+}
+
 #[path = "lifecycle_resident.rs"]
 mod resident;
 
 #[path = "lifecycle_release.rs"]
 mod release;
 pub use release::MAX_RELEASE_WAIT;
+
+#[path = "lifecycle_operations.rs"]
+mod operations;
+pub(crate) use operations::{ArtifactSetBinding, ModelBackend, ModelSource, OperationGuard};
+
+#[path = "lifecycle_fence.rs"]
+mod fence;
+
+#[path = "lifecycle_inspection.rs"]
+mod inspection;
 
 #[cfg(test)]
 #[path = "lifecycle_tests.rs"]
@@ -241,5 +227,13 @@ mod tests;
 mod resident_tests;
 
 #[cfg(test)]
+#[path = "lifecycle_refusal_drop_tests.rs"]
+mod refusal_drop_tests;
+
+#[cfg(test)]
 #[path = "lifecycle_release_tests.rs"]
 mod release_tests;
+
+#[cfg(test)]
+#[path = "lifecycle_transition_tests.rs"]
+mod transition_tests;

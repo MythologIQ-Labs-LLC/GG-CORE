@@ -4,18 +4,22 @@
 //! configuration loading, IPC listener setup, and signal handling.
 
 mod auth_boot;
+mod chat_conversation;
 mod chat_template;
 mod cli_parser;
+mod infer_args;
 mod runtime_init;
 mod sandbox_boot;
 #[cfg(target_os = "linux")]
 mod socket_volume_setup;
+mod startup_diag;
 mod stop_signal;
 mod version_info;
 
 use std::process::ExitCode;
 
 use gg_core::cli::{get_socket_path, run_health, run_liveness, run_readiness, run_status};
+use gg_core::cli::{models_select_cmd as models_select, models_switch_cmd as models_switch};
 use gg_core::security::fips_tests;
 use gg_core::Runtime;
 
@@ -48,6 +52,7 @@ async fn main() -> ExitCode {
             ExitCode::from(run_status(&sp, json).await as u8)
         }
         "infer" => ExitCode::from(runtime_init::run_inference(&args).await as u8),
+        "structured" => ExitCode::from(gg_core::cli::structured_cmd::run(&args[2..]).await as u8),
         "embed" | "classify" => {
             use gg_core::ipc::protocol_typed::TypedTask;
             let task = if command == "embed" {
@@ -111,10 +116,7 @@ async fn run_serve(args: &[String]) -> ExitCode {
         }
     };
 
-    // #184: opt-in stop-stage trace (GG_CORE_STOP_TRACE=1), stderr only.
-    if gg_core::telemetry::stop_trace::init_from_env() {
-        eprintln!("Stop-stage trace: enabled (gg_core::stop JSON lines on stderr)");
-    }
+    startup_diag::report();
     if let Err(e) = fips_tests::run_power_on_self_tests() {
         eprintln!("FIPS self-test FAILED: {}", e);
         eprintln!("Cryptographic operations disabled. Aborting startup.");
@@ -134,6 +136,7 @@ async fn run_serve(args: &[String]) -> ExitCode {
         }
     }
     let runtime = Runtime::new(config);
+    gg_core::telemetry::install_store_recorder(&runtime.metrics_store);
     install_per_call_ceiling(&runtime, per_call_ceiling);
 
     // B-41 (#106): fail-loud startup preload through the canonical load path.
@@ -142,6 +145,7 @@ async fn run_serve(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    runtime_init::reclaim_stale_socket();
     // RC hardening (SECURITY.md Known Gap 1): apply the process sandbox after
     // preload (model files are mmapped already) and before the IPC server
     // starts. A requested sandbox that cannot apply aborts startup.
@@ -190,21 +194,17 @@ async fn run_models_cmd(args: &[String]) -> ExitCode {
             ExitCode::from(gg_core::cli::models_cmd::run_list(&sp, json).await as u8)
         }
         "load" => {
-            let Some(path) = args.get(3).filter(|a| !a.starts_with("--")) else {
-                eprintln!("Usage: GG-CORE models load <path> [--id ID]");
-                return ExitCode::FAILURE;
-            };
-            let model_id = args
-                .iter()
-                .skip(4)
-                .position(|a| a == "--id")
-                .and_then(|i| args.get(4 + i + 1))
-                .cloned();
-            ExitCode::from(
-                gg_core::cli::models_lifecycle_cmd::run_load(&sp, path, model_id).await as u8,
-            )
+            let code = gg_core::cli::models_lifecycle_cmd::run_load_args(&sp, &args[3..]).await;
+            ExitCode::from(code as u8)
         }
         "unload" => run_unload_cmd(args, &sp).await,
+        "select" => ExitCode::from(models_select::run(&args[3..], &sp).await as u8),
+        "adaptive-status" => {
+            ExitCode::from(gg_core::cli::models_adaptive_cmd::run(&args[3..], &sp).await as u8)
+        }
+        "switch" | "switch-status" | "switch-journal-archive" => {
+            ExitCode::from(models_switch::run(sub, &args[3..], &sp).await as u8)
+        }
         _ => {
             eprintln!("Unknown models subcommand: {}", sub);
             cli_parser::print_command_help("models");
@@ -230,27 +230,13 @@ async fn run_config_cmd(args: &[String]) -> ExitCode {
     }
 }
 
-/// Parse `--name <u64>` from `args`; `Ok(None)` when the flag is absent.
-fn flag_u64(args: &[String], name: &str) -> Result<Option<u64>, String> {
-    let Some(i) = args.iter().position(|a| a == name) else {
-        return Ok(None);
-    };
-    let value = args
-        .get(i + 1)
-        .ok_or_else(|| format!("{name} needs a value"))?;
-    value
-        .parse()
-        .map(Some)
-        .map_err(|_| format!("{name} must be a non-negative integer, got '{value}'"))
-}
-
 /// `models unload <id> [--wait-ms N]`.
 async fn run_unload_cmd(args: &[String], sp: &str) -> ExitCode {
     let Some(id) = args.get(3).filter(|a| !a.starts_with("--")) else {
         eprintln!("Usage: GG-CORE models unload <model-id> [--wait-ms N]");
         return ExitCode::FAILURE;
     };
-    let code = match flag_u64(args, "--wait-ms") {
+    let code = match models_switch::flag_u64(args, "--wait-ms") {
         Ok(Some(ms)) => gg_core::cli::models_release_cmd::run_unload_with_wait(sp, id, ms).await,
         Ok(None) => gg_core::cli::models_lifecycle_cmd::run_unload(sp, id).await,
         Err(e) => {

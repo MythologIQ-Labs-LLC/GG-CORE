@@ -34,6 +34,7 @@ impl Model for Declares {
             text: String::new(),
             tokens_generated: 0,
             finish_reason: crate::engine::FinishReason::MaxTokens,
+            prompt_tokens: None,
         }))
     }
     async fn unload(&mut self) -> Result<(), EngineError> {
@@ -96,7 +97,18 @@ async fn hardware_and_compiled_paths_never_become_qualified_or_loaded() {
     assert_eq!(snap.compiled, compiled_backend_capabilities());
     assert_eq!(snap.schema_version, CAPABILITY_SCHEMA_VERSION);
     let json = serde_json::to_string(&snap).unwrap();
-    assert!(!json.contains("\"target\":\"cuda\"") && !json.contains("\"target\":\"metal\""));
+    let has_cuda = json.contains("\"target\":\"cuda\"");
+    let has_metal = json.contains("\"target\":\"metal\"");
+    assert_eq!(has_cuda, cfg!(feature = "gguf-cuda"));
+    assert_eq!(
+        has_metal,
+        cfg!(all(feature = "gguf-metal", target_os = "macos"))
+    );
+    // A compiled native target is still not a loaded, ready or qualified
+    // model/accelerator. Hardware facts remain unknown without an installed probe.
+    assert!(snap.loaded.is_empty());
+    assert!(snap.qualified.is_empty());
+    assert!(snap.compiled.iter().all(|c| c.qualified_paths.is_empty()));
 }
 
 #[tokio::test]
@@ -178,4 +190,62 @@ fn existing_ipc_hardware_shape_remains_unchanged_after_profile_integration() {
     assert!(object.contains_key("logical_cpus"));
     assert_eq!(object.get("accelerators"), Some(&serde_json::Value::Null));
     assert!(hardware.logical_cpus >= 1);
+}
+
+#[tokio::test]
+async fn engine_replacement_under_same_id_is_not_attributed_to_old_handle() {
+    let (lc, engine) = rig(None);
+    let old = lc
+        .load(
+            "m".into(),
+            meta("m"),
+            Arc::new(Declares(&[InferenceCapability::TextGeneration])),
+        )
+        .await
+        .unwrap();
+    engine
+        .register_model(
+            "m".into(),
+            crate::models::ModelHandle::new(999),
+            Arc::new(Declares(&[InferenceCapability::Embedding])),
+        )
+        .await;
+    assert_eq!(lc.get_handle("m").await, Some(old));
+    assert!(capability_snapshot(&lc, &engine, true)
+        .await
+        .loaded
+        .is_empty());
+}
+
+#[tokio::test]
+async fn reload_observes_the_new_instance_and_handle_together() {
+    let (lc, engine) = rig(None);
+    let old = lc
+        .load(
+            "m".into(),
+            meta("m"),
+            Arc::new(Declares(&[InferenceCapability::TextGeneration])),
+        )
+        .await
+        .unwrap();
+    lc.unload("m").await.unwrap();
+    let new = lc
+        .load(
+            "m".into(),
+            meta("m"),
+            Arc::new(Declares(&[InferenceCapability::Embedding])),
+        )
+        .await
+        .unwrap();
+    assert_ne!(old, new);
+    let snapshot = capability_snapshot(&lc, &engine, true).await;
+    assert_eq!(snapshot.loaded.len(), 1);
+    assert_eq!(snapshot.loaded[0].handle_id, new.id());
+    assert_eq!(
+        snapshot.loaded[0].declared_only_paths,
+        vec![ServingPath::new(
+            InferenceTask::Embedding,
+            ExecutionTarget::Cpu
+        )]
+    );
 }

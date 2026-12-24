@@ -26,6 +26,8 @@ fn fixture() -> Option<(std::path::PathBuf, GgufConfig)> {
         n_ctx: 256,
         n_threads: 2,
         n_gpu_layers: 0,
+        n_contexts: 1,
+        ..Default::default()
     };
     Some((path, cfg))
 }
@@ -62,5 +64,22 @@ fn loads_from_several_threads_share_one_backend() {
             h.join().expect("thread").is_ok(),
             "concurrent load must succeed"
         );
+    }
+}
+
+#[test]
+fn zero_context_refuses_before_native_model_loading() {
+    let config = GgufConfig {
+        n_ctx: 0,
+        ..GgufConfig::default()
+    };
+    let dir = tempfile::tempdir().expect("temporary fixture directory");
+    let missing = dir.path().join("never-created.gguf");
+    match LlamaBackendInner::load(&missing, &config) {
+        Err(crate::engine::InferenceError::InputValidation(message)) => {
+            assert!(message.contains("nonzero context size"), "{message}");
+        }
+        Err(other) => panic!("wrong refusal: {other:?}"),
+        Ok(_) => panic!("zero context accepted"),
     }
 }

@@ -229,6 +229,9 @@ impl CliIpcClient {
                     }
                     // The daemon reports stream failures (unknown model,
                     // validation, engine errors) as a chunk carrying `error`.
+                    if chunk.is_final || chunk.error.is_some() {
+                        super::stream_receipt::emit(&chunk);
+                    }
                     if let Some(err) = chunk.error {
                         return Err(CliError::Protocol(err));
                     }

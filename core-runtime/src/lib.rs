@@ -163,7 +163,7 @@ impl Runtime {
         let (memory_pool, gpu_memory, context_cache) = Self::init_memory(&config);
         let model_loader = Arc::new(ModelLoader::new(config.base_path.clone()));
         let model_registry = Arc::new(ModelRegistry::new());
-        let inference_engine = Arc::new(InferenceEngine::new(config.max_context_length));
+        let inference_engine = Arc::new(Self::init_engine(&config));
         let (request_queue, batch_processor, resource_limits, output_cache) =
             Self::init_scheduler(&config);
         // Loads share the worker's limits: resident weights + per-request

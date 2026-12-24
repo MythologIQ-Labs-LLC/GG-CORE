@@ -20,6 +20,7 @@ fn manifest(arch: ModelArchitecture, caps: Vec<ModelCapability>) -> ModelManifes
         architecture: arch,
         license: "MIT".into(),
         labels: None,
+        shards: Vec::new(),
     }
 }
 

@@ -21,6 +21,8 @@
 //! | `GG_CORE_SESSION_TIMEOUT` | 3600 | Session timeout (secs) |
 //! | `GG_CORE_N_CTX` | 2048 | GGUF context window size |
 //! | `GG_CORE_N_THREADS` | 0 | Threads per GGUF context; 0 = auto: daemon `max(1, min(logical, 16) / GG_CORE_MAX_CONCURRENT)`, embedded `min(logical, 16)` |
+//! | `GG_CORE_N_GPU_LAYERS` | 0 | Explicit GGUF layer offload count; requires a compiled `gguf-cuda` or macOS `gguf-metal` inference backend. Zero preserves CPU-only execution |
+//! | `GG_CORE_FLASH_ATTN` | auto | llama.cpp flash-attention policy: exactly `auto`, `on` or `off`; `on` requires `GG_CORE_N_GPU_LAYERS` > 0 |
 //! | `GG_CORE_IPC_FRAME_LIMIT` | 16777216 | Max IPC frame size (bytes) |
 //! | `GG_CORE_MAX_CONNECTIONS` | 64 | Max concurrent IPC connections |
 //! | `GG_CORE_STREAM_STALL_MS` | 5000 | Longest wait for a non-reading stream client (min 100) |
@@ -35,12 +37,16 @@ use loaders::{
     load_batch_config, load_connection_config, load_ipc_server_config, load_queue_config,
 };
 
+#[path = "config_gguf.rs"]
+mod gguf;
 #[path = "config_loaders.rs"]
 mod loaders;
 #[path = "config_memory.rs"]
 pub mod memory;
 #[path = "config_resource.rs"]
 pub mod resource;
+pub(crate) use gguf::load_gguf_config;
+pub use gguf::GgufEnvConfig;
 pub use memory::{ConfigError, MemoryConfigError, MemoryLimits};
 pub use resource::ResourceConfigError;
 
@@ -61,25 +67,11 @@ pub struct EffectiveConfig {
     pub session_timeout_secs: u64,
     pub n_ctx: u32,
     pub n_threads: u32,
+    pub n_gpu_layers: u32,
+    pub flash_attn: crate::engine::gguf::FlashAttentionPolicy,
     pub ipc_frame_limit: usize,
     pub max_connections: usize,
     pub stream_stall_ms: u64,
-}
-
-/// GGUF-specific configuration loaded from env.
-#[derive(Debug, Clone)]
-pub struct GgufEnvConfig {
-    pub n_ctx: u32,
-    pub n_threads: u32,
-}
-
-impl Default for GgufEnvConfig {
-    fn default() -> Self {
-        Self {
-            n_ctx: 2048,
-            n_threads: 0,
-        }
-    }
 }
 
 /// All runtime configuration loaded from environment variables.
@@ -107,26 +99,6 @@ pub struct EnvConfig {
 #[deprecated(note = "use `config::try_load()?.per_call_ceiling`")]
 pub fn per_call_ceiling_from_env() -> Option<usize> {
     memory::per_call_ceiling_strict()
-}
-
-/// Fallible GGUF settings, also used by the daemon's common resolver.
-pub(crate) fn load_gguf_config() -> Result<GgufEnvConfig, ConfigError> {
-    Ok(GgufEnvConfig {
-        n_ctx: resource::from_env(
-            "GG_CORE_N_CTX",
-            2048u32,
-            128,
-            u32::MAX,
-            "decimal u32 >= 128",
-        )?,
-        n_threads: resource::from_env(
-            "GG_CORE_N_THREADS",
-            0u32,
-            0,
-            i32::MAX as u32,
-            "decimal integer in 0..=2147483647 (0 = auto)",
-        )?,
-    })
 }
 
 /// Load all configuration from environment variables.
@@ -208,6 +180,8 @@ impl EnvConfig {
             session_timeout_secs: self.session_timeout.as_secs(),
             n_ctx: self.gguf.n_ctx,
             n_threads: self.gguf.n_threads,
+            n_gpu_layers: self.gguf.n_gpu_layers,
+            flash_attn: self.gguf.flash_attn,
             ipc_frame_limit: self.ipc_server.max_frame_size,
             max_connections: self.connections.max_connections,
             stream_stall_ms: self.ipc_server.stream_stall.as_millis() as u64,

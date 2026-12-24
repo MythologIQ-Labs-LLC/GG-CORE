@@ -47,6 +47,7 @@ impl Model for MarkedModel {
             text: "secret output".into(),
             tokens_generated: 1,
             finish_reason: FinishReason::Cancelled,
+            prompt_tokens: None,
         }))
     }
     async fn unload(&mut self) -> Result<(), EngineError> {
@@ -115,6 +116,8 @@ fn a_successful_result_emits_no_release_event() {
         output: "secret output".into(),
         tokens_generated: 1,
         finished: true,
+        prompt_tokens: None,
+        finish_reason: None,
     });
     trace_stop_release(&ok, &crate::engine::StopControl::default(), 9_184_001, 5);
     let released = test_capture::events()

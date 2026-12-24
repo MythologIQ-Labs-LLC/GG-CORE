@@ -156,52 +156,17 @@ async fn handle_connection<S: AsyncReadExt + AsyncWriteExt + Unpin + Send + 'sta
                 }
             }
 
-            // Non-streaming inference runs beside the reader, like a stream,
-            // so cancel_request and disconnect reach it while it executes.
-            IpcMessage::InferenceRequest(req) => {
-                let id = req.request_id.0;
-                match requests::admit(
-                    &handler,
-                    session.as_ref(),
-                    &write_half,
-                    &active_requests,
-                    id,
-                )
-                .await
-                {
-                    requests::Admission::Run(cancel) => spawn_inference(
-                        Arc::clone(&handler),
-                        Arc::clone(&write_half),
-                        Arc::clone(&active_requests),
-                        req,
-                        cancel,
-                    ),
-                    requests::Admission::Continue => continue,
-                    requests::Admission::Close => break,
-                }
-            }
-
-            // Typed embedding/classification (#171): same admission rules.
-            IpcMessage::TypedInferenceRequest(req) => {
-                let id = req.request_id.0;
-                match requests::admit(
-                    &handler,
-                    session.as_ref(),
-                    &write_half,
-                    &active_requests,
-                    id,
-                )
-                .await
-                {
-                    requests::Admission::Run(cancel) => requests::spawn_typed(
-                        Arc::clone(&handler),
-                        Arc::clone(&write_half),
-                        Arc::clone(&active_requests),
-                        req,
-                        cancel,
-                    ),
-                    requests::Admission::Continue => continue,
-                    requests::Admission::Close => break,
+            // Non-streaming inference, typed (#171) and structured (#315)
+            // requests run beside the reader, like a stream, so cancel_request
+            // and disconnect reach them while they execute.
+            message @ (IpcMessage::InferenceRequest(_)
+            | IpcMessage::TypedInferenceRequest(_)
+            | IpcMessage::StructuredInferenceRequest(_)) => {
+                let (writer, active) = (&write_half, &active_requests);
+                let admitted =
+                    requests::admit_and_spawn(&handler, session.as_ref(), writer, active, message);
+                if !admitted.await {
+                    break; // 401: the connection closes
                 }
             }
 
@@ -291,26 +256,6 @@ async fn register_request(active: &ActiveRequests, id: u64) -> Option<Cancellati
     Some(cancel)
 }
 
-/// Run one non-streaming request and write its single response frame. The
-/// ID is released before the write: a cancel arriving after completion
-/// correctly reports `cancelled: false`.
-fn spawn_inference<W: AsyncWriteExt + Unpin + Send + 'static>(
-    handler: Arc<IpcHandler>,
-    writer: Arc<ConnWriter<W>>,
-    active: ActiveRequests,
-    request: super::protocol::InferenceRequest,
-    cancel: CancellationToken,
-) {
-    tokio::spawn(async move {
-        let id = request.request_id.0;
-        let response = handler.handle_inference_controlled(request, cancel).await;
-        active.lock().await.remove(&id);
-        if let Ok(bytes) = encode_message(&IpcMessage::InferenceResponse(response)) {
-            let _ = writer.write_frame(&bytes).await;
-        }
-    });
-}
-
 /// Accept one connection, acquire a guard, and spawn a handler task.
 pub(super) fn spawn_connection<S: AsyncReadExt + AsyncWriteExt + Unpin + Send + 'static>(
     stream: S,
@@ -351,6 +296,10 @@ mod control_tests;
 mod inference_tests;
 
 #[cfg(test)]
+#[path = "server_structured_tests.rs"]
+mod structured_tests;
+
+#[cfg(test)]
 #[path = "server_poison_tests.rs"]
 mod poison_tests;
 
@@ -369,6 +318,10 @@ mod release_daemon;
 #[cfg(test)]
 #[path = "server_release_tests.rs"]
 mod release_tests;
+
+#[cfg(test)]
+#[path = "server_switch_tests.rs"]
+mod switch_tests;
 
 #[cfg(all(test, feature = "gguf"))]
 #[path = "server_release_real_model_tests.rs"]

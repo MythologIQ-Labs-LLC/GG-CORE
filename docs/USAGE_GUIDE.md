@@ -198,6 +198,33 @@ A rejected prompt surfaces as `InferenceError::SecurityRejected`. There is no
 way to reach the engine around the security pipeline: `InferenceEngine::run*`
 is crate-private.
 
+Typed inference (ONNX embedding / text-classification models, `onnx`
+feature) has its own secure entry point:
+
+```rust
+use gg_core::engine::{InferenceCapability, InferenceInput, InferenceOutput};
+
+let output = runtime
+    .infer_typed(
+        &loaded.model_id,
+        InferenceInput::TextBatch(vec!["a cat sits".into(), "stock prices fell".into()]),
+        InferenceCapability::Embedding,
+        Some(30_000), // timeout_ms; None = no deadline, Some(0) is refused
+    )
+    .await?;
+if let InferenceOutput::EmbeddingBatch(rows) = output { /* one row per input */ }
+```
+
+Order of controls (same as the daemon's typed worker): input validation
+(`MAX_TEXT_BYTES` = 65536 bytes per non-empty text, 1..=`MAX_BATCH_SIZE` = 32
+texts) → ingress scan of every text (any block ⇒ `SecurityRejected`) →
+working-memory admission → engine (capability check, deadline, output
+validation: finite vectors, labels and confidences in [0, 1]) → egress
+sanitization of classification labels. Embedding accepts `Text` (→
+`Embedding`) or `TextBatch` (→ `EmbeddingBatch`); classification accepts
+`Text` only (→ `Classification`; batches are refused explicitly). A model
+without the requested capability fails with `InvalidParams`.
+
 ## 5. Security API (embedding hosts)
 
 Real signatures (see `SECURITY.md` for the posture and maturity table):
@@ -230,7 +257,56 @@ Generated header: `core-runtime/include/gg_core.h`. Core calls:
 `core_infer_bounded` / `core_infer_streaming` (one callback with the full
 output today; per-token FFI streaming is tracked work). All inference routes
 through the secure façade; injection rejections return a `SecurityRejected`
-error code. Errors carry thread-local messages (`core_last_error`).
+error code. Errors carry thread-local messages (`core_get_last_error`).
+
+The generated header currently uses cbindgen's default C++ output
+(`enum class`, `constexpr`, declarations inside `extern "C"`): compile a
+consumer as C++, or declare the prototypes and structs below in C.
+
+Typed inference (embedding / classification, `ffi` + `onnx` features), routed
+through `Runtime::infer_typed` (validation, ingress scan, admission, engine,
+egress) — never directly to the model:
+
+```c
+CoreErrorCode core_embed(CoreRuntime *runtime, CoreSession *session,
+                         const char *model_id, const char *text,
+                         uint64_t timeout_ms, CoreEmbeddingResult *out_result);
+CoreErrorCode core_embed_batch(CoreRuntime *runtime, CoreSession *session,
+                               const char *model_id, const char *const *texts,
+                               uintptr_t text_count, uint64_t timeout_ms,
+                               CoreEmbeddingResult *out_result);
+CoreErrorCode core_classify(CoreRuntime *runtime, CoreSession *session,
+                            const char *model_id, const char *text,
+                            uint64_t timeout_ms, CoreClassificationResult *out_result);
+void core_free_embedding_result(CoreEmbeddingResult *result);
+void core_free_classification_result(CoreClassificationResult *result);
+
+struct CoreEmbeddingResult { float *vectors; uintptr_t count; uintptr_t dimensions; };
+struct CoreLabelScore { char *label; float confidence; };
+struct CoreClassificationResult {
+  char *label; float confidence; CoreLabelScore *all_labels; uintptr_t label_count;
+};
+```
+
+- `model_id` is the registered model id (by default the loader's model name;
+  read it with `core_model_info` after `core_model_load`).
+- Bounds, enforced before anything is allocated: each text is non-empty
+  valid UTF-8 of at most `MAX_TEXT_BYTES` (65536) bytes, scanned for its NUL
+  over at most that many bytes + 1; `model_id` at most `MAX_MODEL_ID_BYTES`
+  (1024); `text_count` in 1..=`MAX_BATCH_SIZE` (32), checked before `texts`
+  is read. Violations return `InvalidParams` (null pointers `NullPointer`).
+- `timeout_ms` 0 means no deadline.
+- Errors: `ModelNotFound` (not loaded), `SecurityRejected` (ingress policy),
+  `InvalidParams` (bounds, or a model without the requested capability, or
+  a classification batch), `Timeout`, `InferenceFailed`, session errors as
+  for `core_infer`. A panic is caught and returned as `Internal`.
+- Ownership: on every return with a non-null `out_result`, the struct is
+  first reset to empty, so freeing after a failure is always safe. Results
+  are allocated by GG-CORE and must be released only with the matching
+  `core_free_*` function (never `free()`); the free functions accept null,
+  reset the struct, and are no-ops on an already-freed (reset) struct.
+  `vectors` holds `count * dimensions` floats, row-major, rows in input
+  order. Label strings are owned by the classification result.
 
 ## 7. Python (feature `python`)
 
@@ -238,6 +314,33 @@ PyO3 module with sync + async sessions, context managers, iterator streaming,
 typed exception hierarchy, PEP 561 stubs. `Session.load_model(path)` /
 `unload_model(id)` / `infer(...)` follow the same canonical load path and
 secure façade as every other surface.
+
+Typed inference (wheel built with the `onnx` feature) goes through the same
+`Runtime::infer_typed` façade as the C FFI:
+
+```python
+import gg_core
+
+rt = gg_core.Runtime(auth_token="token", base_path="/opt/gg-core")
+with rt.session() as s:
+    s.load_model("models/minilm/model.onnx")       # registered id: loader model name
+vec = rt.embed("model", "a cat sits")              # list[float]
+rows = rt.embed("model", ["a cat sits", "dogs"])   # list[list[float]], input order
+v = rt.classify("classifier", "great film", timeout_ms=30_000)
+# {"label": str, "confidence": float, "all_labels": [(str, float), ...]}
+```
+
+- `Runtime.embed(model_id, text, timeout_ms=None)` takes a `str` or a
+  list/tuple of 1..=32 `str`; `Runtime.classify(model_id, text,
+  timeout_ms=None)` takes one `str`. Each text is non-empty and at most 65536
+  UTF-8 bytes (checked before it is copied); `timeout_ms` must be > 0.
+- Wrong input types raise `TypeError`; bounds, security rejection, unknown
+  model, unsupported task, timeout and execution failures raise
+  `gg_core.InferenceError`; session failures `gg_core.AuthenticationError`.
+- The runtime authenticates one session for typed calls and reuses it,
+  re-authenticating only when it expired; the GIL is held during the call.
+- Consumer tests: `core-runtime/python/tests/test_typed_inference.py`
+  (requires an installed wheel; see the module docstring for fixtures).
 
 ## 8. IPC protocol
 

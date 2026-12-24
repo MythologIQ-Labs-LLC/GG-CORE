@@ -29,6 +29,10 @@ use tokio::sync::Mutex;
 /// text. Matches the worker's rejection string (`scheduler/worker.rs`).
 const REJECTION_MESSAGE: &str = "request rejected by security policy";
 
+// Typed (embedding/classification) façade entry (#171), Section 4 sidecar.
+#[path = "runtime_facade_typed.rs"]
+mod typed;
+
 /// Build a SmartLoader callback that validates paths and registers
 /// models in the given registry, producing globally unique handles.
 pub(crate) fn build_loader_callback(
@@ -73,7 +77,10 @@ impl Runtime {
         if !verdict.allowed {
             return Err(InferenceError::SecurityRejected(REJECTION_MESSAGE.into()));
         }
-        let mut result = self.inference_engine.run(model_id, prompt, params).await?;
+        let mut result = self
+            .inference_engine
+            .run_embedded(model_id, prompt, params, Some(&self.resource_limits))
+            .await?;
         let s = self.security.sanitize_output(&result.output);
         telemetry::record_output_sanitize(model_id, s.latency_us, s.redactions as u64);
         result.output = s.output;
@@ -121,6 +128,35 @@ impl Runtime {
                 engine.run_stream_sync(&mid, &prompt, &cfg, sender, Some(security.as_ref()), None);
         });
         Ok(stream)
+    }
+
+    /// The inference engine with operator speculation applied
+    /// (`GG_CORE_SPECULATIVE`, off by default). The daemon's resolver
+    /// already refused invalid GGUF settings at startup (`config::try_load`);
+    /// a value unreadable here leaves speculation off and is logged.
+    pub(crate) fn init_engine(config: &RuntimeConfig) -> crate::engine::InferenceEngine {
+        #[allow(unused_mut)]
+        let mut engine = crate::engine::InferenceEngine::new(config.max_context_length);
+        #[cfg(feature = "advanced")]
+        match crate::config::load_gguf_config() {
+            Ok(gguf) => {
+                if let Err(error) = engine.configure_operator_speculation(&gguf.speculative) {
+                    tracing::error!(
+                        target: "gg_core::speculative",
+                        %error,
+                        "operator speculation not applied"
+                    );
+                }
+            }
+            Err(error) => {
+                tracing::warn!(
+                    target: "gg_core::speculative",
+                    %error,
+                    "GGUF settings unreadable; speculation off"
+                );
+            }
+        }
+        engine
     }
 
     pub(crate) fn init_memory(config: &RuntimeConfig) -> (MemoryPool, GpuMemory, ContextCache) {
