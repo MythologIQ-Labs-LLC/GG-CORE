@@ -10,6 +10,7 @@ drain refusal, a failed target (truncated copy) with restore, and refusal
 with no model resident. Nothing is simulated: every answer comes from a real
 model, attributed by its greedy fingerprint.
 """
+import argparse
 import json
 import os
 import shutil
@@ -22,6 +23,7 @@ from adaptive_native_lib import Daemon, daemon_env, infer, sha256_file
 import adaptive_native_measure as m
 import d6_sampling as gpu
 from cold_switch_report import summarise
+import cold_switch_baseline as baseline
 
 TOTAL = 4 << 30
 HIGH_NAME, HIGH_TEMPLATE = os.environ.get(
@@ -153,15 +155,17 @@ def references(d, model, template):
             "long": long["output"] if long["ok"] is True else None}
 
 
-def journey(d, run, trips):
+def journey(d, run, trips, empty_baseline=None):
     R = {"switches": [], "refs": {"low": references(d, *LOW)}}
     time.sleep(15)
     for trip in range(trips):
         R["switches"].append(switch(d, LOW, HIGH))
         if trip == 0:
             R["refs"]["high"] = references(d, *HIGH)
+        R["switches"][-1]["probes_completed_ms"] = baseline.now_ms()
         time.sleep(20)
         R["switches"].append(switch(d, HIGH, LOW))
+        R["switches"][-1]["probes_completed_ms"] = baseline.now_ms()
         time.sleep(20)
     R["drain_refusal"] = drain_refusal(d)
     R["failed_target"] = failed_target(d, run)
@@ -170,41 +174,77 @@ def journey(d, run, trips):
     R["unload"] = d.cli("models", "unload", "low", "--wait-ms", "30000")
     R["unload_timing"] = {"requested_ms": requested, "completed_ms": int(time.time() * 1000)}
     R["no_resident"] = {t: infer(d, t, tpl, m.FINGERPRINT, 16) for t, tpl in (LOW, HIGH)}
-    time.sleep(30)  # Collect the existing D6 post-unload observation window.
+    if empty_baseline is not None:
+        if R["unload"]["exit"] != 0:
+            raise ValueError("baseline-final-unload-refused")
+        empty_baseline["final_empty"] = baseline.empty_window(d)
+    else:
+        time.sleep(30)  # Collect the existing D6 post-unload observation window.
     return R
 
 
 def main():
-    exe, run, out, low, high = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], sys.argv[5]
-    trips = int(sys.argv[6]) if len(sys.argv) > 6 else 3
-    layers = gpu.gpu_layers()  # Refuse a bad value before anything is staged.
+    parser = argparse.ArgumentParser(description=__doc__)
+    for flag in ("exe", "run", "out", "low", "high"):
+        parser.add_argument(flag, type=Path)
+    parser.add_argument("trips", type=int, nargs="?", default=3)
+    parser.add_argument("--empty-baseline", action="store_true",
+                        help="observe cold/warmed/final empty memory in the same daemon; requires fresh run directory")
+    args = parser.parse_args()
+    exe, run, out, low, high = (p.resolve() for p in (args.exe, args.run, args.out, args.low, args.high))
+    trips = args.trips
+    layers = gpu.gpu_layers()
     if trips < 1:
         raise ValueError("round trips must be positive")
+    if args.empty_baseline:
+        if (trips < 10 or run == out or run.is_relative_to(out) or out.is_relative_to(run)
+                or any(p.is_relative_to(run) or p.is_relative_to(out) for p in (exe, low, high))
+                or (run.exists() and any(run.iterdir()))
+                or not HIGH_NAME.endswith(".gguf") or "/" in HIGH_NAME or "\\" in HIGH_NAME
+                or ":" in HIGH_NAME):
+            raise ValueError("baseline requires ten trips and fresh disjoint stage/output")
     out.mkdir(parents=True, exist_ok=True)
     if any(out.iterdir()):
         raise ValueError("output directory must be empty")
     digests = stage(run, low, high)
+    result = {"exe": str(exe), "exe_sha256": sha256_file(exe), "models": digests, "limit_bytes": TOTAL,
+              "n_gpu_layers": layers, "round_trips": trips, "collector_status": "INCOMPLETE"}
+    record = {} if args.empty_baseline else None
+    if record is not None:
+        result["empty_baseline"] = record
     d = Daemon(run, exe, daemon_env("sw", TOTAL, layers), "switch")
-    d.start(STAGED["low"], "low", out)
-    watch = Watch(d)
-    vram = gpu.start_vram(d.proc.pid, watch.halt, layers)  # None on a CPU run
-    result = {"exe": exe, "exe_sha256": sha256_file(exe), "models": digests, "limit_bytes": TOTAL,
-              "n_gpu_layers": layers, "round_trips": trips, "daemon_pid": d.proc.pid, "load_ms": d.wait_loaded("low")}
-    watch.start()
+    watch, vram = None, None
     try:
-        result.update(journey(d, run, trips))
+        d.start(None if args.empty_baseline else STAGED["low"], None if args.empty_baseline else "low", out)
+        result["daemon_pid"] = d.proc.pid
+        watch = Watch(d)
+        vram = gpu.start_vram(d.proc.pid, watch.halt, layers)
+        if record is not None:
+            baseline.prepare(d, STAGED["low"], lambda: references(d, *LOW), record)
+        result["load_ms"] = (record["journey_load"]["state"]["at_ms"] - record["journey_load"]["started_ms"]
+                             if record is not None else d.wait_loaded("low"))
+        if result["load_ms"] is None:
+            raise ValueError("low model not loaded")
+        watch.start()
+        result.update(journey(d, run, trips, record))
+        result["collector_status"] = "COMPLETE"
     finally:
-        watch.halt.set()
-        result["vram"] = gpu.vram_receipt(vram)
-        result["stop"] = d.stop()
-        watch.join(timeout=65)
-        result["readiness_poller_finished"] = watch.finished and not watch.is_alive()
-    result["readiness"] = watch.events
-    result["models_after"] = {t: sha256_file(run / p) for t, p in STAGED.items()}
-    receipt = out / "cold-switch.json"
-    receipt.write_text(json.dumps(result, indent=1), encoding="utf-8")
+        if watch is not None:
+            watch.halt.set()
+        try:
+            result["vram"] = gpu.vram_receipt(vram)
+        finally:
+            if d.proc is not None:
+                result["stop"] = d.stop()
+            if watch is not None and watch.ident is not None:
+                watch.join(timeout=65)
+                result["readiness_poller_finished"] = watch.finished and not watch.is_alive()
+                result["readiness"] = watch.events
+            result["models_after"] = {t: sha256_file(run / p) for t, p in STAGED.items()}
+            result["exe_sha256_after"] = sha256_file(exe)
+            (out / "cold-switch.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     result["summary"] = summarise(out, result)
-    receipt.write_text(json.dumps(result, indent=1), encoding="utf-8")
+    (out / "cold-switch.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     print(json.dumps(result["summary"], indent=1))
 
 

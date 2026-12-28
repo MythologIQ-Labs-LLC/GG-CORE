@@ -12,6 +12,7 @@ from pathlib import Path
 from adaptive_native_report import job, parse, parse_samples, reclamation
 from d6_gpu_report import around, vram_rows
 from d6_recheck import unload_window
+from cold_switch_baseline import evaluate as evaluate_baseline
 
 LIMIT = 4 << 30
 TIERS = ("low", "high")
@@ -180,7 +181,10 @@ def screen(out):
                                            and gpu.get("post_unload_mib") is not None)
     else:
         checks["vram_mode_and_coverage"] = False
-    return dict(classification="DEV-RUN", screen="CONSISTENT" if all(checks.values()) else "REVIEW",
+    measured = evaluate_baseline(data, rows)
+    if "empty_baseline" in data:
+        checks["same_process_baseline_observed"] = measured["status"] == "OBSERVED"
+    return dict(memory_baseline=measured, classification="DEV-RUN", screen="CONSISTENT" if all(checks.values()) else "REVIEW",
                 evidence_attested=False, checks=checks, job=summary, transitions=resident, post_unload=post, gpu=gpu,
                 receipt_sha256=sha256(receipt).hexdigest(), memory_sha256=sha256(memory).hexdigest())
 
