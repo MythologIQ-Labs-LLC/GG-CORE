@@ -130,7 +130,7 @@ class Peer:
                         send(conn, raw=b'{"type":"stream_chunk","extra":1e9999}')
                         return
                     if self.fault == "text-cap":
-                        chunk["text"] = "X" * (collector.MAX_TEXT + 1)
+                        chunk["text"] = "🧪" * (collector.MAX_TEXT // 4 + 1)
                     if self.fault == "deadline":
                         time.sleep(0.2)
                         return
@@ -250,6 +250,14 @@ class CollectTests(unittest.TestCase):
             out.mkdir()
             with self.assertRaises(FileExistsError):
                 collector.collect(*inputs(), str(root/"nonexistent"), out, Peer.token)
+
+    def test_campaign_cell_cap(self):
+        data = inputs(cases=129)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            with self.assertRaisesRegex(ValueError, "cell limit"):
+                collector.collect(*data, "/nonexistent", out, Peer.token)
+            self.assertFalse(out.exists())
 
     def test_settings_pin_and_local_only(self):
         data = list(inputs())

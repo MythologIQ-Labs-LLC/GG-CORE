@@ -16,7 +16,8 @@ import time
 import paired_custody as c
 
 MAX_FRAME = 16 * 1024**2
-MAX_TEXT = 65536
+MAX_TEXT = 8192  # UTF-8 bytes of retained synthetic output per cell
+MAX_CELLS = 512
 MAX_FRAMES = 65536
 SPEC_FIELDS = {"schema", "model_id", "handle_id", "timeout_ms", "rendering",
                "sampling", "cache_condition"}
@@ -143,6 +144,7 @@ def validate(panel, ps, profile, fs, plan, plan_sha, spec, spec_sha):
               and spec["cache_condition"] == "planned-only-not-observed",
               "invalid collector settings")
     c.require(not plan["blocked"], "context-overflow cohort blocked")
+    c.require(len(plan["schedule"]) <= MAX_CELLS, "collector cell limit")
     # The 128-bit plan tag is narrowed to a wire u64 only after checking uniqueness.
     ids = [int(cell["tag"][:16], 16) for cell in plan["schedule"]]
     c.require(all(ids) and len(ids) == len(set(ids)), "wire request ID collision")
@@ -167,6 +169,7 @@ def stream_cell(wire, cell, rid, prompt, spec, limit, token):
     start = time.monotonic_ns()
     first = None
     text = ""
+    text_bytes = 0
     frames = 0
     terminal = []
     truncated = False
@@ -193,13 +196,14 @@ def stream_cell(wire, cell, rid, prompt, spec, limit, token):
                 raise ProtocolError("invalid text")
             if part:
                 # Reject lone surrogates before persisting text.
-                part.encode("utf-8")
+                part_size = len(part.encode("utf-8"))
                 if first is None:
                     first = time.monotonic_ns()
-                if len(text) + len(part) > MAX_TEXT:
+                if text_bytes + part_size > MAX_TEXT:
                     truncated = True
                     raise ProtocolError("retention cap")
                 text += part
+                text_bytes += part_size
                 if token in text:
                     text = ""
                     raise ProtocolError("credential echo")

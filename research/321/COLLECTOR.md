@@ -48,7 +48,10 @@ python research/321/paired_collect.py \
 ```
 
 The directory must not exist. Invalid pins, a plan with context overflow,
-invalid settings, or request-ID collisions fail before connecting. The client
+invalid settings, a campaign exceeding 512 cells, or request-ID collisions
+fail before connecting. Each cell retains at most 8 KiB of UTF-8 text so a
+maximal campaign remains within the existing 32 MiB capture bundle reader
+limit (including JSON escaping and record overhead). The client
 authenticates once, checks the model roster before each request and after a
 clean terminal, and submits serial requests in the exact predeclared order.
 Each reply is bounded strict UTF-8 JSON with duplicate/nonfinite rejection and
