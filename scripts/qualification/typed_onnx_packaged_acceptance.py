@@ -3,6 +3,7 @@
 No downloads or sandbox setup. Child auth uses the environment.
 Receipts exclude model I/O, secrets, local paths and process logs."""
 import argparse
+from contextlib import nullcontext
 from installed_runtime_pin import add_runtime_args, runtime_receipt
 from onnx_fixture_pin import require_sibling_tokenizer
 import hashlib
@@ -17,7 +18,7 @@ import subprocess
 from daemon_json_contract import strict_document, version_has_feature
 import tempfile
 
-from journey_cli import JourneyError, finish_daemon, open_log
+from journey_cli import JourneyError, finish_daemon
 from typed_onnx_negative import NegativeError, unauthenticated_refused
 from typed_onnx_readiness import wait_typed_ready
 
@@ -179,6 +180,27 @@ def exercise_models(binary, env, spec):
             "missing_auth": "pass"}
 
 
+def new_daemon_log(path, receipt):
+    """Never append to or truncate an existing file, including input aliases."""
+    if path is None:
+        return nullcontext(subprocess.DEVNULL)
+    if receipt is not None and Path(path).resolve() == Path(receipt).resolve():
+        raise AcceptanceError("daemon-log-is-receipt")
+    try:
+        return Path(path).open("xb")
+    except FileExistsError as exc:
+        raise AcceptanceError("daemon-log-already-exists") from exc
+
+
+def verified_input_pins(spec, spec_bytes):
+    """Receipt of exact verified input digests; no paths or model content."""
+    return {"spec_sha256": hashlib.sha256(spec_bytes).hexdigest(),
+            "binary_sha256": spec["binary_sha256"],
+            "models": {task: {key: spec[task][key] for key in
+                              ("model_sha256", "tokenizer_sha256", "manifest_sha256")}
+                       for task in ("embedding", "classification")}}
+
+
 def run_checks(binary, spec, stage, timeout, stress=False, daemon_log=None, receipt=None):
     # A fresh endpoint/token tie the client to the daemon; no resource/sandbox overrides.
     env = {k: v for k, v in os.environ.items() if k != "CORE_AUTH_TOKEN" and not k.startswith("GG_CORE_")}
@@ -192,8 +214,8 @@ def run_checks(binary, spec, stage, timeout, stress=False, daemon_log=None, rece
         for task in ("embedding", "classification"):
             m = spec[task]
             args.extend(["--model", m["model"], "--model-id", m["id"]])
-        log = open_log(daemon_log, receipt)
-        daemon = subprocess.Popen(args, cwd=stage, env=env, stdout=log, stderr=log)
+        with new_daemon_log(daemon_log, receipt) as log:
+            daemon = subprocess.Popen(args, cwd=stage, env=env, stdout=log, stderr=log)
         try:
             failure = wait_typed_ready(_invoke_probe, binary, env, daemon, timeout)
             if failure is not None:
@@ -213,33 +235,43 @@ def main(argv=None):
         parser.add_argument(flag, type=Path, required=True)
     parser.add_argument("--startup-timeout", type=int, default=180)
     parser.add_argument("--stress", action="store_true")
-    parser.add_argument("--daemon-log", type=Path, help="local daemon output (not in receipt)")
+    parser.add_argument("--daemon-log", type=Path, help="new local daemon output file (must not exist; not in receipt)")
     add_runtime_args(parser)
     args = parser.parse_args(argv)
     receipt = {"schema": 1, "status": "FAIL", "scope": "offline_packaged_typed_onnx_functional",
                "not_proven": ["sandbox_containment", "cross_platform", "long_run",
                               "memory_reclamation", "release_qualification"]}
+    # Reserve a fresh file before reading inputs. Exclusive creation refuses
+    # existing files, including symlinks/hardlinks to pinned artifacts.
+    # No failure path may truncate the spec, package, model, or prior receipt.
     try:
-        if not 1 <= args.startup_timeout <= 900:
-            raise AcceptanceError("invalid-startup-timeout")
-        spec = strict_document(args.spec.read_text(encoding="utf-8"))
-        binary = verify_spec(spec, args.stage)
-        receipt["runtime_custody"] = runtime_receipt(args, binary, spec["source_commit"])
-        receipt.update(source_commit=spec["source_commit"], binary_sha256=spec["binary_sha256"],
-                       model_sha256={t: spec[t]["model_sha256"] for t in ("embedding", "classification")},
-                       platform=platform.system())
-        if args.stress:
-            receipt["scope"] = "hosted_or_local_packaged_typed_onnx_bounded_stress"
-        receipt["checks"] = run_checks(binary, spec, args.stage.resolve(), args.startup_timeout,
-                                       args.stress, args.daemon_log, args.receipt)
-        receipt["status"] = "PASS"
-    except (AcceptanceError, JourneyError, OverflowError, ValueError, KeyError, OSError, TypeError,
-            subprocess.SubprocessError) as exc:
-        receipt["error_code"] = (str(exc) if isinstance(exc, (AcceptanceError, JourneyError))
-                                 else "invalid-input-or-environment")
-    # Operator chooses a protected receipt directory.
-    args.receipt.parent.mkdir(parents=True, exist_ok=True)
-    args.receipt.write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        args.receipt.parent.mkdir(parents=True, exist_ok=True)
+        output = args.receipt.open("x", encoding="utf-8")
+    except OSError:
+        print("FAIL: typed ONNX receipt output unavailable or already exists")
+        return 1
+    with output:
+        try:
+            if not 1 <= args.startup_timeout <= 900:
+                raise AcceptanceError("invalid-startup-timeout")
+            spec_bytes = args.spec.read_bytes()
+            spec = strict_document(spec_bytes.decode("utf-8"))
+            binary = verify_spec(spec, args.stage)
+            receipt["runtime_custody"] = runtime_receipt(args, binary, spec["source_commit"])
+            receipt["inputs"] = verified_input_pins(spec, spec_bytes)
+            receipt.update(source_commit=spec["source_commit"], binary_sha256=spec["binary_sha256"],
+                           model_sha256={t: spec[t]["model_sha256"] for t in ("embedding", "classification")},
+                           platform=platform.system())
+            if args.stress:
+                receipt["scope"] = "hosted_or_local_packaged_typed_onnx_bounded_stress"
+            receipt["checks"] = run_checks(binary, spec, args.stage.resolve(), args.startup_timeout,
+                                           args.stress, args.daemon_log, args.receipt)
+            receipt["status"] = "PASS"
+        except (AcceptanceError, JourneyError, OverflowError, ValueError, KeyError, OSError, TypeError,
+                subprocess.SubprocessError) as exc:
+            receipt["error_code"] = (str(exc) if isinstance(exc, (AcceptanceError, JourneyError))
+                                     else "invalid-input-or-environment")
+        output.write(json.dumps(receipt, sort_keys=True, indent=2) + "\n")
     print(f"{receipt['status']}: typed ONNX packaged functional acceptance")
     return 0 if receipt["status"] == "PASS" else 1
 
