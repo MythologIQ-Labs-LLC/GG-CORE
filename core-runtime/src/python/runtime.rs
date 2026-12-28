@@ -95,12 +95,12 @@ impl Runtime {
 
     /// Create an async session
     ///
-    /// Returns an async session for use with asyncio.
+    /// Returns an async session immediately for use with asyncio.
     ///
     /// Example:
     /// ```python
-    /// async with await runtime.session_async() as session:
-    ///     result = await session.infer("model", tokens)
+    /// async with runtime.session_async() as session:
+    ///     result = await session.infer("model", "Hello")
     /// ```
     fn session_async(&self) -> PyResult<AsyncSession> {
         let token = self.authenticate()?;
