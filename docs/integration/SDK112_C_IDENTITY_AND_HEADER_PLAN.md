@@ -1,6 +1,8 @@
 # #112 C producer identity and header namespace proposal
 
-**Status: proposed for explicit ABI review/owner disposition; HOLD.** This
+**Historical design proposal (preserved for decision traceability).** The owner
+subsequently approved the exact ABI and 3-retain/34-exclude disposition for
+isolated implementation/review. See [implementation custody and migration](SDK112_C_IDENTITY_IMPLEMENTATION.md). The proposal below describes the original HOLD, not the current implementation decision. This
 proposal and source-only controls do not add functions, delete macros, change
 the generated header, or authorize a qualification allocation. The isolated
 C-only hosted run remains at its previously authorized SHA.

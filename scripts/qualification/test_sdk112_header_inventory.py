@@ -1,6 +1,8 @@
 """Model-free source snapshot controls. No DLL, compiler or runner required."""
 import copy
 import json
+import os
+from pathlib import Path
 import unittest
 
 import sdk112_header_inventory as h
@@ -9,7 +11,7 @@ import sdk112_header_inventory as h
 class HeaderInventoryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.raw = h.HEADER.read_bytes()
+        cls.raw = Path(os.environ.get("SDK112_HISTORICAL_HEADER", str(h.HEADER))).read_bytes()
         cls.baseline = json.loads(h.BASELINE.read_text(encoding="utf-8"))
 
     def changed(self, old, new):
