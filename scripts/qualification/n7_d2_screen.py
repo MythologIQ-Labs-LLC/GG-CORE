@@ -6,6 +6,8 @@ import math
 from pathlib import Path
 import sys
 
+# -I excludes the script directory; resolve only our checked-out sibling module.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import n7_stop_stage_report as gate
 
 LIMITS = {"prefillCancel": (1000, 1500), "prefillDeadline": (1000, 1500),

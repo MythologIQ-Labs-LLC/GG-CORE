@@ -53,10 +53,10 @@ def _system_delta(begin, end, reasons):
     except (KeyError, TypeError):
         reasons.append("system counters missing or malformed")
         return None, None
-    idle = last["idleTicks"] - first["idleTicks"]
-    # GetSystemTimes kernel time includes idle time.
-    total = sum(last[f] - first[f] for f in ("kernelTicks", "userTicks"))
-    if total <= 0 or not 0 <= idle <= total:
+    idle, kernel, user = (last[f] - first[f] for f in SYSTEM_FIELDS)
+    # GetSystemTimes kernel time includes idle time; no component may regress.
+    total = kernel + user
+    if total <= 0 or min(idle, kernel, user) < 0 or idle > kernel:
         reasons.append("system counters did not advance consistently")
         return None, None
     return total, total - idle
@@ -66,7 +66,15 @@ def _processes(snapshot):
     rows = snapshot.get("processes")
     if not isinstance(rows, list) or not all(isinstance(p, dict) for p in rows):
         raise TypeError
-    return {(p.get("role"), p.get("pid")): p.get("cpuTicks") for p in rows}
+    out, pids = {}, set()
+    for p in rows:
+        role, pid = p.get("role"), p.get("pid")
+        if (not isinstance(role, str) or not re.fullmatch(r"[A-Za-z0-9:_.-]{1,96}", role)
+                or not natural(pid) or pid in pids):
+            raise TypeError
+        pids.add(pid)
+        out[(role, pid)] = p.get("cpuTicks")
+    return out
 
 
 def _excluded_ticks(begin, end, exclude, require, reasons):
@@ -75,9 +83,15 @@ def _excluded_ticks(begin, end, exclude, require, reasons):
     except (AttributeError, TypeError):
         reasons.append("process counters missing or malformed")
         return None
+    before_roles = {pid: role for role, pid in first}
+    after_roles = {pid: role for role, pid in last}
+    if any(after_roles[pid] != role for pid, role in before_roles.items() if pid in after_roles):
+        reasons.append("process identity changed roles across snapshots")
     for role in require:
-        if not any(key[0] == role for key in last):
-            reasons.append(f"required role {role} not sampled")
+        before = {pid for r, pid in first if r == role}
+        after = {pid for r, pid in last if r == role}
+        if len(before) != 1 or before != after:
+            reasons.append(f"required role {role} not sampled consistently")
     total = 0
     for key in sorted(k for k in set(first) | set(last) if k[0] in exclude):
         # A process registered after the first snapshot counts its whole CPU.
@@ -104,7 +118,8 @@ def external_load(begin, end, exclude, require=()):
     out = {"pct": None, "totalTicks": total, "busyTicks": busy, "excludedTicks": excluded,
            "excluded": sorted(exclude), "reasons": reasons}
     if not reasons:
-        out["pct"] = round(100.0 * (busy - excluded) / total, 3)
+        # Do not round before a consumer compares a contention threshold.
+        out["pct"] = 100.0 * (busy - excluded) / total
     return out
 
 
