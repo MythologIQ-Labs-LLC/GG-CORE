@@ -40,7 +40,7 @@ class HashContract(unittest.TestCase):
 
     def test_isolated_workflow_uses_dev_not_strict_release_verifier(self):
         workflow = WORKFLOW.read_text()
-        self.assertIn("branches: [research/112-sdk-consolidated-qualification]", workflow)
+        self.assertIn("branches: [research/112-c-sdk-identity-qualification]", workflow)
         self.assertNotIn("verify-windows-msvc-runtime.ps1", workflow)
         self.assertEqual(workflow.count("sdk112_verify_msvc_dev.ps1"), 2)
         self.assertIn("sdk112_verify_msvc_dev.ps1 -StageDirectory $dir -ExpectedCommit $env:GITHUB_SHA", workflow)

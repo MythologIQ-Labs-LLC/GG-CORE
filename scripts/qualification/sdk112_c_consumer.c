@@ -1,12 +1,13 @@
 /* Model-free Windows external consumer. Use only the unpacked SDK header/lib. */
-#include "gg_core.h"
 #include <stdio.h>
 #include <wchar.h>
 #include <windows.h>
+#include "gg_core.h"
 
 /* Generated from the exact extracted header by the qualification helper.
    Volatile references force the linker to resolve every public symbol. */
-static volatile uintptr_t links[] = {
+typedef void (*Sdk112Link)(void);
+static Sdk112Link volatile links[] = {
 #include "sdk112_symbols.inc"
 };
 
@@ -28,7 +29,7 @@ int main(int argc, char **argv) {
     CHECK(slash != NULL);
     CHECK(wcscpy_s(slash + 1, MAX_PATH - (size_t)(slash + 1 - binary), L"gg_core.dll") == 0);
     CHECK(_wcsicmp(binary, dll) == 0);
-    for (size_t i = 0; i < sizeof(links) / sizeof(links[0]); ++i) CHECK(links[i] != 0);
+    for (size_t i = 0; i < sizeof(links) / sizeof(links[0]); ++i) CHECK(links[i] != NULL);
     core_config_default(&config);
     config.base_path = argv[1];
     config.auth_token = "sdk112-model-free-fixture";

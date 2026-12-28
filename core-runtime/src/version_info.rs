@@ -4,76 +4,16 @@
 //! the release workflow checks byte-for-byte. `--json` adds what a consumer
 //! needs to bind a binary to a source revision and a capability set.
 
-/// Compile-time provenance recorded by `build.rs`.
-pub const VERSION: &str = gg_core::build_identity::VERSION;
-pub const COMMIT: &str = gg_core::build_identity::COMMIT;
-pub const BUILD_DATE: &str = env!("VERGEN_BUILD_DATE");
-pub const RUSTC: &str = env!("VERGEN_RUSTC_SEMVER");
-/// `CMAKE_CUDA_ARCHITECTURES` of a gguf-cuda build (`build_cuda_archs.rs`).
-pub const CUDA_ARCHITECTURES: &str = env!("GG_CORE_CUDA_ARCHITECTURES");
+use gg_core::build_identity::VERSION;
 
-/// Cargo features compiled into this binary that change its capability set.
-pub fn compiled_features() -> Vec<&'static str> {
-    let mut f = Vec::new();
-    if cfg!(feature = "gguf") {
-        f.push("gguf");
-    }
-    // These enable actual llama.cpp inference kernels; `cuda`/`metal`
-    // below refer only to the separate device-management modules.
-    if cfg!(feature = "gguf-cuda") {
-        f.push("gguf-cuda");
-    }
-    if cfg!(feature = "gguf-metal") {
-        f.push("gguf-metal");
-    }
-    if cfg!(feature = "onnx") {
-        f.push("onnx");
-    }
-    if cfg!(feature = "ffi") {
-        f.push("ffi");
-    }
-    if cfg!(feature = "python") {
-        f.push("python");
-    }
-    if cfg!(feature = "advanced") {
-        f.push("advanced");
-    }
-    if cfg!(feature = "cuda") {
-        f.push("cuda");
-    }
-    if cfg!(feature = "metal") {
-        f.push("metal");
-    }
-    f
-}
+#[cfg(test)]
+use gg_core::build_identity::{compiled_features, COMMIT};
 
 /// JSON provenance document (stable keys; additive changes only).
-pub fn version_json() -> String {
-    let features: Vec<String> = compiled_features()
-        .into_iter()
-        .map(|f| format!("\"{f}\""))
-        .collect();
-    let protocol = format!(
-        "{:?}",
-        gg_core::ipc::protocol_types::CURRENT_PROTOCOL_VERSION
-    );
-    format!(
-        concat!(
-            "{{\"name\":\"GG-CORE\",\"version\":\"{}\",\"commit\":\"{}\",",
-            "\"build_date\":\"{}\",\"rust_version\":\"{}\",\"features\":[{}],",
-            "\"protocol_version\":\"{}\",\"target\":\"{}-{}\",",
-            "\"cuda_architectures\":\"{}\"}}"
-        ),
-        VERSION,
-        COMMIT,
-        BUILD_DATE,
-        RUSTC,
-        features.join(","),
-        protocol,
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        CUDA_ARCHITECTURES,
-    )
+fn version_json() -> String {
+    // Serialization of this fixed, string-only producer document is infallible
+    // in normal operation; the C boundary handles errors explicitly.
+    gg_core::build_identity::version_json().expect("serialize producer build identity")
 }
 
 /// Print the version line, or the JSON document with `--json`.
@@ -94,11 +34,53 @@ mod tests {
         let doc: serde_json::Value = serde_json::from_str(&version_json()).unwrap();
         assert_eq!(doc["version"], VERSION);
         assert_eq!(doc["name"], "GG-CORE");
-        assert!(doc["commit"].as_str().unwrap().len() >= 7 || doc["commit"] == "unknown");
+        assert_eq!(doc["commit"], COMMIT);
+        assert!(COMMIT.len() == 40 || COMMIT == "unknown");
         assert!(doc["features"].is_array());
         assert_eq!(doc["protocol_version"], "V1");
         assert!(doc["target"].as_str().unwrap().contains('-'));
-        assert_eq!(doc["cuda_architectures"], CUDA_ARCHITECTURES);
+        assert_eq!(doc["cuda_architectures"], env!("GG_CORE_CUDA_ARCHITECTURES"));
+        assert_eq!(
+            version_json(),
+            gg_core::build_identity::version_json().unwrap()
+        );
+    }
+
+    #[test]
+    fn version_json_preserves_legacy_compact_bytes() {
+        let names: Vec<String> = [
+            ("gguf", cfg!(feature = "gguf")),
+            ("gguf-cuda", cfg!(feature = "gguf-cuda")),
+            ("gguf-metal", cfg!(feature = "gguf-metal")),
+            ("onnx", cfg!(feature = "onnx")),
+            ("ffi", cfg!(feature = "ffi")),
+            ("python", cfg!(feature = "python")),
+            ("advanced", cfg!(feature = "advanced")),
+            ("cuda", cfg!(feature = "cuda")),
+            ("metal", cfg!(feature = "metal")),
+        ]
+        .iter()
+        .filter(|(_, enabled)| *enabled)
+        .map(|(name, _)| format!("\"{name}\""))
+        .collect();
+        let expected = format!(
+            concat!(
+                "{{\"name\":\"GG-CORE\",\"version\":\"{}\",\"commit\":\"{}\",",
+                "\"build_date\":\"{}\",\"rust_version\":\"{}\",\"features\":[{}],",
+                "\"protocol_version\":\"{:?}\",\"target\":\"{}-{}\",",
+                "\"cuda_architectures\":\"{}\"}}"
+            ),
+            env!("CARGO_PKG_VERSION"),
+            env!("VERGEN_GIT_SHA"),
+            env!("VERGEN_BUILD_DATE"),
+            env!("VERGEN_RUSTC_SEMVER"),
+            names.join(","),
+            gg_core::ipc::protocol_types::CURRENT_PROTOCOL_VERSION,
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            env!("GG_CORE_CUDA_ARCHITECTURES"),
+        );
+        assert_eq!(version_json(), expected);
     }
 
     #[test]

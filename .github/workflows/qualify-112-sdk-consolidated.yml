@@ -1,8 +1,9 @@
-name: "Isolated #112 C SDK qualification"
-# Exactly one user-authorized allocation; no tag, release, main, PR, retry trigger.
+name: "Isolated #112 C SDK identity qualification"
+# HOLD: this push-only workflow must remain on its nontrigger candidate branch
+# until separately authorized. No tag, release, main, PR, retry trigger.
 on:
   push:
-    branches: [research/112-sdk-consolidated-qualification]
+    branches: [research/112-c-sdk-identity-qualification]
     paths:
       - '.github/workflows/qualify-112-sdk-consolidated.yml'
 
@@ -49,6 +50,15 @@ jobs:
           rustc --version
           cargo --version
           python --version
+          $historical = Join-Path $env:RUNNER_TEMP 'sdk112-historical-gg_core.h'
+          python -c "from pathlib import Path; import hashlib, subprocess, sys; raw=subprocess.check_output(['git','show','HEAD:core-runtime/include/gg_core.h']); assert hashlib.sha256(raw).hexdigest()=='51d2647c7aa8a40e51f066ad30d91ad4f2768267f3ec31267c0c223c1fec18eb'; Path(sys.argv[1]).write_bytes(raw)" $historical
+          if ($LASTEXITCODE -ne 0) { throw 'historical header custody failed' }
+          $env:SDK112_HISTORICAL_HEADER = $historical
+          "SDK112_HISTORICAL_HEADER=$historical" >> $env:GITHUB_ENV
+          python scripts/qualification/sdk112_c_identity_gate.py source
+          if ($LASTEXITCODE -ne 0) { throw 'approved identity source contract failed' }
+          python -m unittest discover -s scripts/qualification -p 'test_sdk112*.py' -v
+          if ($LASTEXITCODE -ne 0) { throw 'identity/native workflow source regression failed' }
           python scripts/test_audit_windows_c_sdk_archive.py
           if ($LASTEXITCODE -ne 0) { throw 'archive regression failed' }
           python -m unittest discover -s scripts/packaging -p test_packaging_child_environment.py -v
@@ -60,20 +70,52 @@ jobs:
           Push-Location core-runtime
           cargo fmt --all -- --check
           if ($LASTEXITCODE -ne 0) { throw 'format gate failed' }
+          $provenanceExe = Join-Path $env:RUNNER_TEMP 'sdk112-build-provenance.exe'
+          rustc --edition 2021 --test build.rs -o $provenanceExe
+          if ($LASTEXITCODE -ne 0) { throw 'standalone provenance test compile failed' }
+          $provenanceTests = & $provenanceExe tests:: --test-threads=1
+          $provenanceExit = $LASTEXITCODE
+          $provenanceTests | Write-Output
+          if ($provenanceExit -ne 0 -or ($provenanceTests -join "`n") -notmatch 'test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored;') { throw 'provenance tests failed/missing' }
+          foreach ($test in @('tests::checkout_identity_is_separate_from_consumer_ci_identity', 'tests::archives_can_be_stamped_but_checkout_mismatch_fails_closed')) {
+            if (($provenanceTests -join "`n") -notmatch [regex]::Escape("test $test ... ok")) { throw "required provenance control missing: $test" }
+          }
           Remove-Item include/gg_core.h
           cargo build --locked --release --features ffi
           if ($LASTEXITCODE -ne 0) { throw 'C native build failed' }
           if (!(Test-Path include/gg_core.h -PathType Leaf) -or (Get-Item include/gg_core.h).Length -eq 0) { throw 'header generation failed' }
-          git diff --exit-code -- include/gg_core.h
-          if ($LASTEXITCODE -ne 0) { throw 'generated header drift, separate ABI disposition required' }
+          # No manual/fixture header acceptable. Run the actual generated header
+          # through the exact approved shape and both MSVC language probes.
+          $nativeHeader = (Resolve-Path -LiteralPath include/gg_core.h).Path
+          & (Join-Path $workspace 'scripts/qualification/sdk112_verify_generated_header.ps1') -Header $nativeHeader -Work (Join-Path $env:RUNNER_TEMP 'sdk112-native-header-gate')
+          $generatedHash = Get-GgSha256 $nativeHeader
+          Write-Output "Native-generated header SHA256 $generatedHash"
+          # Exact targeted native Rust tests, not a success from zero matches.
+          $ffiTests = cargo test --locked --release --features ffi --lib ffi::build_identity::tests -- --test-threads=1
+          $ffiExit = $LASTEXITCODE
+          $ffiTests | Write-Output
+          if ($ffiExit -ne 0 -or ($ffiTests -join "`n") -notmatch 'test result: ok\. 4 passed; 0 failed; 0 ignored;') { throw 'native FFI identity unit tests failed/missing' }
+          $cliTests = cargo test --locked --release --features ffi --bin gg-core-cli version_info::tests -- --test-threads=1
+          $cliExit = $LASTEXITCODE
+          $cliTests | Write-Output
+          if ($cliExit -ne 0 -or ($cliTests -join "`n") -notmatch 'test result: ok\. 4 passed; 0 failed; 0 ignored;') { throw 'native CLI identity unit tests failed/missing' }
+          $sharedTests = cargo test --locked --release --features ffi --lib build_identity::tests::exact_identity_or_explicit_unknown -- --test-threads=1
+          $sharedExit = $LASTEXITCODE
+          $sharedTests | Write-Output
+          if ($sharedExit -ne 0 -or ($sharedTests -join "`n") -notmatch 'test result: ok\. 1 passed; 0 failed; 0 ignored;') { throw 'shared producer identity test failed/missing' }
+          if ((Get-GgSha256 $nativeHeader) -cne $generatedHash) { throw 'generated header changed after tests' }
           Pop-Location
+      - name: Retain native-generated header evidence (not SDK package)
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk112-native-header-${{ github.sha }}
+          path: core-runtime/include/gg_core.h
+          if-no-files-found: error
+          retention-days: 7
       - name: Exact producer identity and app-local runtime
         working-directory: core-runtime
         run: |
           $dir = (Resolve-Path target/release).Path
-          $id = (& "$dir/gg-core-cli.exe" version --json) | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $id.commit -cne $env:GITHUB_SHA -or $id.target -cne 'windows-x86_64' -or $id.features -notcontains 'ffi' -or $id.features -contains 'gguf') { throw 'wrong producer identity' }
-          $id | ConvertTo-Json -Depth 8
           New-Item -ItemType Directory "$dir/windows-runtime" | Out-Null
           Get-Command Get-FileHash -CommandType Cmdlet -ErrorAction Stop | Out-Null
           Get-Command Get-AuthenticodeSignature -CommandType Cmdlet -ErrorAction Stop | Out-Null
@@ -82,7 +124,12 @@ jobs:
             Copy-Item "$dir/windows-runtime/$file" "$dir/$file"
           }
           & ../scripts/qualification/sdk112_verify_msvc_dev.ps1 -StageDirectory $dir -ExpectedCommit $env:GITHUB_SHA
-          "RELEASE_VERSION=v$($id.version)" >> $env:GITHUB_ENV
+          $identityPath = Join-Path $env:RUNNER_TEMP 'sdk112-producer-identity.json'
+          python ../scripts/qualification/sdk112_c_identity_gate.py capture "$dir/gg-core-cli.exe" $identityPath --commit $env:GITHUB_SHA --version 1.0.0-rc.1 --target windows-x86_64 --features ffi
+          if ($LASTEXITCODE -ne 0) { throw 'wrong exact producer identity' }
+          Get-Content -LiteralPath $identityPath -Raw
+          "SDK112_IDENTITY_PATH=$identityPath" >> $env:GITHUB_ENV
+          "RELEASE_VERSION=v1.0.0-rc.1" >> $env:GITHUB_ENV
       - name: Execute exact portable producer Package step, not release workflow
         shell: bash
         working-directory: core-runtime
@@ -122,5 +169,9 @@ jobs:
             & (Join-Path $workspace 'scripts/qualification/sdk112_verify_msvc_dev.ps1') -StageDirectory $pkg -ExpectedCommit $env:GITHUB_SHA
             python (Join-Path $workspace 'scripts/qualification/sdk112_harness.py') dev-pe $pkg
             if ($LASTEXITCODE -ne 0) { throw 'model-free PE dependency check failed' }
-            & (Join-Path $workspace 'scripts/qualification/sdk112_link_and_run.ps1') -Package $pkg -Work (Join-Path $env:RUNNER_TEMP "sdk112-$($pair.kind)-consumer")
+            $archiveIdentity = Join-Path $env:RUNNER_TEMP "sdk112-$($pair.kind)-identity.json"
+            python (Join-Path $workspace 'scripts/qualification/sdk112_c_identity_gate.py') capture (Join-Path $pkg 'gg-core-cli.exe') $archiveIdentity --commit $env:GITHUB_SHA --version 1.0.0-rc.1 --target windows-x86_64 --features ffi
+            if ($LASTEXITCODE -ne 0) { throw 'extracted CLI identity failed' }
+            if ((Get-GgSha256 $archiveIdentity) -cne (Get-GgSha256 $env:SDK112_IDENTITY_PATH)) { throw 'extracted CLI identity differs from producer' }
+            & (Join-Path $workspace 'scripts/qualification/sdk112_link_and_run.ps1') -Package $pkg -Work (Join-Path $env:RUNNER_TEMP "sdk112-$($pair.kind)-consumer") -HistoricalHeader $env:SDK112_HISTORICAL_HEADER -IdentityDocument $archiveIdentity
           }

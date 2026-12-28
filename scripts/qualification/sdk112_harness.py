@@ -31,7 +31,7 @@ def portable_step(workflow):
 
 def write_symbols(header, output):
     names = sorted(header_symbols(header.read_bytes()))
-    output.write_text("".join(f"    (uintptr_t)&{name},\n" for name in names),
+    output.write_text("".join(f"    (Sdk112Link)&{name},\n" for name in names),
                       encoding="utf-8")
     return len(names)
 
@@ -49,6 +49,18 @@ def verify_imports(header, dump):
     print(f"consumer imports {len(names)} public symbols")
 
 
+def verify_exports(header, dump):
+    expected = header_symbols(header.read_bytes())
+    # dumpbin /exports emits ordinal, hint, RVA and name. Fail closed on
+    # duplicate names, missing or extra core_* exports, and forwarded exports.
+    text = dump.read_text(encoding="utf-8-sig", errors="strict")
+    rows = re.findall(r"^[ \t]+\d+[ \t]+[0-9A-Fa-f]+[ \t]+[0-9A-Fa-f]+[ \t]+(core_\w+)[ \t]*$", text, re.M)
+    tokens = re.findall(r"\bcore_\w+\b", text)
+    if sorted(tokens) != sorted(rows) or len(rows) != len(set(rows)) or set(rows) != expected:
+        raise ValueError("DLL export roster differs from exact regenerated header")
+    print(f"DLL exports {len(rows)} public symbols")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
@@ -59,6 +71,9 @@ def main():
     p.add_argument("header", type=Path)
     p.add_argument("output", type=Path)
     p = subs.add_parser("verify-imports")
+    p.add_argument("header", type=Path)
+    p.add_argument("dump", type=Path)
+    p = subs.add_parser("verify-exports")
     p.add_argument("header", type=Path)
     p.add_argument("dump", type=Path)
     p = subs.add_parser("dev-pe")
@@ -73,6 +88,8 @@ def main():
         print(f"generated {write_symbols(args.header, args.output)} public symbol references")
     elif args.command == "verify-imports":
         verify_imports(args.header, args.dump)
+    elif args.command == "verify-exports":
+        verify_exports(args.header, args.dump)
     elif args.command == "dev-pe":
         # Deliberately backend-less dev fixture. Strict release dependency
         # closure remains unchanged; signed staged runtime may be unused here.

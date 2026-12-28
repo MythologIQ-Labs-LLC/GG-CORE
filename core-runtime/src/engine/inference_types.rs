@@ -73,6 +73,7 @@ impl InferenceParams {
     /// nanosecond count (~292 years). Platform clocks have different ranges;
     /// a u64 millisecond value alone does not establish a portable deadline.
     /// Use None for no deadline instead of an unbounded numeric sentinel.
+    /// cbindgen:ignore
     pub const MAX_TIMEOUT_MS: u64 = i64::MAX as u64 / 1_000_000;
 
     pub fn validate(&self) -> Result<(), InferenceError> {

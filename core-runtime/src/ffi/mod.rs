@@ -7,6 +7,7 @@
 //! All functions use error codes and thread-local error messages.
 
 mod auth;
+mod build_identity;
 mod error;
 mod health;
 mod inference;
@@ -21,6 +22,7 @@ mod typed_result;
 mod types;
 
 pub use auth::*;
+pub use build_identity::core_get_build_identity_json;
 pub use error::{core_clear_last_error, core_get_last_error, CoreErrorCode};
 pub use health::*;
 pub use inference::*;

@@ -115,6 +115,7 @@ impl ModelEncryption {
     }
 
     /// PBKDF2 iteration count (600,000 iterations per OWASP 2023 recommendations)
+    /// cbindgen:ignore
     pub const PBKDF2_ITERATIONS: u32 = 600_000;
 
     /// Create encryption handler from a password (derived key).
