@@ -60,8 +60,8 @@ class ReportTests(unittest.TestCase):
         self.cases = self.panel["cases"]
 
     def test_answer_extraction(self):
-        for text, want in (("42", 42), ("It was 1,204 crates.", 1204), ("none", None),
-                           (None, None), ("12 or 13", 12)):
+        for text, want in (("42", 42), ("1,204", 1204), ("It was 1,204 crates.", None), ("none", None),
+                           (None, None), ("12 or 13", None)):
             self.assertEqual(pr.answer(text), want)
 
     def test_exact_binomial(self):
@@ -79,7 +79,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(cold["ttft_s"]["full_larger"], 6)
         self.assertEqual(cold["ttft_s"]["sign_test_p"], 0.03125)
         self.assertEqual(cold["accuracy"], dict(both=6, only_full=0, only_selected=0,
-                                                neither=0, exact_p=None))
+                                                neither=0, unmatched_cases=0, exact_p=None))
 
     def test_missing_and_failed_requests_are_retained(self):
         rows = grid(self.cases)
@@ -106,10 +106,36 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(out["full_vs_selected"]["cold"]["accuracy"]["only_full"], 1)
         self.assertEqual(out["cells"]["selected/cold"]["unstable_cases"], 1)
 
+    def test_partial_or_failed_reply_never_correct(self):
+        rows = grid(self.cases)
+        rows[0]["finish_reason"] = "error"
+        rows[1]["finish_reason"] = "length"
+        out = pr.report(self.panel, rows, 1)
+        self.assertEqual(out["cells"]["full/cold"]["correct_cases"], 5)
+        self.assertEqual(out["cells"]["full/warm"]["correct_cases"], 5)
+
+    def test_disjoint_repetitions_never_paired(self):
+        rows = grid(self.cases, reps=2)
+        case = self.cases[0]["case_sha256"]
+        for row in rows:
+            if row["case_sha256"] == case and row["cache"] == "cold":
+                if (row["rep"] == 0 and row["arm"] == "full") or (row["rep"] == 1 and row["arm"] == "selected"):
+                    row["finish_reason"] = "error"
+        out = pr.report(self.panel, rows, 2)["full_vs_selected"]["cold"]["ttft_s"]
+        self.assertEqual(out["pairs"], 5)
+        self.assertEqual(out["matched_repetitions"], 10)
+        self.assertEqual(out["unmatched_repetitions"], 2)
+
+    def test_unsupported_native_metrics_remain_null(self):
+        rows = grid(self.cases, prefill_ms=None)
+        out = pr.report(self.panel, rows, 1)
+        self.assertIsNone(out["cells"]["full/cold"]["median_prefill_ms"])
+        self.assertEqual(out["full_vs_selected"]["cold"]["prefill_ms"]["pairs"], 0)
+
     def test_rejects_invalid_rows(self):
         good = grid(self.cases)
         bad = (dict(good[0], arm="other"), dict(good[0], rep=1), dict(good[0], ttft_s=-1),
-               dict(good[0], prompt_tokens=None), dict(good[0], extra=1),
+               dict(good[0], prompt_tokens=1.5), dict(good[0], extra=1),
                dict(good[0], case_sha256="f" * 64), dict(good[0], total_s=float("nan")))
         for row in bad:
             with self.assertRaises(ValueError):
