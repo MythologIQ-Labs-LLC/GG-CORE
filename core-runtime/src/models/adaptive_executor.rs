@@ -5,7 +5,7 @@
 //! re-binding), looks evidence up by the daemon's own identities only, asks
 //! the pure controller, and executes a proposal solely through
 //! `spawn_cold_switch` with an operator request (operator authority, drain
-//! before unload, digest-pinned target, verified rollback). No lifecycle
+//! before unload, inventory-pinned target, verified rollback). No lifecycle
 //! inspection lock is held across the switch; the scheduler barrier is.
 //! Every attempt is logged on target `gg_core::adaptive`
 //! with `reason="adaptive"`: the IPC switch journal is keyed by client
@@ -148,12 +148,13 @@ pub(crate) async fn adaptive_step_signals(
 async fn execute(
     ctx: &AdaptiveContext,
     request: ColdSwitchRequest,
+    preparer: Arc<dyn Preparer>,
     from: &str,
     to: &str,
     guard: Option<tokio::sync::OwnedRwLockWriteGuard<()>>,
 ) -> SwitchOutcome {
     let lifecycle = Arc::clone(&ctx.lifecycle);
-    let outcome = match spawn_cold_switch(lifecycle, Arc::clone(&ctx.preparer), request) {
+    let outcome = match spawn_cold_switch(lifecycle, preparer, request) {
         Ok(task) => {
             // Keep queue custody in a detached owner even if the adaptive
             // loop is cancelled. The cold switch already owns its lifecycle
@@ -206,6 +207,9 @@ use facts::{budget_bytes, ensure_bound, switch_headroom, tier_evidence};
 
 #[path = "adaptive_executor_attempt.rs"]
 mod attempt;
+
+#[path = "adaptive_target_custody.rs"]
+mod target_custody;
 
 #[path = "adaptive_executor_memory.rs"]
 mod memory;

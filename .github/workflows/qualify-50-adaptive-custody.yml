@@ -1,0 +1,37 @@
+name: "Isolated #50 adaptive target custody qualification"
+
+# One owner-authorized allocation, on this isolated branch only.
+on:
+  push:
+    branches: [research/50-adaptive-target-custody]
+    paths:
+      - '.github/workflows/qualify-50-adaptive-custody.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  model-free:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: core-runtime
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.97.0"
+          components: rustfmt
+      - name: Confirm exact source
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustc --version
+          cargo --version
+      - name: Runtime adaptive and transition tests (no model/backend features)
+        run: |
+          cargo test --locked --lib models::transition::adaptive
+          cargo test --locked --lib models::adaptive
+      - name: Formatting check
+        if: always()
+        run: cargo fmt --all -- --check

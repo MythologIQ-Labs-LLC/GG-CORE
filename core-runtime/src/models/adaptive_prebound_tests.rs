@@ -114,3 +114,13 @@ async fn prebound_to_its_own_tier_still_switches() {
     assert_eq!(rig.lc.get_handle("high").await.map(|h| h.id()), Some(high));
     assert_eq!(rig.limits.current_memory(), 500, "low's budget returned");
 }
+
+#[tokio::test]
+async fn non_gguf_resident_with_matching_path_digest_and_inventory_gets_no_evidence() {
+    let rig = make_rig(&two_tiers(), target(500, &fill('2')));
+    let low = resident_with(&rig, LOW, '1', 'a').await;
+    let mut source = rig.lc.source(low).expect("recorded source");
+    source.backend = ModelBackend::Onnx;
+    assert!(rig.lc.record_source(low, source).await);
+    assert_held_without_evidence(&rig, low, 'a').await;
+}
