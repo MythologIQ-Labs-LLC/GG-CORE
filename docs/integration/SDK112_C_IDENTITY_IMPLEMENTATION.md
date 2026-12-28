@@ -1,6 +1,12 @@
 # #112 approved C identity and header namespace implementation
 
-**Status: isolated source implementation, native qualification HOLD.** The
+**Current disposition:** exact Windows C-only development qualification passed
+at `50a4c97f`. See [consolidated native evidence](SDK112_C_IDENTITY_CONSOLIDATED.md).
+The native header is retained on the separate successor; the old header is a
+test-only fixture. The earlier implementation and qualification notes below
+are historical, and do not imply a full platform or release verdict.
+
+**Historical status: isolated source implementation, native qualification HOLD.** The
 owner approved on 2026-12-28 the exact additive signature and the precise
 3-retain/34-exclude macro disposition for isolated implementation/review.
 This is not authorization to qualify, merge, release, publish SDK artifacts,
@@ -99,10 +105,13 @@ unaffected. The three retained macros can still collide intentionally.
 
 ## Evidence and mandatory hosted follow-up
 
-The historical generated header remains byte-for-byte unchanged (source
+At the source-only checkpoint, the historical generated header was kept byte-for-byte unchanged (source
 blob `7882bf2841ffc014d575a144e3e7fb8408c6e330`, SHA-256
 `51d2647c7aa8a40e51f066ad30d91ad4f2768267f3ec31267c0c223c1fec18eb`).
-**It is stale for this implementation and must not be packaged.**
+**The historical bytes are stale for this implementation and must not be packaged.**
+They are now retained only at `scripts/qualification/fixtures/sdk112/gg_core_31.h`;
+run `python scripts/qualification/sdk112_c_identity_gate.py header core-runtime/include/gg_core.h`
+for the retained native header shape and syntax checks.
 Cloud scratch has no Rust/cbindgen toolchain. The source controls deliberately
 do not change the tracked header, do not claim native generation, and reject
 the old header as a candidate successor. The exact expected delta is executable
@@ -134,7 +143,7 @@ owner-workstation prerequisite):
 ```sh
 python -m unittest discover -s scripts/qualification -p 'test_sdk112*py'
 python scripts/qualification/sdk112_c_identity_gate.py source
-python scripts/qualification/sdk112_c_identity_gate.py fixture core-runtime/include/gg_core.h
+python scripts/qualification/sdk112_c_identity_gate.py fixture scripts/qualification/fixtures/sdk112/gg_core_31.h
 ```
 
 Once the canonical header has been regenerated, keep the separately pinned

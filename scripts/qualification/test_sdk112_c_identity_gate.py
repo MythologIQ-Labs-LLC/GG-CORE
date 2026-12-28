@@ -1,4 +1,5 @@
 """Model-free fail-closed controls for the reviewed source-only identity delta."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ import sdk112_header_inventory as inventory
 class HeaderControls(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.old = Path(os.environ.get("SDK112_HISTORICAL_HEADER", str(inventory.HEADER))).read_bytes()
+        cls.old = Path(os.environ.get("SDK112_HISTORICAL_HEADER", str(inventory.HISTORICAL_HEADER))).read_bytes()
         cls.fixture = gate.expected_fixture(cls.old)
 
     def test_exact_delta_fixture(self):
@@ -26,6 +27,14 @@ class HeaderControls(unittest.TestCase):
     def reject(self, raw):
         with self.assertRaises(ValueError):
             gate.check_header(raw)
+
+    def test_retained_native_header_exact_bytes_and_shape(self):
+        raw = inventory.HEADER.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         "401c12e7fab4d8fd10be2ee1265d277aae0a2bf87bcfcdc71daf6dbec5769707")
+        self.assertEqual(gate.check_header(raw)["declarations"], 32)
+        self.assertEqual(hashlib.sha256(inventory.HISTORICAL_HEADER.read_bytes()).hexdigest(),
+                         gate.BASELINE_HASH)
 
     def test_stale_header_refused(self):
         self.reject(self.old)

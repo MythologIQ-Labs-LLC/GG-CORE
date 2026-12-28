@@ -9,107 +9,11 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-// Smallest explicit value accepted for either variable (1 MiB).
-#define MIN_EXPLICIT_MEMORY (1 << 20)
-
-// Working-memory reservation for a request without an estimate (1 GiB),
-// lowered to the total when the total is smaller.
-#define DEFAULT_PER_CALL_FALLBACK (1 << 30)
-
-// Fixed micro-batch the context is created with (llama.cpp's default).
-#define N_UBATCH 512
-
-// Maximum explicit timeout whose duration fits in a signed 64-bit
-// nanosecond count (~292 years). Platform clocks have different ranges;
-// a u64 millisecond value alone does not establish a portable deadline.
-// Use None for no deadline instead of an unbounded numeric sentinel.
-#define InferenceParams_MAX_TIMEOUT_MS ((uint64_t)INT64_MAX / 1000000)
-
 // Maximum text input size in bytes (64KB).
 #define MAX_TEXT_BYTES 65536
 
 // Maximum batch size for batch operations.
 #define MAX_BATCH_SIZE 32
-
-// Maximum token count per input.
-#define MAX_INPUT_TOKENS 4096
-
-#define MAX_SCHEMA_BYTES 16384
-
-#define MAX_OUTPUT_BYTES 65536
-
-// The single output-token ceiling for structured generation (wire, queue,
-// engine admission and native decode all read this constant).
-#define MAX_STRUCTURED_OUTPUT_TOKENS 4096
-
-// Block size for quantized formats.
-#define QUANT_BLOCK_SIZE 32
-
-// Longest accepted manifest path (the same bound as a switch target path).
-#define MAX_ARTIFACT_MANIFEST_PATH_BYTES 4096
-
-// Longest wait accepted over IPC, in milliseconds.
-#define MAX_RELEASE_WAIT_MS 120000
-
-// Upper bound on a host allow-list.
-#define MAX_TRACE_ALLOWED_IDS 64
-
-// Upper bound on one allow-listed model id, in bytes.
-#define MAX_TRACE_MODEL_ID_BYTES 256
-
-#define MAX_STRUCTURED_TIMEOUT_MS 300000
-
-// Wire name for the engine's single structured output-token ceiling.
-#define MAX_STRUCTURED_TOKENS MAX_STRUCTURED_OUTPUT_TOKENS
-
-#define MAX_SWITCH_WAIT_MS 120000
-
-#define SWITCH_OPERATION_ID_HEX_LEN 64
-
-// Floor for the default total-memory budget (the historical default).
-#define MIN_DEFAULT_TOTAL_MEMORY (((2 * 1024) * 1024) * 1024)
-
-// Tokens stored per page (vLLM standard).
-#define PAGE_TOKENS 16
-
-#define MAX_POLICY_BYTES 65536
-
-#define MAX_ARTIFACT_MANIFEST_BYTES 1048576
-
-// Version of this additive metadata representation, not IPC protocol V1.
-#define CAPABILITY_SCHEMA_VERSION 1
-
-// 2: adds `build.cuda_architectures` and `accelerators`.
-#define ENVIRONMENT_SCHEMA_VERSION 2
-
-#define HARDWARE_PROFILE_SCHEMA_VERSION 1
-
-#define MAX_CATALOG_BYTES 1048576
-
-// Version of the trace JSON shape, not the IPC protocol version.
-#define SELECTION_TRACE_SCHEMA_VERSION 1
-
-#define MAX_WORKLOAD_BYTES 65536
-
-// Maximum history entries per model (default).
-#define DEFAULT_MAX_HISTORY 10
-
-// PBKDF2 iteration count (600,000 iterations per OWASP 2023 recommendations)
-#define ModelEncryption_PBKDF2_ITERATIONS 600000
-
-// Maximum allowed length for string fields.
-#define MAX_FIELD_LENGTH 256
-
-// Exit codes for health probes.
-#define EXIT_HEALTHY 0
-
-#define EXIT_UNHEALTHY 1
-
-// Default release wait when `--wait-ms` is absent.
-#define DEFAULT_SWITCH_WAIT_MS 30000
-
-// Longest `switch-status --wait-ms` (15 minutes).
-#define MAX_STATUS_WAIT_MS 900000
 
 // Maximum model identifier length accepted by the typed inference FFI (bytes,
 // excluding the NUL terminator).
@@ -328,6 +232,15 @@ void core_session_release(struct CoreSession *session);
 // C string pointer borrows from the session and is valid only until the session is
 // released; returns null if `session` is null.
 const char *core_session_id(const struct CoreSession *session);
+
+// Get the loaded producer's build identity as JSON, without a runtime/session.
+// # Safety
+// `out_json` may be null (returns NullPointer), or must point to a writable,
+// aligned char-pointer slot with no live allocation requiring release. On any
+// return with a valid slot, it is null on failure or owns a NUL-terminated
+// UTF-8 string on success. Release it exactly once with the same library's
+// `core_free_string`.
+CoreErrorCode core_get_build_identity_json(char **out_json);
 
 // Get the last error message (C API)
 const char *core_get_last_error(void);

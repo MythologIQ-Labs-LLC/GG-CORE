@@ -51,7 +51,7 @@ jobs:
           cargo --version
           python --version
           $historical = Join-Path $env:RUNNER_TEMP 'sdk112-historical-gg_core.h'
-          python -c "from pathlib import Path; import hashlib, subprocess, sys; raw=subprocess.check_output(['git','show','HEAD:core-runtime/include/gg_core.h']); assert hashlib.sha256(raw).hexdigest()=='51d2647c7aa8a40e51f066ad30d91ad4f2768267f3ec31267c0c223c1fec18eb'; Path(sys.argv[1]).write_bytes(raw)" $historical
+          python -c "from pathlib import Path; import hashlib, subprocess, sys; raw=subprocess.check_output(['git','show','HEAD:scripts/qualification/fixtures/sdk112/gg_core_31.h']); assert hashlib.sha256(raw).hexdigest()=='51d2647c7aa8a40e51f066ad30d91ad4f2768267f3ec31267c0c223c1fec18eb'; Path(sys.argv[1]).write_bytes(raw)" $historical
           if ($LASTEXITCODE -ne 0) { throw 'historical header custody failed' }
           $env:SDK112_HISTORICAL_HEADER = $historical
           "SDK112_HISTORICAL_HEADER=$historical" >> $env:GITHUB_ENV
@@ -80,6 +80,7 @@ jobs:
           foreach ($test in @('tests::checkout_identity_is_separate_from_consumer_ci_identity', 'tests::archives_can_be_stamped_but_checkout_mismatch_fails_closed')) {
             if (($provenanceTests -join "`n") -notmatch [regex]::Escape("test $test ... ok")) { throw "required provenance control missing: $test" }
           }
+          $retainedHash = Get-GgSha256 (Resolve-Path include/gg_core.h).Path
           Remove-Item include/gg_core.h
           cargo build --locked --release --features ffi
           if ($LASTEXITCODE -ne 0) { throw 'C native build failed' }
@@ -89,6 +90,7 @@ jobs:
           $nativeHeader = (Resolve-Path -LiteralPath include/gg_core.h).Path
           & (Join-Path $workspace 'scripts/qualification/sdk112_verify_generated_header.ps1') -Header $nativeHeader -Work (Join-Path $env:RUNNER_TEMP 'sdk112-native-header-gate')
           $generatedHash = Get-GgSha256 $nativeHeader
+          if ($generatedHash -cne $retainedHash) { throw 'regenerated header differs from retained qualified bytes' }
           Write-Output "Native-generated header SHA256 $generatedHash"
           # Exact targeted native Rust tests, not a success from zero matches.
           $ffiTests = cargo test --locked --release --features ffi --lib ffi::build_identity::tests -- --test-threads=1

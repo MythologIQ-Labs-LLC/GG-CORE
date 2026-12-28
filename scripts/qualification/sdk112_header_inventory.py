@@ -1,4 +1,7 @@
-"""Detect drift in a reviewed C header snapshot; no API or ABI approval."""
+"""Inspect the historical reviewed 31-symbol C header; no API or ABI approval.
+
+For the retained current SDK use sdk112_c_identity_gate.py header instead.
+"""
 import argparse
 import hashlib
 import json
@@ -9,6 +12,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 BASELINE = HERE / "sdk112_header_baseline.json"
 HEADER = HERE.parents[1] / "core-runtime/include/gg_core.h"
+HISTORICAL_HEADER = HERE / "fixtures/sdk112/gg_core_31.h"
 SCHEMA = "gg-core-c-header-source-snapshot/v1"
 COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 DEFINE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+(\w+)([^\n]*)$", re.M)
@@ -96,7 +100,7 @@ def inspect(raw, baseline):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("header", type=Path, nargs="?", default=HEADER)
+    p.add_argument("header", type=Path, nargs="?", default=HISTORICAL_HEADER)
     args = p.parse_args()
     try:
         report = inspect(args.header.read_bytes(), json.loads(BASELINE.read_text(encoding="utf-8")))

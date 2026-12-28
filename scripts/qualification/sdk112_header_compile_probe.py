@@ -1,4 +1,7 @@
-"""Source-only C/C++ syntax probe (GCC/Clang or x64 MSVC; not DLL/ABI proof)."""
+"""Historical 31-symbol C/C++ syntax probe; not DLL/ABI proof.
+
+For the retained current SDK use sdk112_c_identity_gate.py header instead.
+"""
 import argparse
 import json
 from pathlib import Path
@@ -75,7 +78,7 @@ def run(header, cc, cxx):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--header", type=Path, default=inventory.HEADER)
+    p.add_argument("--header", type=Path, default=inventory.HISTORICAL_HEADER)
     p.add_argument("--cc", default="gcc")
     p.add_argument("--cxx", default="g++")
     args = p.parse_args()

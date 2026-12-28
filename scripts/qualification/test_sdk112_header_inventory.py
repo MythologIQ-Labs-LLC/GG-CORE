@@ -11,7 +11,7 @@ import sdk112_header_inventory as h
 class HeaderInventoryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.raw = Path(os.environ.get("SDK112_HISTORICAL_HEADER", str(h.HEADER))).read_bytes()
+        cls.raw = Path(os.environ.get("SDK112_HISTORICAL_HEADER", str(h.HISTORICAL_HEADER))).read_bytes()
         cls.baseline = json.loads(h.BASELINE.read_text(encoding="utf-8"))
 
     def changed(self, old, new):

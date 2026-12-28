@@ -1,6 +1,10 @@
 # #112 isolated C SDK identity qualification candidate
 
-Status: source implementation and cloud model-free verification only.
+**Current disposition:** exact Windows C-only native qualification PASS at
+`50a4c97f`; authentic generated header retained on a separate successor.
+See the final evidence section below. Earlier HOLD sections are historical.
+
+Historical status: source implementation and cloud model-free verification only.
 The previous C-only run 52373089337 against d906b892 failed after a successful
 native FFI build and portable 31-symbol archive audit because a relative
 PowerShell module path could not load. Its evidence does not transfer to this
@@ -71,3 +75,37 @@ gate relaxation, or native test claim is made by this formatting repair.
 The completed qualification ref remains at 314d909d; the fresh trigger ref
 above must remain absent until separately authorized against the corrected
 exact candidate. No automatic retry.
+
+## Native Windows C-only PASS and retained header (2026-12-28)
+
+Exact qualified source: `50a4c97f69ee1f63562789b2c7e8698847f0a5f8`.
+[Run 52383324132, job 162029161491](https://github.com/MythologIQ-Labs-LLC/GG-CORE/actions/runs/52383324132/job/162029161491)
+completed successfully. 78 unique preflight tests (82 executions), native
+provenance 8/8, FFI identity 4/4, CLI identity 4/4, shared producer 1/1.
+Both independently extracted Windows x64 development archives preserved
+the native SDK file bytes; external C consumers rebuilt with the historical
+31-symbol header and the regenerated 32-symbol header passed import/export
+roster, model-free authenticated lifecycle, linked DLL path, exact producer
+JSON, wrong-identity refusal (exit 2), and recovery controls. The rebuilt
+historical consumer does not demonstrate execution of a previously shipped
+legacy executable. Strict release PE closure was not qualified: zero missing
+dependencies but three unused signed Microsoft redistributables under
+the development-only allowance.
+
+Native header artifact 18089250011:
+ZIP SHA-256 `676c4fffd4de05b9113cd9a96f45711812f7ab8d2acf7a003ce5120feb374fad`;
+header SHA-256 `401c12e7fab4d8fd10be2ee1265d277aae0a2bf87bcfcdc71daf6dbec5769707`.
+Both digests verified against the retrieved bytes; independent log/source
+review passed the exact development scope. The authentic header replaces
+the stale tracked include without hand edits. The historical 31/37 bytes
+are preserved separately as a test-only fixture, with original SHA
+`51d2647c7aa8a40e51f066ad30d91ad4f2768267f3ec31267c0c223c1fec18eb`.
+Historical probes and workflow extraction use the fixture; the regenerated
+header must also equal the retained native bytes on future qualification.
+See SDK112_C_IDENTITY_IMPLEMENTATION.md for the authorized source migration
+notice (34 internal macros excluded, three public limits retained).
+
+This retention successor changes no runtime source, dependency, release
+version, or feature. Native evidence is for the prior exact producer SHA,
+not the retention successor. No hosted rerun, merge, release, full GGUF PE
+closure, wider matrix, Python/IPC, or full compatibility claim. #112 OPEN.

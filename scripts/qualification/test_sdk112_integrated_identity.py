@@ -21,7 +21,7 @@ class NativeEvidenceControls(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
-        self.raw = gate.expected_fixture(Path(os.environ.get("SDK112_HISTORICAL_HEADER", str(ROOT / "core-runtime/include/gg_core.h"))).read_bytes())
+        self.raw = gate.expected_fixture(Path(os.environ.get("SDK112_HISTORICAL_HEADER", str(gate.inventory.HISTORICAL_HEADER))).read_bytes())
         self.header = self.dir / "gg_core.h"
         self.header.write_bytes(self.raw)
         self.names = sorted(gate.baseline()["declarations"] | {gate.NAME: gate.DECL})
@@ -90,10 +90,11 @@ class WorkflowControls(unittest.TestCase):
     @staticmethod
     def validate(workflow, link):
         # Explicit source mutation tripwires; these cannot execute PowerShell.
-        for marker in ("git','show','HEAD:core-runtime/include/gg_core.h",
+        for marker in ("git','show','HEAD:scripts/qualification/fixtures/sdk112/gg_core_31.h",
                        "51d2647c7aa8a40e51f066ad30d91ad4f2768267f3ec31267c0c223c1fec18eb",
                        "Remove-Item include/gg_core.h", "cargo build --locked --release --features ffi",
                        "sdk112_verify_generated_header.ps1", "Get-GgSha256 $nativeHeader",
+                       "$generatedHash -cne $retainedHash",
                        "ffi::build_identity::tests", "version_info::tests",
                        "tests::archives_can_be_stamped_but_checkout_mismatch_fails_closed",
                        "Retain native-generated header evidence", "sdk112_harness.py') audit",
@@ -120,8 +121,9 @@ class WorkflowControls(unittest.TestCase):
     def test_gate_mutations_rejected(self):
         workflow, link = WORKFLOW.read_text(), LINK.read_text()
         for original, replacement in [
-            ("git','show','HEAD:core-runtime/include/gg_core.h", "historical-working-tree"),
+            ("git','show','HEAD:scripts/qualification/fixtures/sdk112/gg_core_31.h", "historical-working-tree"),
             ("Remove-Item include/gg_core.h", "keep stale header"),
+            ("$generatedHash -cne $retainedHash", "$false"),
             ("sdk112_verify_generated_header.ps1", "no-header-gate.ps1"),
             ("--features ffi", "--features gguf"),
             ("verify-imports $legacyHeader $oldDump", "skip legacy imports"),
