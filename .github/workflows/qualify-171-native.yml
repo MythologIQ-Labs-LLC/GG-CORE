@@ -1,0 +1,155 @@
+name: "Isolated #171 Linux native ONNX qualification"
+# HOLD: the preparation branch is deliberately not the trigger. One owner-
+# authorized push only. No PR/tag/main/workflow_dispatch/release trigger.
+on:
+  push:
+    branches: [research/171-native-qualification-corrected-run]
+    paths:
+      - '.github/workflows/qualify-171-native.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  onnx-native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SOURCE: 2aba6cc1a68313f2d8d5c3f27b3e9050ed4abb3a
+      GG_CORE_BUILD_COMMIT: 2aba6cc1a68313f2d8d5c3f27b3e9050ed4abb3a
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      GG_CORE_REQUIRE_ONNX_FIXTURE: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          lfs: false
+      - name: Verify harness-only successor and detach exact runtime source
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/research/171-native-qualification-corrected-run
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$SOURCE"
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = .github/workflows/qualify-171-native.yml
+          test -z "$(git status --porcelain)"
+          git checkout --detach "$SOURCE"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test -z "$(git status --porcelain)"
+          printf 'Harness=%s\nSource=%s\n' "$GITHUB_SHA" "$SOURCE"
+          # Repo-contained synthetic weights: no external model or tokenizer acquisition.
+          cd core-runtime/tests/fixtures/models/onnx/tiny-embedder
+          printf '%s  %s\n' \
+            ec90cb48279e70ae1ab84d9c13beb1c9c0812e3cbd5c7e57a43261d188fdad79 model.onnx \
+            fc04318be39a8b94432a8f8502fb728a6708a7810ba90cba4952eaab5cf071cf tokenizer.json | sha256sum --check --strict -
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.97.0"
+          components: rustfmt, clippy
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: All 125 existing relevant model-free Python controls (no skips)
+        run: |
+          set -euo pipefail
+          python -W error::ResourceWarning - <<'PY'
+          import sys, unittest
+          sys.path.insert(0, 'scripts/qualification')
+          modules = (
+              'test_daemon_json_contract', 'test_installed_runtime_pin',
+              'test_journey_typed', 'test_onnx_fixture_pin', 'test_raw_ipc',
+              'test_typed_onnx_custody', 'test_typed_onnx_daemon_contract',
+              'test_typed_onnx_packaged_acceptance', 'test_typed_onnx_python_consumer',
+              'test_typed_onnx_readiness_negative', 'test_typed_onnx_stress',
+          )
+          suite = unittest.defaultTestLoader.loadTestsFromNames(modules)
+          assert suite.countTestCases() == 125, suite.countTestCases()
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun == 125 and not result.skipped
+          PY
+      - name: Native compiler dependency and formatting gate
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler
+          protoc --version
+          rustc --version
+          cargo --version
+          cd core-runtime
+          cargo fmt --all -- --check
+      - name: Default-feature dispatch (no backend) and typed admission tests
+        working-directory: core-runtime
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib engine::onnx::dispatch::tests -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/171-default-dispatch.log"
+          grep -F 'test result: ok. 13 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/171-default-dispatch.log"
+          for name in plan_classifier_refuses_labels_that_cannot_produce_typed_results plan_classifier_accepts_exact_bounds_and_preserves_logit_order load_from_manifest_stub_rejects_bad_manifest_before_feature_error load_from_manifest_stub_valid_manifest_reports_feature_absent; do
+            grep -Fx "test engine::onnx::dispatch::tests::$name ... ok" "$RUNNER_TEMP/171-default-dispatch.log"
+          done
+          cargo test --locked --lib ipc::handler::typed_control::tests -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/171-default-admission.log"
+          grep -F 'test result: ok. 4 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/171-default-admission.log"
+          for name in cancellation_during_enqueue_lock_contention_does_not_admit deadline_during_enqueue_lock_contention_does_not_admit precancelled_typed_request_never_enters_available_queue completed_worker_result_still_wins_a_racing_cancellation; do
+            grep -Fx "test ipc::handler::typed_control::tests::$name ... ok" "$RUNNER_TEMP/171-default-admission.log"
+          done
+      - name: ONNX and FFI native unit regressions and committed embedding fixture
+        working-directory: core-runtime
+        run: |
+          set -euo pipefail
+          # Only these two tests require absent external quality models. NOT RUN
+          # for those specific tests, not a substitute for the installed campaign.
+          cargo test --locked --features onnx,ffi --lib engine::onnx:: -- --test-threads=1 \
+            --skip engine::onnx::classifier::tests::load_and_classify \
+            --skip engine::onnx::embedder::tests::load_and_embed_real_minilm 2>&1 | tee "$RUNNER_TEMP/171-onnx.log"
+          grep -E 'test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/171-onnx.log"
+          for name in missing_token_rows_must_not_be_broadcast_into_a_valid_embedding missing_batch_axis_must_not_be_synthesized_by_broadcasting single_mask_position_must_not_be_broadcast_across_hidden_rows aligned_dynamic_sequence_and_padding_preserve_masked_mean legitimate_one_token_one_dimension_remains_supported aligned_shape_requires_nonzero_axes_and_exact_single_batch; do
+            grep -Fx "test engine::onnx::tensor_ops::pool_tests::$name ... ok" "$RUNNER_TEMP/171-onnx.log"
+          done
+          for name in plan_classifier_refuses_labels_that_cannot_produce_typed_results plan_classifier_accepts_exact_bounds_and_preserves_logit_order direct_classifier_loader_refuses_bad_labels_before_model_io dispatch_uses_the_graph_declared_embedding_width; do
+            grep -Fx "test engine::onnx::dispatch::tests::$name ... ok" "$RUNNER_TEMP/171-onnx.log"
+          done
+          for name in golden_vector_hello_world batch_embeds_every_item_and_matches_per_item; do
+            grep -Fx "test engine::onnx::embedder::tests::$name ... ok" "$RUNNER_TEMP/171-onnx.log"
+          done
+          cargo test --locked --features onnx,ffi --lib ipc::handler::typed_control::tests -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/171-onnx-admission.log"
+          grep -F 'test result: ok. 4 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/171-onnx-admission.log"
+          for name in cancellation_during_enqueue_lock_contention_does_not_admit deadline_during_enqueue_lock_contention_does_not_admit precancelled_typed_request_never_enters_available_queue completed_worker_result_still_wins_a_racing_cancellation; do
+            grep -Fx "test ipc::handler::typed_control::tests::$name ... ok" "$RUNNER_TEMP/171-onnx-admission.log"
+          done
+      - name: Authenticated Unix IPC and public C ABI real synthetic ONNX fixture
+        working-directory: core-runtime
+        run: |
+          set -euo pipefail
+          cargo test --locked --features onnx,ffi --test typed_ipc_unix_test --test ffi_typed_onnx_test -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/171-fixture.log"
+          for name in real_onnx_embeddings_cross_the_authenticated_unix_ipc_boundary unauthenticated_wrong_task_and_injection_are_refused_on_real_unix_ipc embed_batch_and_capability_refusal_through_the_c_abi; do
+            grep -Fx "test $name ... ok" "$RUNNER_TEMP/171-fixture.log"
+          done
+          grep -F 'test result: ok. 2 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/171-fixture.log"
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/171-fixture.log"
+      - name: Exact native CLI build provenance and locked lint gate
+        working-directory: core-runtime
+        run: |
+          set -euo pipefail
+          cargo build --locked --features onnx,ffi --bin gg-core-cli
+          target/debug/gg-core-cli version --json | tee "$RUNNER_TEMP/171-producer.json"
+          python - "$RUNNER_TEMP/171-producer.json" "$SOURCE" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding='utf-8') as data:
+              doc = json.load(data)
+          assert doc['name'] == 'GG-CORE' and doc['version'] == '1.0.0-rc.1'
+          assert doc['commit'] == sys.argv[2]
+          assert doc['features'] == ['onnx', 'ffi']
+          assert doc['protocol_version'] == 'V1' and doc['target'] == 'linux-x86_64'
+          assert doc['cuda_architectures'] == 'not-compiled'
+          PY
+          cargo clippy --locked --features onnx,ffi --all-targets -- -D warnings
+          git diff --exit-code HEAD -- Cargo.toml Cargo.lock
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          cd tests/fixtures/models/onnx/tiny-embedder
+          printf '%s  %s\n' \
+            ec90cb48279e70ae1ab84d9c13beb1c9c0812e3cbd5c7e57a43261d188fdad79 model.onnx \
+            fc04318be39a8b94432a8f8502fb728a6708a7810ba90cba4952eaab5cf071cf tokenizer.json | sha256sum --check --strict -
