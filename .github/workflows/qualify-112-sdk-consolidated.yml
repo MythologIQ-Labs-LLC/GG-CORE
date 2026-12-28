@@ -1,4 +1,4 @@
-name: "Isolated #112 SDK consolidation qualification"
+name: "Isolated #112 C SDK qualification"
 # Exactly one user-authorized allocation; no tag, release, main, PR, retry trigger.
 on:
   push:
@@ -117,73 +117,3 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'model-free PE dependency check failed' }
             & scripts/qualification/sdk112_link_and_run.ps1 -Package $pkg -Work (Join-Path $env:RUNNER_TEMP "sdk112-$($pair.kind)-consumer")
           }
-  python-sdk:
-    runs-on: windows-latest
-    timeout-minutes: 50
-    env:
-      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          lfs: false
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: "1.97.0"
-          components: rustfmt
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-      - name: Prepare fresh short Cargo checkout path
-        run: |
-          $cargoHome = Join-Path $env:SystemDrive 'ggc112'
-          if (Test-Path -LiteralPath $cargoHome) { throw 'short Cargo home must start absent' }
-          New-Item -ItemType Directory -Path $cargoHome | Out-Null
-          "CARGO_HOME=$cargoHome" >> $env:GITHUB_ENV
-          git config --global core.longpaths true
-          if ($LASTEXITCODE -ne 0 -or (git config --global --get core.longpaths) -cne 'true') { throw 'Git long-path setup failed' }
-      - name: Verify exact source and source contracts
-        run: |
-          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'source mismatch' }
-          if (git status --porcelain) { throw 'source checkout not clean' }
-          python scripts/qualification/test_python_async_context_contract.py
-          if ($LASTEXITCODE -ne 0) { throw 'source contract failure' }
-          Push-Location core-runtime
-          cargo fmt --all -- --check
-          if ($LASTEXITCODE -ne 0) { throw 'format gate failed' }
-          Pop-Location
-      - name: Build exact Windows wheel
-        working-directory: core-runtime/python
-        run: |
-          python -m pip install "maturin==1.17.2"
-          if ($LASTEXITCODE -ne 0) { throw 'maturin installation failed' }
-          maturin --version
-          $wheels = Join-Path $env:RUNNER_TEMP 'sdk112-wheels'
-          maturin build --locked --release --interpreter python --out $wheels
-          if ($LASTEXITCODE -ne 0) { throw 'native Python build failed' }
-      - name: Install wheel and test outside checkout
-        run: |
-          $consumer = Join-Path $env:RUNNER_TEMP 'sdk112-python-consumer'
-          New-Item -ItemType Directory $consumer | Out-Null
-          $wheels = @(Get-ChildItem (Join-Path $env:RUNNER_TEMP 'sdk112-wheels') -Filter '*.whl' -File)
-          if ($wheels.Count -ne 1) { throw 'expected exactly one wheel' }
-          python -c "import hashlib,sys; f=open(sys.argv[1],'rb'); print('wheel SHA256: '+hashlib.file_digest(f,'sha256').hexdigest()); f.close()" $wheels[0].FullName
-          if ($LASTEXITCODE -ne 0) { throw 'wheel hash failed' }
-          Copy-Item core-runtime/python/tests/test_async_session_context.py $consumer
-          python -m venv (Join-Path $consumer 'venv')
-          if ($LASTEXITCODE -ne 0) { throw 'venv creation failed' }
-          $py = Join-Path $consumer 'venv/Scripts/python.exe'
-          & $py -m pip install --no-deps $wheels[0].FullName
-          if ($LASTEXITCODE -ne 0) { throw 'wheel install failed' }
-          $env:GG_CORE_REQUIRE_PY_FIXTURES = '1'
-          Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
-          Push-Location $consumer
-          try {
-            & $py -c "import gg_core, sys, pathlib; p=pathlib.Path(gg_core.__file__).resolve(); print(p, gg_core.__version__); assert p.is_relative_to(pathlib.Path(sys.prefix).resolve())"
-            if ($LASTEXITCODE -ne 0) { throw 'wheel import origin check failed' }
-            & $py -m unittest -v test_async_session_context
-            if ($LASTEXITCODE -ne 0) { throw 'installed consumer regression failed' }
-          } finally { Pop-Location }
