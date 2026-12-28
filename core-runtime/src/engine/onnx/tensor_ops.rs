@@ -84,7 +84,28 @@ pub(super) fn declared_embedding_dim(model: &candle_onnx::onnx::ModelProto) -> O
 pub(super) fn masked_mean_pool(
     hidden: &Tensor,
     attention_mask: &Tensor,
-) -> candle_core::Result<Tensor> {
+) -> Result<Tensor, InferenceError> {
+    // The mask may broadcast only along the embedding width, never across
+    // missing/mismatched batch or sequence axes. Otherwise a pooled output
+    // or a single hidden row can masquerade as token-by-token hidden states.
+    if !aligned_hidden_shape(hidden.dims(), attention_mask.dims()) {
+        return Err(InferenceError::ModelError(
+            "expected nonzero hidden [1, seq, dim] matching attention mask [1, seq]".into(),
+        ));
+    }
+    pool_aligned(hidden, attention_mask)
+        .map_err(|e| InferenceError::ModelError(format!("pool: {e}")))
+}
+
+fn aligned_hidden_shape(hidden: &[usize], attention_mask: &[usize]) -> bool {
+    matches!(
+        (hidden, attention_mask),
+        ([1, seq, dim], [1, mask_seq])
+            if *seq > 0 && *dim > 0 && seq == mask_seq
+    )
+}
+
+fn pool_aligned(hidden: &Tensor, attention_mask: &Tensor) -> candle_core::Result<Tensor> {
     let mask = attention_mask.to_dtype(DType::F32)?.unsqueeze(2)?; // [1, seq, 1]
     let summed = hidden.to_dtype(DType::F32)?.broadcast_mul(&mask)?.sum(1)?; // [1, dim]
     let counts = mask.sum(1)?; // [1, 1]
@@ -178,3 +199,7 @@ mod normalization_tests {
         assert_eq!(result, vec![1.0, 0.0]);
     }
 }
+
+#[cfg(test)]
+#[path = "tensor_ops_pool_tests.rs"]
+mod pool_tests;

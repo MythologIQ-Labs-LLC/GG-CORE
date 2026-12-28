@@ -150,8 +150,7 @@ impl OnnxEmbedder {
             .map_err(|e| InferenceError::ModelError(format!("eval: {e}")))?;
         let hidden = tensor_ops::select_hidden_state(&outputs)?;
 
-        let pooled = tensor_ops::masked_mean_pool(hidden, &attention_mask)
-            .map_err(|e| InferenceError::ModelError(format!("pool: {e}")))?;
+        let pooled = tensor_ops::masked_mean_pool(hidden, &attention_mask)?;
         let raw: Vec<f32> = pooled
             .to_vec1()
             .map_err(|e| InferenceError::ModelError(format!("vec: {e}")))?;
