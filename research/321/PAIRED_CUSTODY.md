@@ -40,8 +40,8 @@ exits 2, exposes the blocked cell, and retains its expected schedule.
 
 ## Validate caller-provided capture evidence
 
-There is deliberately no collector in this prerequisite. A future separately
-authorized collector would construct gg-core-321-captures-v1 JSON with
+The original metadata prerequisite accepts a caller-provided
+gg-core-321-captures-v1 JSON object with
 schema, plan_sha256, and ordered captures. Every capture has exactly the
 fields documented by CAPTURE in paired_custody.py. It binds the request to the
 plan tag, message digest, same profile and explicit cache evidence; records
@@ -87,9 +87,14 @@ does not count. Conservative case correctness comparison needs both arms'
 complete repetition sets. Paired metrics only use the exact same
 case/cache/repetition successful-stop observations, then median case
 differences for descriptive sign tests; unpaired observations are reported,
-never substituted. These statistics are synthetic descriptions, not parity
+never substituted. Cache groups are always planned labels, never observed
+cache state; both the standalone report and custody report explicitly label
+them as such. These statistics are synthetic descriptions, not parity
 tests or sufficient statistical evidence for consumer approval.
 
+For a collection made by the authenticated client, use the full-directory
+receipt verifier documented in COLLECTOR.md. That verifier checks file bytes
+and cross-file consistency rather than trusting per-cell digest declarations.
 The submitted profile, cache/phase/sample digest declarations, and timestamps
 are not verified against underlying native files or an attested host by this
 tool. Independent custody of native evidence, a genuine consumer-approved

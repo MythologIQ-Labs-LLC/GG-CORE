@@ -15,6 +15,7 @@ import time
 
 import paired_custody as c
 import pipe_broker
+import collection_receipts as receipts
 
 MAX_FRAME = 16 * 1024**2
 MAX_TEXT = 8192  # UTF-8 bytes of retained synthetic output per cell
@@ -265,13 +266,14 @@ def collect(panel, ps, profile, fs, plan, plan_sha, spec, spec_sha, endpoint, ou
     # Create an exclusive directory under an operator-owned parent. On
     # Windows the directory uses inherited ACLs; mode is not an ACL proof.
     out.mkdir(mode=0o700, parents=False, exist_ok=False)
-    manifest = {"schema": "gg-core-321-collector-v1", "plan_sha256": plan_sha,
-                "profile_sha256": fs, "settings_sha256": spec_sha,
-                "client_clock": "monotonic-ns-first-nonempty-sanitized-text",
-                "cache_state": "NOT_OBSERVED", "native_identity": "NOT_ATTESTED",
-                "native_prefill": "NOT_OBSERVED", "native_peak_working_set": "NOT_OBSERVED",
-                "release_authorized": False, "transport": transport, "status": "HOLD"}
-    write_new(out / "collection.json", manifest)
+    written = {}
+
+    def record(name, value):
+        sha = write_new(out / name, value)
+        written[name] = sha
+        return sha
+
+    record("collection.json", receipts.manifest(plan_sha, fs, spec_sha, transport))
     bundle = {"schema": "gg-core-321-captures-v1", "plan_sha256": plan_sha, "captures": []}
     cases = {case["case_sha256"]: case for case in panel["cases"]}
     timeout = spec["timeout_ms"] / 1000
@@ -293,33 +295,36 @@ def collect(panel, ps, profile, fs, plan, plan_sha, spec, spec_sha, endpoint, ou
                 receipt = {"tag": cell["tag"], "request_id": rid, "cache_label": cell["cache"],
                            "cache_state": "NOT_OBSERVED", "model": roster,
                            "prompt_sha256": c.hash_bytes(prompt.encode("utf-8"))}
-                cache_sha = write_new(out / (cell["tag"] + ".observation.json"), receipt)
+                cache_sha = record(cell["tag"] + ".observation.json", receipt)
                 cap, stop, exchange = stream_cell(wire, cell, rid, prompt, spec, profile["output_limit"], token)
                 cap.update(profile_sha256=fs, cache_evidence_sha256=cache_sha)
+                exchange["post_roster"] = "NOT_CHECKED"
                 if not stop:
                     try:
                         if model_roster(wire, spec, timeout) != roster:
                             raise ProtocolError("model custody changed")
+                        exchange["post_roster"] = "MATCHED"
                     except (ProtocolError, TimeoutError, OSError, EOFError):
                         cap.update(exit_code=1, failure_code="process-error", terminal_lines=[])
                         stop = True
-                write_new(out / (cell["tag"] + ".capture.json"), cap)
-                write_new(out / (cell["tag"] + ".exchange.json"), exchange)
+                        exchange["post_roster"] = "UNVERIFIED"
+                record(cell["tag"] + ".capture.json", cap)
+                record(cell["tag"] + ".exchange.json", exchange)
                 bundle["captures"].append(cap)
                 if stop:
                     outcome = "stopped"
                     break
     except (ProtocolError, TimeoutError, OSError, EOFError):
         outcome = "stopped"
-    bundle_sha = write_new(out / "captures.json", bundle)
-    checked = c.check(panel, ps, profile, fs, plan, plan_sha, bundle)
-    checked.update(cache_conditions="PLANNED_LABELS_ONLY_NOT_OBSERVED",
-                   client_latency="first-nonempty-sanitized-text-not-native-TTFT",
-                   transport=transport)
-    write_new(out / "report.json", checked)
-    write_new(out / "result.json", {"outcome": outcome, "captures_sha256": bundle_sha,
-                                    "observed_cells": len(bundle["captures"]),
-                                    "scheduled_cells": len(plan["schedule"]), "status": "HOLD"})
+    bundle_sha = record("captures.json", bundle)
+    checked = receipts.report_for(panel, ps, profile, fs, plan, plan_sha, bundle, transport)
+    record("report.json", checked)
+    record("result.json", receipts.result(outcome, bundle_sha, len(bundle["captures"]), len(ids)))
+    # Last file only: an incomplete file triplet or changed bytes leaves no seal.
+    expected_names = receipts.ROOT | {cap["tag"]+"."+part+".json" for cap in bundle["captures"]
+                                      for part in ("observation", "capture", "exchange")}
+    c.require(set(written) == expected_names, "incomplete per-cell evidence")
+    write_new(out / receipts.INDEX, receipts.seal(out, written))
     return outcome == "complete"
 
 
@@ -341,6 +346,7 @@ def main(argv=None):
         complete = collect(*values, args.endpoint, args.out, os.environ.get("CORE_AUTH_TOKEN"))
         # Even a complete campaign needs cache/native/external evidence.
         print("Collection complete; qualification HOLD" if complete else "Collection stopped; qualification HOLD")
+        print("Receipt index SHA-256:", c.hash_bytes(receipts.read_file(args.out, receipts.INDEX, receipts.MAX_CELL_FILE*2)))
         return 0 if complete else 2
     except (ValueError, OSError, TypeError, KeyError, RecursionError, OverflowError):
         print("Invalid collector inputs or custody failure", file=sys.stderr)

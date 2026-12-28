@@ -110,13 +110,58 @@ a complete index; do not treat such a directory as a completed campaign.
   custody `first_byte_ns` field records the first nonempty sanitized text
   frame received, not wire first byte or backend TTFT.
 - Each `*.exchange.json`: request ID, frame count, accepted terminal usage
-  when present. Handshake secrets and raw daemon error strings are not logged.
+  when present, and whether the post-request roster check matched, was not
+  attempted, or was unverified. This is a client declaration, not native identity
+  attestation. Handshake secrets and raw daemon error strings are not logged.
 - `captures.json` and `report.json`: compatible custody bundle and descriptive
   analysis; `result.json` pins the bundle and records observed/scheduled cells.
   The report also identifies the client transport.
+- `receipt-index.json`: written last, a bounded exact filename/byte-size/SHA-256
+  index of all four root objects and each completed per-cell file triplet.
+  Its raw-byte digest is printed at collection completion (including a stopped
+  but sealed campaign). A partial write or changed file during sealing leaves
+  no valid index.
   Report cache cohorts are planned labels only. Synthetic answers are scored,
   not model capability or cache efficacy. Native prefill, peak working set,
   native TTFT, KV residency and external comparator remain unobserved.
+
+## Independent receipt verification
+
+Archive the collector output and its printed receipt index SHA-256 through an
+independent custody record, along with the four original raw-byte input pins.
+Do not accept an index digest from a directory that is being examined for
+tampering. On a quiescent, operator-owned evidence copy, run:
+
+```sh
+python research/321/collection_receipts.py \
+  --panel panel.json --panel-sha256 "$PANEL_SHA" \
+  --profile profile.json --profile-sha256 "$PROFILE_SHA" \
+  --plan plan.json --plan-sha256 "$PLAN_SHA" \
+  --settings settings.json --settings-sha256 "$SETTINGS_SHA" \
+  --collection archived-collection --index-sha256 "$INDEPENDENT_INDEX_SHA"
+```
+
+The verifier requires every indexed raw file to match its exact byte digest and
+size, rejects unknown/orphan/linked files and an invalid or missing seal, checks
+the serial plan prefix, validates the request wire identity, pinned prompt,
+roster, planned cache label and terminal usage across the per-cell files,
+recomputes the report and checks the result against the observed prefix. It
+also rejects unsupported native phase/memory claims even if internally
+consistent and rehashed. The index is bounded to 512 cells and 128 MiB total
+evidence, with no arbitrary child paths or recursive file reads. Verification
+reads each file once into its bounded snapshot; the directory is not an
+authenticated or immutable filesystem, and parent-path ownership remains an
+operator prerequisite.
+
+An integrity-verified complete collection exits 0; an integrity-verified
+stopped collection exits 2 with all missing cells visible; invalid or unsealed
+input exits 1. Every report remains HOLD, including a complete verified
+synthetic campaign. A verifiable index is not cryptographic proof of who
+collected the evidence or that the native cache state, runtime, host or model
+were attested. Older collector directories without the new index and
+post-roster field are deliberately not accepted as new receipts, and the
+legacy standalone custody-bundle checker remains a metadata-only screen. Never
+synthesize an index after the fact to imply independently witnessed custody.
 
 Exit 0 means the scheduled collection completed, **not** that qualification
 passed; exit 2 means a stopped campaign. The report always remains HOLD. Exit

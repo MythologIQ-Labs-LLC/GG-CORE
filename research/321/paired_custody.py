@@ -230,6 +230,7 @@ def check(panel, panel_sha, profile, profile_sha, plan, plan_sha, bundle):
             "blocked": plan["blocked"], "missing_tags": sorted(set(roster)-seen),
             "capture_flags": outcomes, "paired": statistics,
             "native_ttft": "NOT_OBSERVED", "kv_residency": "NOT_OBSERVED",
+            "cache_conditions": "PLANNED_LABELS_ONLY_NOT_OBSERVED",
             "external_comparator": "NOT_RUN", "evidence_attested": False,
             "release_authorized": False, "metadata_complete": not plan["blocked"] and len(seen)==len(roster)}
 

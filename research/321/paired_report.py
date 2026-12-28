@@ -1,8 +1,8 @@
 """#321 research only: score and compare full versus selected context runs offline.
 
 Reads one JSON object from stdin: {"panel": <panel.py output>, "rows": [...]}.
-Each row is one measured request: case_sha256, arm (full/selected), cache
-(cold/warm), rep (int >= 0), prompt_tokens, completion_tokens, ttft_s, total_s,
+Each row is one measured request: case_sha256, arm (full/selected), planned cache label
+(cold/warm; native state NOT_OBSERVED), rep (int >= 0), prompt_tokens, completion_tokens, ttft_s, total_s,
 prefill_ms, peak_working_set_mib, finish_reason, output_text. A failed, refused or cancelled request remains counted. Unmeasured metrics
 are null (even for a completed request); no latency is invented for a failure.
 TTFT is client first stdout byte, not native TTFT. Pair only successful
@@ -10,7 +10,7 @@ stop/stop attempts with the same case, cache and repetition index.
 
 Prints paired statistics only. No pass/fail verdict: a decision needs the
 pre-registered thresholds in the #321 design and an owner reading. Exit 0 when
-every expected case, arm, cache state and repetition is present; 2 otherwise.
+every expected case, arm, planned cache label and repetition is present; 2 otherwise.
 """
 import json
 import math
@@ -157,6 +157,7 @@ def report(panel, rows, reps):
                           for key in METRICS}} for cache in CACHES}
     return {"schema": "gg-core-321-paired-report-v1", "cases": len(expected), "reps": reps,
             "complete": not any(c["missing"] for c in cells.values()),
+            "cache_conditions": "PLANNED_LABELS_ONLY_NOT_OBSERVED",
             "cells": cells, "full_vs_selected": compare}
 
 
