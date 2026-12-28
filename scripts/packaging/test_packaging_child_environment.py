@@ -31,7 +31,8 @@ class ChildEnvironmentTests(unittest.TestCase):
                 self.assertTrue(all(key.casefold() != "psmodulepath" for key in call.kwargs["env"]))
                 self.assertEqual(call.kwargs["env"].get("PATH"), os.environ.get("PATH"))
             self.assertEqual(os.environ["PSModulePath"], "bad")
-            self.assertIn("Get-Command Get-FileHash", run.call_args_list[1].args[0][-1])
+            self.assertIn("$PSVersionTable.PSVersion", run.call_args_list[1].args[0][-1])
+            self.assertNotIn("Get-FileHash", run.call_args_list[1].args[0][-1])
 
 
 if __name__ == "__main__":

@@ -111,7 +111,6 @@ def powershell_child_env(executable, parent):
 
 def powershell_preflight():
     command = ("$ErrorActionPreference='Stop'; "
-               "Get-Command Get-FileHash -CommandType Cmdlet -ErrorAction Stop | Out-Null; "
                "Write-Output ('PowerShell ' + $PSVersionTable.PSVersion.ToString())")
     return run([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", command],
                env=powershell_child_env(POWERSHELL, os.environ))

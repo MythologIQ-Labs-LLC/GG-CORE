@@ -63,3 +63,42 @@ Three model-free child-environment checks cover exact subprocess parameters,
 case-insensitive filtering and preserving the parent/modern shell environment.
 This repair branch is deliberately not the workflow trigger. Native verification
 of these corrections is NOT_RUN; no second allocation or retry authorized.
+
+## Second hosted attempt and held packaging-hash correction
+
+Exact source `00e08443d1072a91259a7400977f729311e8f329`, [run 52365308718](https://github.com/MythologIQ-Labs-LLC/GG-CORE/actions/runs/52365308718):
+the hosted C job passed 13/13 archive checks and 3/3 child-environment tests;
+the explicit legacy child `Get-Command Get-FileHash` check still failed before
+any packaging fixtures or native build. Removing inherited PSModulePath was
+not sufficient on this host. No conclusion about the root of the missing
+cmdlet or C compile/runtime behavior is warranted.
+
+This separately held candidate replaces ONLY the offline packaging/installer
+shared SHA-256 primitive with streaming framework SHA256 on literal regular
+files, with reparse, directory and read/open failures fatal, lowercase 64-hex
+output and disposal. Manifest, file-list, pin, archive and installer checks
+remain unchanged. The legacy subprocess still must report Windows PowerShell
+5.1. New native fixtures cover empty/abc/binary multi-buffer parity against
+Python hashlib, bracketed literal and relative paths, same-length corruption,
+directory/missing/exclusive lock refusal and handle release. All 10 original
+Windows packaging fixtures remain mandatory. The new fixtures are NOT_RUN
+in the Linux cloud scratch executor.
+
+A separate source review identified a deterministic private-harness error:
+the strict release verifier requires a GGUF CLI, and the old harness invoked
+it first on a DLL-only staging directory and next on intentionally ffi-only
+archives. The strict release verifier is unchanged. The new SDK-only verifier
+retains its complete signed runtime manifest/architecture/version and hash
+checks, separately requires the expected commit, Windows x64 and ffi-only
+CLI startup, and is always labelled DEV ONLY. The official runtime stager is
+unchanged and its parent pwsh cmdlet preflight is retained explicitly. A
+source contract checks the complete manifest verification block's equality
+except the SHA primitive. The portable release producer step and release
+workflow remain unchanged. Python wheel receipt uses stdlib streaming SHA256
+rather than the optional cmdlet, with no change to the wheel consumer gate.
+
+Local scratch verification: 3/3 new source contract tests and 6/6 injected
+guard mutations rejected, plus 3/3 child env, 13/13 archive and 5/5 Python
+source tests. Workflow structure and shell extraction syntax pass. No native
+PowerShell run, release/ABI acceptance, source merge, or extra allocation.
+This candidate is prepared only on a distinct non-triggering branch.

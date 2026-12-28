@@ -49,7 +49,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'archive regression failed' }
           python -m unittest discover -s scripts/packaging -p test_packaging_child_environment.py -v
           if ($LASTEXITCODE -ne 0) { throw 'child environment regression failed' }
-          python -c "import sys, unittest; sys.path.insert(0, 'scripts/packaging'); import test_packaging_ps as t; assert t.PS_OK; preflight=t.s.powershell_preflight(); print(preflight.stdout, preflight.stderr); assert preflight.returncode==0 and preflight.stdout.strip().startswith('PowerShell 5.1'); suite=unittest.defaultTestLoader.loadTestsFromModule(t); assert suite.countTestCases()==10; result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and not result.skipped and result.testsRun==10"
+          python scripts/qualification/test_sdk112_hash_contract.py
+          if ($LASTEXITCODE -ne 0) { throw 'hash and dev verifier source contract failed' }
+          python -c "import sys, unittest; sys.path.insert(0, 'scripts/packaging'); import test_packaging_ps as t, test_packaging_sha256_ps as h; assert t.PS_OK; preflight=t.s.powershell_preflight(); print(preflight.stdout, preflight.stderr); assert preflight.returncode==0 and preflight.stdout.strip().startswith('PowerShell 5.1'); suite=unittest.defaultTestLoader.loadTestsFromModule(h); assert suite.countTestCases()==3; result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and not result.skipped and result.testsRun==3; suite=unittest.defaultTestLoader.loadTestsFromModule(t); assert suite.countTestCases()==10; result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and not result.skipped and result.testsRun==10"
           if ($LASTEXITCODE -ne 0) { throw 'PowerShell regression failed or skipped' }
           Push-Location core-runtime
           cargo fmt --all -- --check
@@ -69,11 +71,13 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $id.commit -cne $env:GITHUB_SHA -or $id.target -cne 'windows-x86_64' -or $id.features -notcontains 'ffi' -or $id.features -contains 'gguf') { throw 'wrong producer identity' }
           $id | ConvertTo-Json -Depth 8
           New-Item -ItemType Directory "$dir/windows-runtime" | Out-Null
+          Get-Command Get-FileHash -CommandType Cmdlet -ErrorAction Stop | Out-Null
+          Get-Command Get-AuthenticodeSignature -CommandType Cmdlet -ErrorAction Stop | Out-Null
           & ../scripts/stage-windows-msvc-runtime.ps1 -StageDirectory "$dir/windows-runtime"
-          & ../scripts/verify-windows-msvc-runtime.ps1 -StageDirectory "$dir/windows-runtime"
           foreach ($file in @('msvcp140.dll','vcomp140.dll','vcruntime140.dll','vcruntime140_1.dll','MSVC_REDISTRIBUTABLES.json')) {
             Copy-Item "$dir/windows-runtime/$file" "$dir/$file"
           }
+          & ../scripts/qualification/sdk112_verify_msvc_dev.ps1 -StageDirectory $dir -ExpectedCommit $env:GITHUB_SHA
           "RELEASE_VERSION=v$($id.version)" >> $env:GITHUB_ENV
       - name: Execute exact portable producer Package step, not release workflow
         shell: bash
@@ -83,6 +87,7 @@ jobs:
           bash target/sdk112-package.sh
       - name: Build actual offline dev package and audit both archives
         run: |
+          Import-Module scripts/packaging/lib/GgCorePackaging.psm1 -Force
           $offline = Join-Path $env:RUNNER_TEMP 'sdk112-offline'
           $portArchives = @(Get-ChildItem core-runtime/dist -Filter '*windows-x86_64.tar.gz' -File)
           if ($portArchives.Count -ne 1) { throw 'missing exact portable archive' }
@@ -100,14 +105,14 @@ jobs:
             if ($roots.Count -ne 1) { throw 'archive root missing' }
             $pkg = $roots[0].FullName
             foreach ($entry in @(@{name='gg_core.dll'; source="$release/gg_core.dll"}, @{name='gg_core.dll.lib'; source="$release/gg_core.dll.lib"}, @{name='gg_core.h'; source=$header})) {
-              $expected = (Get-FileHash $entry.source -Algorithm SHA256).Hash
-              $actual = (Get-FileHash (Join-Path $pkg $entry.name) -Algorithm SHA256).Hash
+              $expected = Get-GgSha256 $entry.source
+              $actual = Get-GgSha256 (Join-Path $pkg $entry.name)
               if ($expected -cne $actual) { throw "archive SDK bytes differ: $($entry.name)" }
               Write-Output "$($pair.kind) $($entry.name) SHA256 $actual"
             }
             python scripts/qualification/sdk112_harness.py audit $pair.archive.FullName $pkg
             if ($LASTEXITCODE -ne 0) { throw 'native SDK archive audit failed' }
-            & scripts/verify-windows-msvc-runtime.ps1 -StageDirectory $pkg
+            & scripts/qualification/sdk112_verify_msvc_dev.ps1 -StageDirectory $pkg -ExpectedCommit $env:GITHUB_SHA
             python scripts/qualification/sdk112_harness.py dev-pe $pkg
             if ($LASTEXITCODE -ne 0) { throw 'model-free PE dependency check failed' }
             & scripts/qualification/sdk112_link_and_run.ps1 -Package $pkg -Work (Join-Path $env:RUNNER_TEMP "sdk112-$($pair.kind)-consumer")
@@ -165,7 +170,8 @@ jobs:
           New-Item -ItemType Directory $consumer | Out-Null
           $wheels = @(Get-ChildItem (Join-Path $env:RUNNER_TEMP 'sdk112-wheels') -Filter '*.whl' -File)
           if ($wheels.Count -ne 1) { throw 'expected exactly one wheel' }
-          Get-FileHash $wheels[0].FullName -Algorithm SHA256
+          python -c "import hashlib,sys; f=open(sys.argv[1],'rb'); print('wheel SHA256: '+hashlib.file_digest(f,'sha256').hexdigest()); f.close()" $wheels[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw 'wheel hash failed' }
           Copy-Item core-runtime/python/tests/test_async_session_context.py $consumer
           python -m venv (Join-Path $consumer 'venv')
           if ($LASTEXITCODE -ne 0) { throw 'venv creation failed' }

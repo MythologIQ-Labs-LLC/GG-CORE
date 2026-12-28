@@ -19,7 +19,30 @@ function Get-GgPackageNames {
 }
 
 function Get-GgSha256([string]$Path) {
-  (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+  # Use the framework's streaming implementation, not an optional
+  # PowerShell cmdlet/module. Resolve a literal FileSystem file first so
+  # PowerShell-relative paths are not interpreted against the process CWD.
+  $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+  if ($item -isnot [System.IO.FileInfo] -or
+      ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+    throw "SHA-256 requires a regular file: $Path"
+  }
+  $stream = $null
+  $sha = $null
+  try {
+    $stream = [System.IO.File]::Open($item.FullName, [System.IO.FileMode]::Open,
+      [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $digest = $sha.ComputeHash($stream)
+    if ($digest.Length -ne 32) { throw 'SHA-256 digest length mismatch' }
+    return [System.BitConverter]::ToString($digest).Replace('-', '').ToLowerInvariant()
+  } finally {
+    try {
+      if ($null -ne $sha) { $sha.Dispose() }
+    } finally {
+      if ($null -ne $stream) { $stream.Dispose() }
+    }
+  }
 }
 
 function Test-GgVersion([string]$Version) { $Version -cmatch $script:VersionRe }
