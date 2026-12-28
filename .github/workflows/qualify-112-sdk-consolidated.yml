@@ -42,6 +42,10 @@ jobs:
         run: |
           if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'source mismatch' }
           if (git status --porcelain) { throw 'source checkout not clean' }
+          $workspace = (Resolve-Path -LiteralPath $env:GITHUB_WORKSPACE -ErrorAction Stop).Path
+          $packagingModule = (Resolve-Path -LiteralPath (Join-Path $workspace 'scripts/packaging/lib/GgCorePackaging.psm1') -ErrorAction Stop).Path
+          Import-Module -Name $packagingModule -Force -ErrorAction Stop
+          Get-Command Get-GgSha256 -Module GgCorePackaging -ErrorAction Stop | Out-Null
           rustc --version
           cargo --version
           python --version
@@ -87,13 +91,16 @@ jobs:
           bash target/sdk112-package.sh
       - name: Build actual offline dev package and audit both archives
         run: |
-          Import-Module scripts/packaging/lib/GgCorePackaging.psm1 -Force
+          $workspace = (Resolve-Path -LiteralPath $env:GITHUB_WORKSPACE -ErrorAction Stop).Path
+          $packagingModule = (Resolve-Path -LiteralPath (Join-Path $workspace 'scripts/packaging/lib/GgCorePackaging.psm1') -ErrorAction Stop).Path
+          Import-Module -Name $packagingModule -Force -ErrorAction Stop
+          Get-Command Get-GgSha256 -Module GgCorePackaging -ErrorAction Stop | Out-Null
           $offline = Join-Path $env:RUNNER_TEMP 'sdk112-offline'
           $portArchives = @(Get-ChildItem core-runtime/dist -Filter '*windows-x86_64.tar.gz' -File)
           if ($portArchives.Count -ne 1) { throw 'missing exact portable archive' }
           $release = (Resolve-Path core-runtime/target/release).Path
           $header = (Resolve-Path core-runtime/include/gg_core.h).Path
-          & scripts/packaging/build-release-package.ps1 -ReleaseDir $release -OutDir $offline -Label dev -Header $header -SourceDateEpoch 1700000000
+          & (Join-Path $workspace 'scripts/packaging/build-release-package.ps1') -ReleaseDir $release -OutDir $offline -Label dev -Header $header -SourceDateEpoch 1700000000
           $offlineArchives = @(Get-ChildItem $offline -Filter '*.tar.gz' -File)
           if ($offlineArchives.Count -ne 1) { throw 'missing exact offline archive' }
           foreach ($pair in @(@{kind='portable'; archive=$portArchives[0]}, @{kind='offline'; archive=$offlineArchives[0]})) {
@@ -110,10 +117,10 @@ jobs:
               if ($expected -cne $actual) { throw "archive SDK bytes differ: $($entry.name)" }
               Write-Output "$($pair.kind) $($entry.name) SHA256 $actual"
             }
-            python scripts/qualification/sdk112_harness.py audit $pair.archive.FullName $pkg
+            python (Join-Path $workspace 'scripts/qualification/sdk112_harness.py') audit $pair.archive.FullName $pkg
             if ($LASTEXITCODE -ne 0) { throw 'native SDK archive audit failed' }
-            & scripts/qualification/sdk112_verify_msvc_dev.ps1 -StageDirectory $pkg -ExpectedCommit $env:GITHUB_SHA
-            python scripts/qualification/sdk112_harness.py dev-pe $pkg
+            & (Join-Path $workspace 'scripts/qualification/sdk112_verify_msvc_dev.ps1') -StageDirectory $pkg -ExpectedCommit $env:GITHUB_SHA
+            python (Join-Path $workspace 'scripts/qualification/sdk112_harness.py') dev-pe $pkg
             if ($LASTEXITCODE -ne 0) { throw 'model-free PE dependency check failed' }
-            & scripts/qualification/sdk112_link_and_run.ps1 -Package $pkg -Work (Join-Path $env:RUNNER_TEMP "sdk112-$($pair.kind)-consumer")
+            & (Join-Path $workspace 'scripts/qualification/sdk112_link_and_run.ps1') -Package $pkg -Work (Join-Path $env:RUNNER_TEMP "sdk112-$($pair.kind)-consumer")
           }

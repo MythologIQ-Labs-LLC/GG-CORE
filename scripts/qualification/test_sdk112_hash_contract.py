@@ -41,11 +41,31 @@ class HashContract(unittest.TestCase):
     def test_isolated_workflow_uses_dev_not_strict_release_verifier(self):
         workflow = WORKFLOW.read_text()
         self.assertIn("branches: [research/112-sdk-consolidated-qualification]", workflow)
-        self.assertNotIn("verify-windows-msvc-runtime.ps1 -StageDirectory", workflow)
-        self.assertEqual(workflow.count("sdk112_verify_msvc_dev.ps1 -StageDirectory"), 2)
+        self.assertNotIn("verify-windows-msvc-runtime.ps1", workflow)
+        self.assertEqual(workflow.count("sdk112_verify_msvc_dev.ps1"), 2)
+        self.assertIn("sdk112_verify_msvc_dev.ps1 -StageDirectory $dir -ExpectedCommit $env:GITHUB_SHA", workflow)
+        self.assertIn("sdk112_verify_msvc_dev.ps1') -StageDirectory $pkg -ExpectedCommit $env:GITHUB_SHA", workflow)
         self.assertIn("assert suite.countTestCases()==3", workflow)
         self.assertIn("assert suite.countTestCases()==10", workflow)
         self.assertIn("not result.skipped", workflow)
+
+    def test_package_script_paths_are_explicit_and_preflight_runs_before_compile(self):
+        workflow = WORKFLOW.read_text()
+        root = "$workspace = (Resolve-Path -LiteralPath $env:GITHUB_WORKSPACE -ErrorAction Stop).Path"
+        resolve = "$packagingModule = (Resolve-Path -LiteralPath (Join-Path $workspace 'scripts/packaging/lib/GgCorePackaging.psm1') -ErrorAction Stop).Path"
+        load = "Import-Module -Name $packagingModule -Force -ErrorAction Stop"
+        command = "Get-Command Get-GgSha256 -Module GgCorePackaging -ErrorAction Stop | Out-Null"
+        before = workflow.split("name: Source, format and native fixture gate", 1)[1].split("cargo build --locked", 1)[0]
+        after = workflow.split("name: Build actual offline dev package and audit both archives", 1)[1]
+        for block in (before, after):
+            offsets = [block.index(marker) for marker in (root, resolve, load, command)]
+            self.assertEqual(offsets, sorted(offsets))
+            self.assertEqual(len(set(offsets)), 4)
+        self.assertNotIn("Import-Module scripts/", workflow)
+        for script in ("scripts/packaging/build-release-package.ps1", "scripts/qualification/sdk112_verify_msvc_dev.ps1", "scripts/qualification/sdk112_link_and_run.ps1"):
+            self.assertIn("& (Join-Path $workspace '" + script + "')", after)
+        for operation in ("audit", "dev-pe"):
+            self.assertIn("python (Join-Path $workspace 'scripts/qualification/sdk112_harness.py') " + operation, after)
 
 
 if __name__ == "__main__":
