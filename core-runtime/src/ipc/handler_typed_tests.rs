@@ -108,7 +108,9 @@ async fn completed_worker_result_still_wins_a_racing_cancellation() {
         dimensions: 1,
     })));
     cancel.cancel();
-    let response = tokio::time::timeout(Duration::from_secs(3), call).await.unwrap();
+    let response = tokio::time::timeout(Duration::from_secs(3), call)
+        .await
+        .unwrap();
     assert!(response.error_code.is_none());
     assert!(matches!(response.result, Some(TypedResult::Embedding(_))));
 }

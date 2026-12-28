@@ -74,7 +74,10 @@ fn aligned_shape_requires_nonzero_axes_and_exact_single_batch() {
         (vec![1, 3, 2], vec![3]),
         (vec![1, 3, 2], vec![1, 3, 1]),
     ] {
-        assert!(!aligned_hidden_shape(&hidden, &mask), "{hidden:?}, {mask:?}");
+        assert!(
+            !aligned_hidden_shape(&hidden, &mask),
+            "{hidden:?}, {mask:?}"
+        );
     }
     for seq in [1, 3, 128, 4096] {
         assert!(aligned_hidden_shape(&[1, seq, 384], &[1, seq]));
