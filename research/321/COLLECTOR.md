@@ -3,10 +3,11 @@
 This is an additive, standard-library Python collector for the existing
 synthetic panel/custody scripts. It operates on an **already running, owned,
 isolated development daemon** with exactly one ready GGUF model, using V1
-authenticated local Unix-domain IPC. It does not download, load, evict, reset,
-switch, or warm up a model, initiate network inference, or release anything.
-Windows named-pipe transport is not implemented. No production endpoint or
-consumer data is an authorized input.
+authenticated IPC over a local Unix-domain socket or Windows named pipe. It
+does not download, load, evict, reset, switch, or warm up a model, initiate
+network inference, or release anything. No production endpoint or consumer
+data is an authorized input. The Windows transport is implemented but not
+natively qualified; it uses the same V1 frames and custody logic.
 
 ## Inputs and execution
 
@@ -47,7 +48,44 @@ python research/321/paired_collect.py \
   --endpoint /absolute/owned/dev.sock --out new-collection --execute
 ```
 
-The directory must not exist. Invalid pins, a plan with context overflow,
+On Windows supply the explicitly owned development pipe instead, e.g. in
+PowerShell (holding the same input pins and using a literal local pipe name):
+
+```powershell
+python research/321/paired_collect.py `
+  --panel panel.json --panel-sha256 $env:PANEL_SHA `
+  --profile profile.json --profile-sha256 $env:PROFILE_SHA `
+  --plan plan.json --plan-sha256 $env:PLAN_SHA `
+  --settings settings.json --settings-sha256 $env:SETTINGS_SHA `
+  --endpoint '\\.\pipe\owned-dev' --out new-collection --execute
+```
+
+The endpoint must be exactly the local `\\.\pipe\<simple-name>` namespace
+with an ASCII alphanumeric leading character and up to 128 alphanumeric,
+dot, underscore or hyphen characters total. Remote UNC pipes, aliases,
+additional separators and device paths are refused. The broker opens one
+duplex handle, with security quality-of-service limited to identification
+rather than impersonation. This does **not** attest the server's identity;
+the operator must establish endpoint ownership and restrict its DACL. The
+token is not passed via command line or inherited as an environment variable
+by the broker. It flows through the private broker channel only as part of
+the handshake. Broker stderr and raw error strings are not retained.
+
+The broker subprocess owns the synchronous Windows handle; the calling
+process supervises one serial command at a time with the existing monotonic
+open/frame deadlines. Blocking reads, writes and connection attempts are
+cancelled by terminating the **client broker**, never the daemon. Failures
+poison the stream; no automatic retry or reconnect is attempted. The Windows
+worker monitors the parent's process handle so an exited parent does not
+leave a blocked broker behind. Process-launch overhead consumes the connect
+budget; an OS-level process creation stall is not independently preemptible.
+Bounded cleanup can add up to two seconds after an I/O deadline. Collection
+latency includes the broker's process-relay overhead on Windows and is not
+a native compute measurement; do not combine cohorts across transport types.
+
+The output directory must not exist and must be under an operator-controlled
+parent; Windows inherits ACLs from that parent rather than attesting privacy
+from the numeric directory mode. Invalid pins, a plan with context overflow,
 invalid settings, a campaign exceeding 512 cells, or request-ID collisions
 fail before connecting. Each cell retains at most 8 KiB of UTF-8 text so a
 maximal campaign remains within the existing 32 MiB capture bundle reader
@@ -63,7 +101,7 @@ a complete index; do not treat such a directory as a completed campaign.
 
 ## Evidence boundaries
 
-- `collection.json`: settings/plan pins and collection limitations.
+- `collection.json`: settings/plan pins, actual client transport and collection limitations.
 - Each `*.observation.json`: tag, request ID, planned cache label, observed
   pre-request roster, prompt digest. Its digest binds the corresponding
   capture, **not** an assertion that the native cache is cold or warm.
@@ -75,6 +113,7 @@ a complete index; do not treat such a directory as a completed campaign.
   when present. Handshake secrets and raw daemon error strings are not logged.
 - `captures.json` and `report.json`: compatible custody bundle and descriptive
   analysis; `result.json` pins the bundle and records observed/scheduled cells.
+  The report also identifies the client transport.
   Report cache cohorts are planned labels only. Synthetic answers are scored,
   not model capability or cache efficacy. Native prefill, peak working set,
   native TTFT, KV residency and external comparator remain unobserved.
@@ -94,8 +133,14 @@ python -m unittest discover -v
 
 The tests use real local socketpair streams with fragmented V1 frames and an
 injected connection seam; the separate addressable Unix socket connection
-test runs only when the environment permits socket creation. These tests do
-not run GG-CORE or execute a model. They cover pinned preflight, roster drift,
+test runs only when the environment permits socket creation. The broker tests
+run actual isolated child processes and private stdio pipes; an injected
+synthetic byte stream verifies exact forwarding, partial I/O, deadlines,
+termination and a complete V1 collection. The Windows-only smoke creates
+an actual test-owned named-pipe server and runs a byte round trip via the
+production client broker. It is skipped off Windows and must pass on a
+Windows host before a native transport claim. These tests do not run GG-CORE
+or execute a model. They cover pinned preflight, roster drift,
 auth refusal, malformed and mismatched frames, output cap, credential echo,
 missing usage, token mismatch, cancellation, disconnect/deadline, capture
 custody, and no retry. This is research tooling only; no source promotion.

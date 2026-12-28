@@ -1,5 +1,6 @@
 """Model-free tests using an actual AF_UNIX framed V1 test peer."""
 import json
+import os
 from pathlib import Path
 import socket
 import struct
@@ -12,6 +13,10 @@ from unittest import mock
 import paired_collect as collector
 import paired_custody as c
 import panel
+
+
+def endpoint_for_test(path):
+    return r"\\.\pipe\gg-core-321-test" if os.name == "nt" else str(path)
 
 
 def inputs(cases=2, reps=1, timeout_ms=1500):
@@ -162,7 +167,7 @@ class CollectTests(unittest.TestCase):
             root = Path(tmp)
             endpoint, out = root / "peer.sock", root / "evidence"
             with Peer(endpoint, data, fault) as peer:
-                complete = collector.collect(*data, str(endpoint), out, Peer.token)
+                complete = collector.collect(*data, endpoint_for_test(endpoint), out, Peer.token)
             files = {p.name: p.read_bytes() for p in out.iterdir()}
             self.assertNotIn(Peer.token.encode(), b"".join(files.values()))
             bundle = json.loads(files["captures.json"])
@@ -183,6 +188,7 @@ class CollectTests(unittest.TestCase):
                 self.assertFalse(cap["phase_serial_attested"])
             return complete, bundle["captures"], report, peer.requests
 
+    @unittest.skipIf(os.name == "nt", "Unix socket pathname only")
     def test_path_connection_when_available(self):
         with tempfile.TemporaryDirectory() as tmp:
             endpoint = str(Path(tmp) / "peer.sock")
@@ -249,7 +255,7 @@ class CollectTests(unittest.TestCase):
             self.assertFalse(out.exists())
             out.mkdir()
             with self.assertRaises(FileExistsError):
-                collector.collect(*inputs(), str(root/"nonexistent"), out, Peer.token)
+                collector.collect(*inputs(), endpoint_for_test(root/"nonexistent"), out, Peer.token)
 
     def test_campaign_cell_cap(self):
         data = inputs(cases=129)
@@ -266,7 +272,7 @@ class CollectTests(unittest.TestCase):
             data[7] = "b"*64
             with self.assertRaisesRegex(ValueError, "settings"):
                 collector.collect(*data, "/nonexistent", out, Peer.token)
-            with self.assertRaisesRegex(ValueError, "local Unix"):
+            with self.assertRaisesRegex(ValueError, "local (Unix|Windows)"):
                 collector.collect(*inputs(), "tcp://external", out, Peer.token)
             self.assertFalse(out.exists())
 

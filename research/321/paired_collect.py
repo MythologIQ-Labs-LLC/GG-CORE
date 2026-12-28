@@ -1,7 +1,7 @@
 """Research-only V1 client collector for the #321 synthetic paired panel.
 
 No model loading, network sockets, retries, native phase/memory claims or cache
-state assertions. This collector currently supports local Unix domain sockets.
+state assertions. Supports local Unix-domain sockets and local Windows named pipes.
 """
 import argparse
 import json
@@ -14,6 +14,7 @@ import sys
 import time
 
 import paired_custody as c
+import pipe_broker
 
 MAX_FRAME = 16 * 1024**2
 MAX_TEXT = 8192  # UTF-8 bytes of retained synthetic output per cell
@@ -54,14 +55,25 @@ def remaining(deadline):
     return seconds
 
 
+def transport_name(endpoint):
+    if os.name == "nt":
+        if not pipe_broker.local_pipe(endpoint):
+            raise ValueError("local Windows pipe required")
+        return "WINDOWS_NAMED_PIPE_BROKER"
+    if not isinstance(endpoint, str) or not Path(endpoint).is_absolute():
+        raise ValueError("absolute local Unix socket required")
+    return "AF_UNIX"
+
+
 class Wire:
     def __init__(self, endpoint, timeout):
-        if os.name == "nt" or not Path(endpoint).is_absolute():
-            raise ValueError("absolute local Unix socket required")
+        transport_name(endpoint)
         self.sock = self.connect(endpoint, timeout)
 
     @staticmethod
     def connect(endpoint, timeout):
+        if transport_name(endpoint) == "WINDOWS_NAMED_PIPE_BROKER":
+            return pipe_broker.BrokerStream.connect(endpoint, timeout)
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         sock.settimeout(timeout)
         try:
@@ -85,6 +97,7 @@ class Wire:
             if not data:
                 raise EOFError("closed")
             result.extend(data)
+        remaining(deadline)
         return bytes(result)
 
     def send(self, message, deadline):
@@ -93,6 +106,7 @@ class Wire:
             raise ProtocolError("outbound frame size")
         self.sock.settimeout(remaining(deadline))
         self.sock.sendall(struct.pack("<I", len(raw)) + raw)
+        remaining(deadline)
 
     def receive(self, deadline):
         size = struct.unpack("<I", self.read_exact(4, deadline))[0]
@@ -106,6 +120,7 @@ class Wire:
             raise ProtocolError("invalid JSON") from None
         if not isinstance(message, dict) or not isinstance(message.get("type"), str):
             raise ProtocolError("invalid response")
+        remaining(deadline)
         return message
 
 
@@ -246,15 +261,16 @@ def collect(panel, ps, profile, fs, plan, plan_sha, spec, spec_sha, endpoint, ou
     ids = validate(panel, ps, profile, fs, plan, plan_sha, spec, spec_sha)
     c.require(isinstance(token, str) and bool(token), "CORE_AUTH_TOKEN required")
     c.require(token not in spec["model_id"], "credential must not be a model identifier")
-    c.require(os.name != "nt" and Path(endpoint).is_absolute(), "absolute local Unix socket required")
-    # Create a private, exclusive directory; never reuse or overwrite a campaign.
+    transport = transport_name(endpoint)
+    # Create an exclusive directory under an operator-owned parent. On
+    # Windows the directory uses inherited ACLs; mode is not an ACL proof.
     out.mkdir(mode=0o700, parents=False, exist_ok=False)
     manifest = {"schema": "gg-core-321-collector-v1", "plan_sha256": plan_sha,
                 "profile_sha256": fs, "settings_sha256": spec_sha,
                 "client_clock": "monotonic-ns-first-nonempty-sanitized-text",
                 "cache_state": "NOT_OBSERVED", "native_identity": "NOT_ATTESTED",
                 "native_prefill": "NOT_OBSERVED", "native_peak_working_set": "NOT_OBSERVED",
-                "release_authorized": False, "transport": "AF_UNIX", "status": "HOLD"}
+                "release_authorized": False, "transport": transport, "status": "HOLD"}
     write_new(out / "collection.json", manifest)
     bundle = {"schema": "gg-core-321-captures-v1", "plan_sha256": plan_sha, "captures": []}
     cases = {case["case_sha256"]: case for case in panel["cases"]}
@@ -298,7 +314,8 @@ def collect(panel, ps, profile, fs, plan, plan_sha, spec, spec_sha, endpoint, ou
     bundle_sha = write_new(out / "captures.json", bundle)
     checked = c.check(panel, ps, profile, fs, plan, plan_sha, bundle)
     checked.update(cache_conditions="PLANNED_LABELS_ONLY_NOT_OBSERVED",
-                   client_latency="first-nonempty-sanitized-text-not-native-TTFT")
+                   client_latency="first-nonempty-sanitized-text-not-native-TTFT",
+                   transport=transport)
     write_new(out / "report.json", checked)
     write_new(out / "result.json", {"outcome": outcome, "captures_sha256": bundle_sha,
                                     "observed_cells": len(bundle["captures"]),
