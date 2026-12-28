@@ -62,7 +62,7 @@ def template(plan_sha,producer,producer_sha,host_sha):
                 memory={k:None for k in MEMORY},requests={})
 
 
-def supplemental(plan_sha,producer,producer_sha,host_sha,fn,bundle):
+def supplemental(plan_sha,producer,producer_sha,host_sha,fn,bundle,attachment_reader=None):
     fields(fn,"schema plan_sha256 binding daemon_pid producer_sha256 host_sha256 attachments "
               "loaded_model_identity warmup_evidence resolved_threads host_attestation security controls device memory requests",
            "functional fields")
@@ -76,7 +76,10 @@ def supplemental(plan_sha,producer,producer_sha,host_sha,fn,bundle):
         path=safe_path(bundle,ref["file"])
         require(path.name not in names and ref["sha256"] not in pins and
                 ref["sha256"] not in {producer_sha,host_sha},"reused attachment")
-        total+=pinned(path,ref["sha256"],min(MAX_RAW,MAX_TOTAL_RAW-total),retain=False)
+        limit=min(MAX_RAW,MAX_TOTAL_RAW-total)
+        size=(pinned(path,ref["sha256"],limit,retain=False) if attachment_reader is None
+              else attachment_reader(path,ref["sha256"],limit))
+        total+=size
         pins.add(ref["sha256"])
         names.add(path.name)
     empty=template(plan_sha,producer,producer_sha,host_sha)
@@ -88,10 +91,10 @@ def supplemental(plan_sha,producer,producer_sha,host_sha,fn,bundle):
     return pins
 
 
-def normalize(plan,plan_sha,producer,host,fn,bundle,refs):
+def normalize(plan,plan_sha,producer,host,fn,bundle,refs,attachment_reader=None):
     case,cell=capture_inputs(plan,plan_sha,producer,host)
     pins=supplemental(plan_sha,producer,refs["producer_receipt"]["sha256"],
-                      refs["host_counters"]["sha256"],fn,bundle)
+                      refs["host_counters"]["sha256"],fn,bundle,attachment_reader)
     seen=set()
     wire_seen=set()
     normalized=[]

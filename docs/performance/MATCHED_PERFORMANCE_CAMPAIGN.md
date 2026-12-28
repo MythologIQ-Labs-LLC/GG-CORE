@@ -216,3 +216,23 @@ measured observations (six matched CPU/CUDA cell pairs), exercising 1/4/8
 contention, exact bindings, negative controls and descriptive prefix divergence.
 It is deliberately not a native benchmark, fixture download authorization,
 review verdict or performance claim.
+
+
+### Final re-screening of capture-derived records
+
+A record with capture_provenance is deterministically replayed from the
+pinned original producer, host, and functional JSON through the same
+normalizer before campaign metrics are calculated. Every referenced
+functional attachment is digest-checked again, including complete daemon
+stderr used for native timing evidence. Editing the normalized summary,
+re-pinning the index, removing an attachment, or stripping capture_provenance
+from recognized V1/V2 capture input cannot make a cell eligible. The
+campaign-wide raw-byte bound now accounts for every nested attachment read (including shared references) as well as
+top-level raw records. A shared attachment is permitted only with the same
+flat filename, digest and size; it cannot also serve as an invocation raw
+file or be copied under another name. Use a sealed, read-only evidence
+directory during replay. Older non-capture raw receipts remain opaque
+metadata-screen inputs; no independent semantic attestation or acceptance
+is granted for any format. This re-screen verifies normalization arithmetic
+and file custody, not the truth of the original producer or manually
+supplied functional assertions.

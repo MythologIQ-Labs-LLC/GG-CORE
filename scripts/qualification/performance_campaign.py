@@ -143,7 +143,7 @@ def safe_path(bundle, name):
     return bundle / name
 
 
-def artifacts(bundle, refs, cache):
+def artifacts(bundle, refs, cache, attachments, attachment_reads):
     fields(refs, "producer_receipt host_counters functional_evidence", "raw receipt references")
     names = []
     for ref in refs.values():
@@ -152,13 +152,77 @@ def artifacts(bundle, refs, cache):
         names.append(path.name)
         require(path.name not in cache and ref["sha256"] not in {h for h,_ in cache.values()},
                 "raw invocation evidence reused")
+        require(path.name not in attachments and ref["sha256"] not in {h for h,_ in attachments.values()},
+                "raw invocation evidence reused as attachment")
         size = pinned(path, ref["sha256"], MAX_RAW, retain=False)
         cache[path.name] = (ref["sha256"], size)
-        require(sum(n for _, n in cache.values()) <= MAX_TOTAL_RAW, "raw evidence bundle bound")
+        require(sum(n for _, n in cache.values()) + attachment_reads[0] <= MAX_TOTAL_RAW,
+                "raw evidence bundle bound")
     require(len(set(names)) == 3, "distinct raw evidence files required")
 
 
-def recorded(doc, plan, case, cell, bundle, raw_cache, ids):
+def replay_capture(doc, plan, plan_sha, bundle, raw_cache, attachments, attachment_reads):
+    """Rebuild capture-derived data from original pinned bytes, not edited summaries.
+
+    Legacy raw receipts are deliberately opaque and cannot acquire capture provenance
+    merely by adding a field. A schema-recognized capture cannot discard provenance.
+    Shared attachments may recur only under the same file name, hash and size.
+    """
+    refs=doc["raw"]
+    parsed={}
+    for role in ("producer_receipt","host_counters","functional_evidence"):
+        ref=refs[role]
+        size=raw_cache[ref["file"]][1]
+        if "capture_provenance" not in doc and role=="functional_evidence":
+            continue
+        if size>MAX_JSON and "capture_provenance" not in doc:
+            continue
+        data=pinned(safe_path(bundle,ref["file"]),ref["sha256"])
+        if "capture_provenance" in doc:
+            parsed[role]=strict(data)
+        else:
+            try:
+                parsed[role]=strict(data)
+            except (ValueError,UnicodeError,RecursionError):
+                # Original non-capture evidence may be non-JSON. No semantic
+                # interpretation is attempted for these older opaque receipts.
+                pass
+    schemas={"gg-core-m34-m35-capture-v1","gg-core-m34-m35-capture-v2",
+             "gg-core-m34-m35-host-capture-v1"}
+    recognized=any(isinstance(v,dict) and isinstance(v.get("schema"),str)
+                   and v["schema"] in schemas for v in parsed.values())
+    if "capture_provenance" not in doc:
+        require(not recognized,"capture provenance removed")
+        return
+
+    def read_attachment(path, sha, limit):
+        name=path.name
+        require(name not in raw_cache and sha not in {h for h,_ in raw_cache.values()},
+                "attachment reused as invocation evidence")
+        if name in attachments:
+            require(attachments[name][0]==sha,"shared attachment changed")
+        else:
+            require(sha not in {h for h,_ in attachments.values()},"attachment content duplicated under another name")
+        # Repeated references are re-read and charged on every occurrence.
+        remaining=MAX_TOTAL_RAW-sum(n for _,n in raw_cache.values())-attachment_reads[0]
+        require(remaining>=0 and path.stat().st_size<=remaining,"raw evidence bundle bound including attachments")
+        size=pinned(path,sha,min(limit,remaining),retain=False)
+        attachment_reads[0]+=size
+        if name in attachments:
+            require(attachments[name]==(sha,size),"shared attachment changed")
+        else:
+            attachments[name]=(sha,size)
+        return size
+
+    # Local import avoids the existing normalizer->campaign dependency cycle
+    # during initial module load.
+    from performance_campaign_normalize import normalize
+    rebuilt=normalize(plan,plan_sha,parsed["producer_receipt"],parsed["host_counters"],
+                      parsed["functional_evidence"],bundle,refs,read_attachment)
+    require(same(doc,rebuilt),"normalized receipt does not replay from pinned inputs")
+
+
+def recorded(doc, plan, plan_sha, case, cell, bundle, raw_cache, attachments, attachment_reads, ids):
     require(isinstance(doc,dict),"record fields")
     base_fields="schema binding warmup host_attestation security controls device memory resolved_threads raw waves"
     if "capture_provenance" in doc:
@@ -167,7 +231,8 @@ def recorded(doc, plan, case, cell, bundle, raw_cache, ids):
         fields(doc,base_fields,"record fields")
     require(doc["schema"] == "gg-core-m34-m35-record-v1" and same(doc["binding"], binding(plan,case,cell)),
             "plan/receipt binding mismatch")
-    artifacts(bundle,doc["raw"],raw_cache)
+    artifacts(bundle,doc["raw"],raw_cache,attachments,attachment_reads)
+    replay_capture(doc,plan,plan_sha,bundle,raw_cache,attachments,attachment_reads)
     reasons = set()
     if doc["resolved_threads"] is None:
         reasons.add("resolved-thread-count-unmeasured")
@@ -258,6 +323,8 @@ def screen(plan,index,bundle,plan_sha):
     require(index["schema"]=="gg-core-m34-m35-index-v1" and index["plan_sha256"]==plan_sha,"index plan pin mismatch")
     require(isinstance(index["records"],dict) and set(index["records"])<=set(cells),"unknown receipt cell")
     results,ids,cache,files={},{c["warmup_id"] for c in cells.values()}, {},set()
+    attachments={}
+    attachment_reads=[0]
     total_receipt_bytes=0
     for cell_id,cell in cells.items():
         if cell_id not in index["records"]:
@@ -277,7 +344,7 @@ def screen(plan,index,bundle,plan_sha):
             raw=pinned(path,pin["sha256"],min(MAX_JSON,128*1024**2-total_receipt_bytes))
             total_receipt_bytes+=len(raw)
             doc=strict(raw)
-            results[cell_id]=recorded(doc,plan,cases[cell["case"]],cell,bundle,cache,ids)
+            results[cell_id]=recorded(doc,plan,plan_sha,cases[cell["case"]],cell,bundle,cache,attachments,attachment_reads,ids)
         except (ValueError,OSError,TypeError,KeyError,UnicodeError,RecursionError,OverflowError) as exc:
             # Keep invalid cell; avoid replaying potentially sensitive receipt fields.
             results[cell_id]={"status":"INVALID","reasons":[str(exc) if type(exc) is ValueError and

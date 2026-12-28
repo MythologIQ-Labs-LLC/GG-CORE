@@ -278,6 +278,115 @@ class NormalizeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"SHA-256 mismatch"):
             self.normalize()
 
+    def capture_report(self,doc):
+        pin=self.write("normalized.json",doc)
+        idx=dict(schema="gg-core-m34-m35-index-v1",plan_sha256=self.psha,
+                 records={self.cell["id"]:dict(file="normalized.json",sha256=pin)})
+        result=gate.screen(self.plan,idx,self.root,self.psha)
+        self.assertFalse(result["release_authorized"])
+        return result["cells"][self.cell["id"]]
+
+    def test_screen_rejects_changed_attachment_after_normalization(self):
+        self.supplement()
+        doc=self.normalize()
+        (self.root/"native.json").write_text("changed")
+        r=self.capture_report(doc)
+        self.assertEqual(r["status"],"INVALID",r)
+        self.assertIn("evidence SHA-256 mismatch",r["reasons"])
+
+    def test_screen_rejects_missing_attachment_after_normalization(self):
+        self.supplement()
+        doc=self.normalize()
+        (self.root/"native.json").unlink()
+        self.assertEqual(self.capture_report(doc)["status"],"INVALID")
+
+    def test_repin_of_altered_normalized_metrics_is_not_replay(self):
+        self.supplement()
+        doc=self.normalize()
+        # Only the normalized receipt/index get re-pinned. All original inputs
+        # remain byte-identical, including the actual functional attachment.
+        doc["waves"][0]["requests"][0]["native_ttft_ns"] += 1
+        r=self.capture_report(doc)
+        self.assertEqual(r["status"],"INVALID",r)
+        self.assertIn("normalized receipt does not replay from pinned inputs",r["reasons"])
+
+    def test_repin_of_fabricated_functional_claim_is_not_replay(self):
+        doc=self.normalize()
+        doc["controls"]["cancel"]="PASS"
+        r=self.capture_report(doc)
+        self.assertEqual(r["status"],"INVALID",r)
+        self.assertIn("normalized receipt does not replay from pinned inputs",r["reasons"])
+
+    def test_recognized_capture_cannot_strip_provenance(self):
+        doc=self.normalize()
+        del doc["capture_provenance"]
+        r=self.capture_report(doc)
+        self.assertEqual(r["status"],"INVALID",r)
+        self.assertIn("capture provenance removed",r["reasons"])
+
+    def test_attachment_counts_toward_campaign_raw_bound(self):
+        from unittest.mock import patch
+        self.supplement()
+        doc=self.normalize()
+        top_bytes=sum((self.root/ref["file"]).stat().st_size for ref in doc["raw"].values())
+        with patch.object(gate,"MAX_TOTAL_RAW",top_bytes):
+            r=self.capture_report(doc)
+        self.assertEqual(r["status"],"INVALID",r)
+        self.assertIn("raw evidence bundle bound including attachments",r["reasons"])
+
+    def test_exact_replay_with_attachment_retains_native_metric_and_hold(self):
+        self.supplement()
+        doc=self.normalize()
+        r=self.capture_report(doc)
+        self.assertEqual(r["status"],"HOLD",r)
+        self.assertEqual(r["native_ttft_ns"]["n"],1)
+        self.assertEqual(r["native_ttft_ns"]["median"],1000)
+        self.assertIn("functional-recovery-not-pass",r["reasons"])
+
+    def test_shared_attachment_is_reread_and_charged_each_occurrence(self):
+        from unittest.mock import patch
+        self.supplement()
+        doc=self.normalize()
+        cache={ref["file"]:(ref["sha256"],(self.root/ref["file"]).stat().st_size) for ref in doc["raw"].values()}
+        size=(self.root/"native.json").stat().st_size
+        attachments,reads={},[0]
+        with patch.object(gate,"MAX_TOTAL_RAW",sum(n for _,n in cache.values())+2*size):
+            for _ in range(2):
+                gate.replay_capture(doc,self.plan,self.psha,self.root,cache,attachments,reads)
+            self.assertEqual(reads[0],2*size)
+            with self.assertRaisesRegex(ValueError,"raw evidence bundle bound including attachments"):
+                gate.replay_capture(doc,self.plan,self.psha,self.root,cache,attachments,reads)
+
+    def test_shared_attachment_digest_or_filename_alias_refused(self):
+        self.supplement()
+        doc=self.normalize()
+        pin=sha256((self.root/"native.json").read_bytes()).hexdigest()
+        size=(self.root/"native.json").stat().st_size
+        cache={ref["file"]:(ref["sha256"],(self.root/ref["file"]).stat().st_size) for ref in doc["raw"].values()}
+        with self.assertRaisesRegex(ValueError,"shared attachment changed"):
+            gate.replay_capture(doc,self.plan,self.psha,self.root,cache,{"native.json":("f"*64,size)},[size])
+        with self.assertRaisesRegex(ValueError,"attachment content duplicated under another name"):
+            gate.replay_capture(doc,self.plan,self.psha,self.root,cache,{"alias.json":(pin,size)},[size])
+
+    def test_screen_rejects_duplicate_attachment_even_with_repinned_supplement(self):
+        self.supplement()
+        doc=self.normalize()
+        self.fn["attachments"].append(self.fn["attachments"][0].copy())
+        doc["raw"]["functional_evidence"]["sha256"]=self.write("functional.json",self.fn)
+        r=self.capture_report(doc)
+        self.assertEqual(r["status"],"INVALID",r)
+        self.assertIn("reused attachment",r["reasons"])
+
+    def test_attachment_cannot_reuse_top_level_raw_name(self):
+        self.supplement()
+        doc=self.normalize()
+        pin=sha256((self.root/"native.json").read_bytes()).hexdigest()
+        # Another cell already consumed these exact bytes as its own raw evidence.
+        cache={ref["file"]:(ref["sha256"],(self.root/ref["file"]).stat().st_size) for ref in doc["raw"].values()}
+        cache["legacy.raw"]=(pin,(self.root/"native.json").stat().st_size)
+        with self.assertRaisesRegex(ValueError,"attachment reused as invocation evidence"):
+            gate.replay_capture(doc,self.plan,self.psha,self.root,cache,{},[0])
+
     def test_warmup_pass_requires_original_attachment(self):
         self.supplement();self.fn["warmup_evidence"]="PASS"
         with self.assertRaisesRegex(ValueError,"warmup source attachment missing"):
