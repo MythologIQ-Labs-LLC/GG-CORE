@@ -13,6 +13,8 @@ jobs:
   c-sdk:
     runs-on: windows-latest
     timeout-minutes: 55
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
     defaults:
       run:
         shell: pwsh
@@ -28,6 +30,14 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Prepare fresh short Cargo checkout path
+        run: |
+          $cargoHome = Join-Path $env:SystemDrive 'ggc112'
+          if (Test-Path -LiteralPath $cargoHome) { throw 'short Cargo home must start absent' }
+          New-Item -ItemType Directory -Path $cargoHome | Out-Null
+          "CARGO_HOME=$cargoHome" >> $env:GITHUB_ENV
+          git config --global core.longpaths true
+          if ($LASTEXITCODE -ne 0 -or (git config --global --get core.longpaths) -cne 'true') { throw 'Git long-path setup failed' }
       - name: Source, format and native fixture gate
         run: |
           if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'source mismatch' }
@@ -37,7 +47,9 @@ jobs:
           python --version
           python scripts/test_audit_windows_c_sdk_archive.py
           if ($LASTEXITCODE -ne 0) { throw 'archive regression failed' }
-          python -c "import sys, unittest; sys.path.insert(0, 'scripts/packaging'); import test_packaging_ps as t; assert t.PS_OK; suite=unittest.defaultTestLoader.loadTestsFromModule(t); assert suite.countTestCases()==10; result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and not result.skipped and result.testsRun==10"
+          python -m unittest discover -s scripts/packaging -p test_packaging_child_environment.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'child environment regression failed' }
+          python -c "import sys, unittest; sys.path.insert(0, 'scripts/packaging'); import test_packaging_ps as t; assert t.PS_OK; preflight=t.s.powershell_preflight(); print(preflight.stdout, preflight.stderr); assert preflight.returncode==0 and preflight.stdout.strip().startswith('PowerShell 5.1'); suite=unittest.defaultTestLoader.loadTestsFromModule(t); assert suite.countTestCases()==10; result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and not result.skipped and result.testsRun==10"
           if ($LASTEXITCODE -ne 0) { throw 'PowerShell regression failed or skipped' }
           Push-Location core-runtime
           cargo fmt --all -- --check
@@ -103,6 +115,8 @@ jobs:
   python-sdk:
     runs-on: windows-latest
     timeout-minutes: 50
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
     defaults:
       run:
         shell: pwsh
@@ -118,6 +132,14 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Prepare fresh short Cargo checkout path
+        run: |
+          $cargoHome = Join-Path $env:SystemDrive 'ggc112'
+          if (Test-Path -LiteralPath $cargoHome) { throw 'short Cargo home must start absent' }
+          New-Item -ItemType Directory -Path $cargoHome | Out-Null
+          "CARGO_HOME=$cargoHome" >> $env:GITHUB_ENV
+          git config --global core.longpaths true
+          if ($LASTEXITCODE -ne 0 -or (git config --global --get core.longpaths) -cne 'true') { throw 'Git long-path setup failed' }
       - name: Verify exact source and source contracts
         run: |
           if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'source mismatch' }
@@ -131,7 +153,7 @@ jobs:
       - name: Build exact Windows wheel
         working-directory: core-runtime/python
         run: |
-          python -m pip install "maturin>=1.0,<2.0"
+          python -m pip install "maturin==1.17.2"
           if ($LASTEXITCODE -ne 0) { throw 'maturin installation failed' }
           maturin --version
           $wheels = Join-Path $env:RUNNER_TEMP 'sdk112-wheels'

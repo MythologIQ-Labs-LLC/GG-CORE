@@ -14,7 +14,7 @@ import platform
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 HERE = Path(__file__).resolve().parent
 BASH = shutil.which("bash")
@@ -92,8 +92,29 @@ def package_dir(out, version):
     return Path(out) / f"gg-core-v{version}-{host_target()}-offline"
 
 
-def run(cmd):
-    return subprocess.run([str(c) for c in cmd], capture_output=True, text=True)
+def run(cmd, *, env=None):
+    return subprocess.run([str(c) for c in cmd], capture_output=True, text=True, env=env)
+
+
+def powershell_child_env(executable, parent):
+    """Legacy Windows PowerShell must rebuild its own PSModulePath.
+
+    In particular, PS7 -> Python -> Windows PowerShell can otherwise inherit
+    Core-only modules that shadow the Windows PowerShell built-in cmdlets.
+    Remove only this variable in the child; do not mutate the parent or switch
+    the tested shell. A modern pwsh subprocess keeps the normal environment.
+    """
+    if PureWindowsPath(str(executable)).name.casefold() in {"powershell", "powershell.exe"}:
+        return {key: value for key, value in parent.items() if key.casefold() != "psmodulepath"}
+    return None
+
+
+def powershell_preflight():
+    command = ("$ErrorActionPreference='Stop'; "
+               "Get-Command Get-FileHash -CommandType Cmdlet -ErrorAction Stop | Out-Null; "
+               "Write-Output ('PowerShell ' + $PSVersionTable.PSVersion.ToString())")
+    return run([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", command],
+               env=powershell_child_env(POWERSHELL, os.environ))
 
 
 def run_bash(script, *args):
@@ -101,7 +122,8 @@ def run_bash(script, *args):
 
 
 def run_ps(script, *args):
-    return run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", HERE / script, *args])
+    return run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", HERE / script, *args],
+               env=powershell_child_env(POWERSHELL, os.environ))
 
 
 def sha256(path):

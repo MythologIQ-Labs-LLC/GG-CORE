@@ -40,3 +40,26 @@ closure until independent owner acceptance and the remaining stable API/ABI/IPC
 matrix, cross-version, real-model, lifecycle and release requirements are met.
 AGENT_PRINCIPAL_NOT_ESTABLISHED; a hosted run and separate-session source audit
 do not constitute formal independent assurance or a lifecycle seal.
+
+## First hosted attempt and isolated runner correction
+
+Exact head `ac3db2e7f1ac1a00b621f3f6acc49223c1c26b0e`,
+[run 52364088334](https://github.com/MythologIQ-Labs-LLC/GG-CORE/actions/runs/52364088334):
+both jobs failed before native compilation. The C archive parser passed 13/13;
+three PowerShell refusal cases passed and seven positive cases failed on
+`Get-FileHash` missing in the legacy child process. The Python job passed five
+source checks and formatting but Cargo metadata failed on the locked optional
+llama.cpp nested checkout exceeding Windows path limits. No external C linking
+or installed wheel tests ran.
+
+The separate-session diagnosis is environment-level, not proven native fix:
+PowerShell 7 -> Python -> Windows PowerShell 5.1 can inherit an incompatible
+PSModulePath; strip only that variable from the legacy child and require
+successful cmdlet discovery and actual Windows PowerShell 5.1 before tests.
+Keep all hash checks. Both jobs now apply the repo's existing Git longpaths
+policy, Git CLI Cargo dependency fetching, fresh short Cargo home and pinned
+observed maturin 1.17.2. Lockfiles and native code unchanged from first attempt.
+Three model-free child-environment checks cover exact subprocess parameters,
+case-insensitive filtering and preserving the parent/modern shell environment.
+This repair branch is deliberately not the workflow trigger. Native verification
+of these corrections is NOT_RUN; no second allocation or retry authorized.
