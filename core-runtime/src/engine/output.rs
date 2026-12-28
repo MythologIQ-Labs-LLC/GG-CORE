@@ -14,6 +14,24 @@ pub(crate) fn valid_embedding(vector: &[f32], dimensions: usize) -> bool {
         && vector.iter().all(|value| value.is_finite())
 }
 
+/// The label-only part of the typed classification contract. Load planning
+/// can refuse metadata that could never produce a valid classification.
+pub(crate) fn valid_classification_labels(labels: &[String]) -> bool {
+    let mut seen = BTreeSet::new();
+    valid_label_count(labels.len())
+        && labels
+            .iter()
+            .all(|label| insert_valid_label(&mut seen, label))
+}
+
+fn valid_label_count(count: usize) -> bool {
+    (1..=MAX_CLASS_LABELS).contains(&count)
+}
+
+fn insert_valid_label<'a>(seen: &mut BTreeSet<&'a str>, label: &'a str) -> bool {
+    valid_label(label) && seen.insert(label)
+}
+
 /// Shared producer/consumer invariant: unique bounded labels, valid scores,
 /// and a predicted label with the maximum score. Ties are permitted.
 pub(crate) fn valid_classification<'a>(
@@ -21,20 +39,13 @@ pub(crate) fn valid_classification<'a>(
     confidence: f32,
     scores: impl ExactSizeIterator<Item = (&'a str, f32)>,
 ) -> bool {
-    if !(1..=MAX_CLASS_LABELS).contains(&scores.len())
-        || !valid_label(label)
-        || !valid_score(confidence)
-    {
+    if !valid_label_count(scores.len()) || !valid_label(label) || !valid_score(confidence) {
         return false;
     }
     let mut seen = BTreeSet::new();
     let mut top_found = false;
     for (candidate, score) in scores {
-        if !valid_label(candidate)
-            || !valid_score(score)
-            || score > confidence
-            || !seen.insert(candidate)
-        {
+        if !valid_score(score) || score > confidence || !insert_valid_label(&mut seen, candidate) {
             return false;
         }
         if candidate == label {

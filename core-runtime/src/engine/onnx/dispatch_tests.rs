@@ -58,6 +58,57 @@ fn plan_classifier_empty_labels_is_error() {
 }
 
 #[test]
+fn plan_classifier_refuses_labels_that_cannot_produce_typed_results() {
+    let cases = [
+        vec![String::new(), "positive".into()],
+        vec!["duplicate".into(), "duplicate".into()],
+        vec!["a".repeat(257)],
+        vec!["é".repeat(129)], // 258 UTF-8 bytes, though only 129 characters.
+        (0..2049).map(|i| format!("label-{i}")).collect(),
+    ];
+    for labels in cases {
+        let manifest = onnx_manifest(vec![ModelCapability::TextClassification], Some(labels));
+        assert!(err_message(plan_onnx_load(&manifest)).contains("typed contract"));
+    }
+}
+
+#[test]
+fn plan_classifier_accepts_exact_bounds_and_preserves_logit_order() {
+    let mut labels = vec!["é".repeat(128), "Upper".into(), "upper".into()];
+    labels.extend((3..2048).map(|i| format!("label-{i}")));
+    let manifest = onnx_manifest(
+        vec![ModelCapability::TextClassification],
+        Some(labels.clone()),
+    );
+    assert_eq!(
+        plan_onnx_load(&manifest).unwrap(),
+        OnnxLoadPlan::Classifier(labels)
+    );
+}
+
+#[cfg(feature = "onnx")]
+#[test]
+fn direct_classifier_loader_refuses_bad_labels_before_model_io() {
+    use crate::engine::onnx::{load_onnx_classifier, OnnxConfig};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("absent.onnx");
+    for labels in [
+        vec![],
+        vec![String::new()],
+        vec!["same".into(), "same".into()],
+        vec!["é".repeat(129)],
+        (0..2049).map(|i| format!("label-{i}")).collect(),
+    ] {
+        let result = load_onnx_classifier(&path, "classifier", labels, &OnnxConfig::default());
+        assert!(
+            err_message(result).contains("typed contract"),
+            "invalid labels must fail before attempting to read the absent graph"
+        );
+    }
+}
+
+#[test]
 fn plan_embedding_returns_embedder() {
     let m = onnx_manifest(vec![ModelCapability::Embedding], None);
     assert_eq!(plan_onnx_load(&m).unwrap(), OnnxLoadPlan::Embedder);

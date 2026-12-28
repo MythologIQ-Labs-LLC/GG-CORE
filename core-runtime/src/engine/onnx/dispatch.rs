@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::engine::error::InferenceError;
+use crate::engine::output::valid_classification_labels;
 use crate::engine::Model;
 use crate::models::manifest::{ModelArchitecture, ModelCapability, ModelManifest};
 
@@ -28,7 +29,7 @@ pub enum OnnxLoadPlan {
 ///
 /// Fails loud (returns `Err`) when the manifest is not ONNX architecture,
 /// declares no ONNX-servable capability, declares more than one (ambiguous),
-/// or declares `TextClassification` without non-empty `labels`.
+/// or declares `TextClassification` without valid typed-contract `labels`.
 pub fn plan_onnx_load(manifest: &ModelManifest) -> Result<OnnxLoadPlan, InferenceError> {
     if manifest.architecture != ModelArchitecture::Onnx {
         return Err(InferenceError::ModelError(format!(
@@ -45,7 +46,10 @@ pub fn plan_onnx_load(manifest: &ModelManifest) -> Result<OnnxLoadPlan, Inferenc
                 .into(),
         )),
         (true, false) => match &manifest.labels {
-            Some(labels) if !labels.is_empty() => Ok(OnnxLoadPlan::Classifier(labels.clone())),
+            Some(labels) if !labels.is_empty() => {
+                validate_classifier_labels(labels)?;
+                Ok(OnnxLoadPlan::Classifier(labels.clone()))
+            }
             _ => Err(InferenceError::ModelError(
                 "TextClassification manifest requires non-empty `labels` \
                  for ONNX classifier dispatch"
@@ -59,6 +63,18 @@ pub fn plan_onnx_load(manifest: &ModelManifest) -> Result<OnnxLoadPlan, Inferenc
                 .into(),
         )),
     }
+}
+
+/// Validate labels before model IO in both manifest and direct loader paths.
+/// Preserve manifest order: label index corresponds to the matching logit.
+pub(super) fn validate_classifier_labels(labels: &[String]) -> Result<(), InferenceError> {
+    if !valid_classification_labels(labels) {
+        return Err(InferenceError::ModelError(
+            "ONNX classifier labels must be non-empty, unique, and within typed contract bounds"
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Dispatch: load the ONNX model a manifest selects, using its declared
