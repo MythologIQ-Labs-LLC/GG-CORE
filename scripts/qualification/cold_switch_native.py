@@ -35,8 +35,11 @@ def stage(run, low, high):
     (run / "models").mkdir(parents=True, exist_ok=True)
     for tier, src in (("low", low), ("high", high)):
         dst = run / STAGED[tier]
+        digest = sha256_file(src)
         if not dst.exists():
             shutil.copyfile(src, dst)
+        if sha256_file(dst) != digest:
+            raise ValueError(f"staged model differs from supplied source: {tier}")
     return {t: sha256_file(run / p) for t, p in STAGED.items()}
 
 
@@ -54,6 +57,7 @@ class Watch(threading.Thread):
     def __init__(self, d):
         super().__init__(daemon=True)
         self.d, self.events, self.halt = d, [], threading.Event()
+        self.finished = False
 
     def run(self):
         last = None
@@ -65,29 +69,54 @@ class Watch(threading.Thread):
                 self.events.append({"t_ms": int(time.time() * 1000), "ready": ready, "models": list(now[1])})
                 last = now
             time.sleep(0.2)
+        self.finished = True
 
 
 def in_flight(d, model, template):
     """Start a long request on the source; return the thread and its result box."""
     box = {}
-    t = threading.Thread(target=lambda: box.update(infer(d, model, template, LONG_PROMPT, 200)))
+    def request():
+        box["client_started_ns"] = time.monotonic_ns()
+        try:
+            box.update(infer(d, model, template, LONG_PROMPT, 200))
+        finally:
+            box["client_finished_ns"] = time.monotonic_ns()
+
+    t = threading.Thread(target=request)
     t.start()
     time.sleep(0.4)
     return t, box
+
+
+def fields_of(result):
+    return dict(line.split(": ", 1) for line in result["out"].splitlines() if ": " in line)
+
+
+def status_after(d, fields):
+    operation_id = fields.get("operation_id")
+    if not operation_id:
+        return None
+    result = d.cli("models", "switch-status", operation_id)
+    return {"operation_id": operation_id, "exit": result["exit"], "fields": fields_of(result)}
 
 
 def switch(d, src, dst, wait_ms=30000, path=None):
     handle, _ = handle_of(d, src[0])
     t, box = in_flight(d, *src)
     began = int(time.time() * 1000)
+    client_started_ns = time.monotonic_ns()
     r = d.cli("models", "switch", src[0], str(handle), path or STAGED[dst[0]], dst[0], "--wait-ms", str(wait_ms),
               timeout=600)
+    client_finished_ns = time.monotonic_ns()
+    completed = int(time.time() * 1000)
     t.join()
-    fields = dict(line.split(": ", 1) for line in r["out"].splitlines() if ": " in line)
-    return {"from": src[0], "to": dst[0], "began_ms": began, "exit": r["exit"], "ms": r["ms"], "fields": fields,
+    fields = fields_of(r)
+    after = {"to": infer(d, dst[0], dst[1], m.FINGERPRINT, 48),
+             "from": infer(d, src[0], src[1], m.FINGERPRINT, 48)}
+    return {"from": src[0], "to": dst[0], "began_ms": began, "completed_ms": completed,
+            "client_started_ns": client_started_ns, "client_finished_ns": client_finished_ns, "exit": r["exit"], "ms": r["ms"], "fields": fields,
             "stderr": r["err"].strip()[-400:], "in_flight": box,
-            "after": {"to": infer(d, dst[0], dst[1], m.FINGERPRINT, 48),
-                      "from": infer(d, src[0], src[1], m.FINGERPRINT, 48)}}
+            "after": after, "status_after": status_after(d, fields)}
 
 
 def failed_target(d, run):
@@ -100,20 +129,28 @@ def failed_target(d, run):
 
 
 def drain_refusal(d):
-    began = int(time.time() * 1000)
     handle, _ = handle_of(d, "low")
     t, box = in_flight(d, *LOW)
+    began = int(time.time() * 1000)
+    client_started_ns = time.monotonic_ns()
     r = d.cli("models", "switch", "low", str(handle), STAGED["high"], "high", "--wait-ms", "1", timeout=300)
+    client_finished_ns = time.monotonic_ns()
+    completed = int(time.time() * 1000)
     t.join()
-    fields = dict(line.split(": ", 1) for line in r["out"].splitlines() if ": " in line)
-    return {"began_ms": began, "exit": r["exit"], "fields": fields, "err": r["err"].strip()[-400:], "in_flight": box,
-            "low_after": infer(d, "low", "qwen2.5", m.FINGERPRINT, 48), "handle_after": handle_of(d, "low")}
+    fields = fields_of(r)
+    low_after = infer(d, "low", "qwen2.5", m.FINGERPRINT, 48)
+    return {"began_ms": began, "completed_ms": completed,
+            "client_started_ns": client_started_ns, "client_finished_ns": client_finished_ns, "exit": r["exit"], "fields": fields, "err": r["err"].strip()[-400:], "in_flight": box,
+            "low_after": low_after, "handle_before": handle, "handle_after": handle_of(d, "low"),
+            "status_after": status_after(d, fields)}
 
 
 def references(d, model, template):
     """Greedy outputs of the resident model, used to attribute later answers."""
-    return {"short": infer(d, model, template, m.FINGERPRINT, 48)["output"],
-            "long": infer(d, model, template, LONG_PROMPT, 200)["output"]}
+    short = infer(d, model, template, m.FINGERPRINT, 48)
+    long = infer(d, model, template, LONG_PROMPT, 200)
+    return {"short": short["output"] if short["ok"] is True else None,
+            "long": long["output"] if long["ok"] is True else None}
 
 
 def journey(d, run, trips):
@@ -129,8 +166,11 @@ def journey(d, run, trips):
     R["drain_refusal"] = drain_refusal(d)
     R["failed_target"] = failed_target(d, run)
     time.sleep(10)
+    requested = int(time.time() * 1000)
     R["unload"] = d.cli("models", "unload", "low", "--wait-ms", "30000")
+    R["unload_timing"] = {"requested_ms": requested, "completed_ms": int(time.time() * 1000)}
     R["no_resident"] = {t: infer(d, t, tpl, m.FINGERPRINT, 16) for t, tpl in (LOW, HIGH)}
+    time.sleep(30)  # Collect the existing D6 post-unload observation window.
     return R
 
 
@@ -138,14 +178,18 @@ def main():
     exe, run, out, low, high = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], sys.argv[5]
     trips = int(sys.argv[6]) if len(sys.argv) > 6 else 3
     layers = gpu.gpu_layers()  # Refuse a bad value before anything is staged.
+    if trips < 1:
+        raise ValueError("round trips must be positive")
     out.mkdir(parents=True, exist_ok=True)
+    if any(out.iterdir()):
+        raise ValueError("output directory must be empty")
     digests = stage(run, low, high)
     d = Daemon(run, exe, daemon_env("sw", TOTAL, layers), "switch")
     d.start(STAGED["low"], "low", out)
     watch = Watch(d)
     vram = gpu.start_vram(d.proc.pid, watch.halt, layers)  # None on a CPU run
     result = {"exe": exe, "exe_sha256": sha256_file(exe), "models": digests, "limit_bytes": TOTAL,
-              "n_gpu_layers": layers, "load_ms": d.wait_loaded("low")}
+              "n_gpu_layers": layers, "round_trips": trips, "daemon_pid": d.proc.pid, "load_ms": d.wait_loaded("low")}
     watch.start()
     try:
         result.update(journey(d, run, trips))
@@ -153,10 +197,14 @@ def main():
         watch.halt.set()
         result["vram"] = gpu.vram_receipt(vram)
         result["stop"] = d.stop()
+        watch.join(timeout=65)
+        result["readiness_poller_finished"] = watch.finished and not watch.is_alive()
     result["readiness"] = watch.events
     result["models_after"] = {t: sha256_file(run / p) for t, p in STAGED.items()}
+    receipt = out / "cold-switch.json"
+    receipt.write_text(json.dumps(result, indent=1), encoding="utf-8")
     result["summary"] = summarise(out, result)
-    (out / "cold-switch.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
+    receipt.write_text(json.dumps(result, indent=1), encoding="utf-8")
     print(json.dumps(result["summary"], indent=1))
 
 
