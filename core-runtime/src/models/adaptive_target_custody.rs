@@ -82,9 +82,9 @@ impl Preparer for TargetCustody {
         limits: Option<&ResourceLimits>,
         expected_sha256: Option<&str>,
     ) -> Result<(PreparedModel, ModelSource), Caused<ModelOpError>> {
-        let (prepared, mut source) = self
-            .inner
-            .prepare_sourced_caused(path, id, limits, expected_sha256)?;
+        let (prepared, mut source) =
+            self.inner
+                .prepare_sourced_caused(path, id, limits, expected_sha256)?;
         if path == self.source.relative_path {
             // A change during drain/load must not register B. Dropping its
             // preparation returns the budget; the coordinator restores A.

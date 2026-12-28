@@ -103,10 +103,7 @@ fn staged_rig(mutate_on_prepare: bool, backend: ModelBackend) -> (Rig, tempfile:
     value["tiers"][0]["sha256"] = json!(digest_of(low));
     value["tiers"][1]["sha256"] = json!(digest_of(high));
     let sets = [inventory(LOW, low, false), inventory(HIGH, high, true)];
-    let prep = CanonicalPreparer {
-        loader,
-        workers: 1,
-    };
+    let prep = CanonicalPreparer { loader, workers: 1 };
     for (i, set) in sets.iter().enumerate() {
         let mut source = ModelSource {
             relative_path: [LOW, HIGH][i].into(),
@@ -185,11 +182,12 @@ async fn assert_target_rolls_back(mutate: bool, backend: ModelBackend) {
     let mut state = ExecutorState::new(Instant::now());
     let outcome = step(&rig, &mut state, 0).await;
     let StepOutcome::Attempted {
-        outcome: SwitchOutcome::RolledBack {
-            restored_handle,
-            cause,
-            ..
-        },
+        outcome:
+            SwitchOutcome::RolledBack {
+                restored_handle,
+                cause,
+                ..
+            },
         ..
     } = outcome
     else {
