@@ -5,6 +5,7 @@ name: Release
 # artifacts on all three platforms, and publishes a GitHub Release:
 #   - gg-core-cli binary (standalone daemon + CLI)
 #   - cdylib + generated include/gg_core.h (C FFI surface)
+#   - Windows x64 MSVC import library
 #   - per-file SHA-256 checksums
 # Manual workflow_dispatch builds the same release packages without publishing.
 # All packages must contain the real GGUF backend, or packaging fails.
@@ -48,6 +49,8 @@ jobs:
       - name: Windows PE import-audit parser regression tests
         # Pure Python fixtures, safe to run on Linux; no Windows binary execution.
         run: python3 ../scripts/test_audit_windows_pe_imports.py
+      - name: Windows C SDK archive-audit regression tests
+        run: python3 ../scripts/test_audit_windows_c_sdk_archive.py
       - name: Lint gate
         run: cargo clippy --all-targets -- -D warnings
       - name: Default test suite
@@ -145,6 +148,10 @@ jobs:
           cp include/gg_core.h "dist/${STAGE}/"
           cp ../LICENSE ../README.md "dist/${STAGE}/"
           if [[ "${{ runner.os }}" == "Windows" ]]; then
+            # Keep the linker-produced import library beside the exact DLL and
+            # header. Do not synthesize an import library from an older build.
+            test -s target/release/gg_core.dll.lib || { echo "::error::Missing MSVC C import library"; exit 1; }
+            cp target/release/gg_core.dll.lib "dist/${STAGE}/"
             # A Windows runner has the VC runtime installed; the published
             # archive must *not* depend on that host accident. Stage only
             # authentic Microsoft-redistributable files, fail on any omission.
@@ -167,6 +174,7 @@ jobs:
           tar -tzf "dist/${STAGE}.tar.gz" | grep -Fx "${STAGE}/${LIB}"
           tar -tzf "dist/${STAGE}.tar.gz" | grep -Fx "${STAGE}/gg_core.h"
           if [[ "${{ runner.os }}" == "Windows" ]]; then
+            python ../scripts/audit_windows_c_sdk_archive.py "dist/${STAGE}.tar.gz" "dist/${STAGE}" || exit 1
             for filename in msvcp140.dll vcomp140.dll vcruntime140.dll vcruntime140_1.dll MSVC_REDISTRIBUTABLES.json; do
               tar -tzf "dist/${STAGE}.tar.gz" | grep -Fx "${STAGE}/${filename}" || exit 1
             done

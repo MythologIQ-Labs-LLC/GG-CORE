@@ -13,6 +13,7 @@
   verified app-local MSVC runtime and a valid Authenticode signature by
   'MythologIQ Labs, LLC' on gg-core-cli.exe and gg_core.dll. Signing itself
   follows the company Windows code-signing standard and is not done here.
+  An ffi build also requires gg_core.dll, gg_core.dll.lib and gg_core.h.
   -Unsigned permits an unsigned release-labelled package for development
   only; the manifest then records authenticode = "unsigned-override".
 .EXAMPLE
@@ -112,12 +113,47 @@ function Copy-CudaRuntime {
   Copy-Staged (Join-Path $PSScriptRoot 'templates\NVIDIA_CUDA_RUNTIME_NOTICE.txt') 'NVIDIA_CUDA_RUNTIME_NOTICE.txt'
 }
 
-function Copy-PackageContent {
-  Copy-Staged (Join-Path $Release 'gg-core-cli.exe') 'gg-core-cli.exe'
-  Copy-Optional (Join-Path $Release 'gg_core.dll') 'gg_core.dll'
+# An ffi build must supply the actual linker-produced import library, DLL
+# and generated header together. CLI-only packages retain their existing
+# optional header/DLL behavior; do not attach a possibly stale .lib.
+function Assert-CsdkInputs {
+  if (@($identity.features) -notcontains 'ffi') { return }
   $h = $Header
   if (-not $h) { $h = Join-Path $Release 'gg_core.h' }
-  Copy-Optional $h 'gg_core.h'
+  $library = Join-Path $Release 'gg_core.dll.lib'
+  foreach ($path in @((Join-Path $Release 'gg_core.dll'), $h, $library)) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or
+        (Get-Item -LiteralPath $path).Length -eq 0) {
+      throw "C SDK package refused: required nonempty file missing: $path"
+    }
+    if ((Get-Item -LiteralPath $path -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+      throw "C SDK package refused: reparse point: $path"
+    }
+  }
+  # Validate COFF archive framing here without adding a Python/toolchain
+  # dependency to the offline builder. Consumer link testing remains separate.
+  $stream = [System.IO.File]::OpenRead($library)
+  try {
+    $magic = New-Object byte[] 8
+    $read = $stream.Read($magic, 0, 8)
+    if ($read -ne 8 -or $stream.Length -le 8 -or [System.Text.Encoding]::ASCII.GetString($magic) -cne "!<arch>`n") {
+      throw 'C SDK package refused: invalid COFF import archive'
+    }
+  } finally { $stream.Dispose() }
+}
+
+function Copy-PackageContent {
+  Copy-Staged (Join-Path $Release 'gg-core-cli.exe') 'gg-core-cli.exe'
+  $h = $Header
+  if (-not $h) { $h = Join-Path $Release 'gg_core.h' }
+  if (@($identity.features) -contains 'ffi') {
+    Copy-Staged (Join-Path $Release 'gg_core.dll') 'gg_core.dll'
+    Copy-Staged (Join-Path $Release 'gg_core.dll.lib') 'gg_core.dll.lib'
+    Copy-Staged $h 'gg_core.h'
+  } else {
+    Copy-Optional (Join-Path $Release 'gg_core.dll') 'gg_core.dll'
+    Copy-Optional $h 'gg_core.h'
+  }
   foreach ($name in $RuntimeFiles) { Copy-Optional (Join-Path $Release $name) $name }
   if ($identity.cuda) { Copy-CudaRuntime }
   Copy-Staged (Join-Path $RepoRoot 'LICENSE') 'LICENSE'
@@ -151,6 +187,23 @@ function Write-Archive([long]$Epoch) {
   & $tar -c -z --format ustar --options 'gzip:!timestamp' --uid 0 --gid 0 --uname root --gname root `
     -f $archive -C $script:Out -T $list
   if ($LASTEXITCODE -ne 0) { throw 'tar.exe failed to write the archive' }
+  $archivedEntries = @(& $tar -t -z -f $archive)
+  if ($LASTEXITCODE -ne 0 -or ($archivedEntries -join "`n") -cne ($entries -join "`n")) {
+    throw 'tar.exe archive contents differ from the staged file list'
+  }
+  # For an ffi package, validate bytes after archive round-trip using the
+  # original stage's manifest pin. The installer retains its independent
+  # verification, and no new host tool is needed.
+  if (@($identity.features) -contains 'ffi') {
+    $inspect = Join-Path $script:Out ('.inspect-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $inspect | Out-Null
+    try {
+      & $tar -x -z -f $archive -C $inspect
+      if ($LASTEXITCODE -ne 0) { throw 'tar.exe failed to verify archive round-trip' }
+      $pin = Get-GgSha256 (Join-Path $script:Stage $Names.Manifest)
+      Test-GgPackage -Directory (Join-Path $inspect $name) -ManifestSha256 $pin | Out-Null
+    } finally { Remove-Item -LiteralPath $inspect -Recurse -Force }
+  }
   Remove-Item -LiteralPath $list
   Write-GgTextFile "$archive.sha256" "$(Get-GgSha256 $archive)  $name.tar.gz`n"
   $archive
@@ -158,6 +211,7 @@ function Write-Archive([long]$Epoch) {
 
 $identity = Read-Identity
 Assert-ReleaseLabel $identity
+Assert-CsdkInputs
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $script:Out = (Resolve-Path -LiteralPath $OutDir).Path
 $script:Stage = Join-Path $script:Out "gg-core-v$($identity.version)-$($identity.target)-offline"
