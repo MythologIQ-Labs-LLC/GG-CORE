@@ -159,13 +159,31 @@ def artifacts(bundle, refs, cache):
 
 
 def recorded(doc, plan, case, cell, bundle, raw_cache, ids):
-    fields(doc, "schema binding warmup host_attestation security controls device memory resolved_threads raw waves", "record fields")
+    require(isinstance(doc,dict),"record fields")
+    base_fields="schema binding warmup host_attestation security controls device memory resolved_threads raw waves"
+    if "capture_provenance" in doc:
+        fields(doc,base_fields+" capture_provenance","record fields")
+    else:
+        fields(doc,base_fields,"record fields")
     require(doc["schema"] == "gg-core-m34-m35-record-v1" and same(doc["binding"], binding(plan,case,cell)),
             "plan/receipt binding mismatch")
     artifacts(bundle,doc["raw"],raw_cache)
-    require(integer(doc["resolved_threads"],1,plan["host"]["logical_cpus"]) and
-            (cell["threads"] != "8" or doc["resolved_threads"] == 8), "resolved threads mismatch")
     reasons = set()
+    if doc["resolved_threads"] is None:
+        reasons.add("resolved-thread-count-unmeasured")
+    else:
+        require(integer(doc["resolved_threads"],1,plan["host"]["logical_cpus"]) and
+                (cell["threads"]!="8" or doc["resolved_threads"]==8),"resolved threads mismatch")
+    if "capture_provenance" in doc:
+        c=doc["capture_provenance"]
+        fields(c,"abort post_custody loaded_model_identity warmup_evidence","capture provenance")
+        require((c["abort"] is None or label(c["abort"])) and type(c["post_custody"]) is bool
+                and c["loaded_model_identity"] in {"PASS","FAIL","NOT_RUN"}
+                and c["warmup_evidence"] in {"PASS","FAIL","NOT_RUN"},"capture provenance invalid")
+        if c["abort"] is not None or c["post_custody"] is not True:
+            reasons.add("capture-incomplete-or-custody-failed")
+        if c["loaded_model_identity"]!="PASS" or c["warmup_evidence"]!="PASS":
+            reasons.add("loaded-model-or-warmup-evidence-unconfirmed")
     warm = doc["warmup"]
     fields(warm,"id outcome quiescent start_qpc end_qpc qpc_frequency","warmup fields")
     require(warm["id"] == cell["warmup_id"] and integer(warm["start_qpc"]) and integer(warm["end_qpc"]) and integer(warm["qpc_frequency"],1) and warm["start_qpc"] < warm["end_qpc"], "undeclared warmup")
@@ -183,8 +201,8 @@ def recorded(doc, plan, case, cell, bundle, raw_cache, ids):
         reasons.add("functional-recovery-not-pass")
     dev = doc["device"]
     fields(dev,"observed_arm offloaded_layers device_sha256","device fields")
-    require(integer(dev["offloaded_layers"]) and dev["observed_arm"] in {"cpu","cuda","unknown"}, "device receipt")
-    if dev["observed_arm"] != cell["arm"] or (cell["arm"]=="cuda" and
+    require(optional_integer(dev["offloaded_layers"]) and dev["observed_arm"] in {"cpu","cuda","unknown"}, "device receipt")
+    if dev["offloaded_layers"] is None or dev["observed_arm"] != cell["arm"] or (cell["arm"]=="cuda" and
             (dev["offloaded_layers"]==0 or dev["device_sha256"]!=plan["host"]["gpu_device_sha256"])) or (
             cell["arm"]=="cpu" and (dev["offloaded_layers"]!=0 or dev["device_sha256"] is not None)):
         reasons.add("native-device-or-offload-unconfirmed")

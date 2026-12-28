@@ -85,7 +85,7 @@ def window(wave, cell, host, slack_ms, request_ids):
         require(all(optional_integer(row[k], 0 if k in {"completion_tokens","prefill_tokens","decode_commits"} else 1)
                     for k in ("accepted_tokens", "completion_tokens", "native_ttft_ns", "prefill_ns", "decode_ns", "prefill_tokens", "decode_commits")),
                 "invalid native metric")
-        require(type(row["truncated"]) is bool, "missing truncation observation")
+        require(row["truncated"] is None or type(row["truncated"]) is bool, "invalid truncation observation")
         for k in ("native_ttft_ns", "prefill_ns", "decode_ns"):
             require(row[k] is None or row[k]*f <= (end-start)*10**9, "native duration exceeds client request window")
         method = row["native_method"]
@@ -128,7 +128,9 @@ def sample_gaps(row, case):
         reasons.append("quality-not-pass")
     if row["accepted_tokens"] != case["expected_input_tokens"]:
         reasons.append("accepted-token-count-unmeasured-or-mismatch")
-    if row["truncated"]:
+    if row["truncated"] is None:
+        reasons.append("input-truncation-unmeasured")
+    elif row["truncated"]:
         reasons.append("input-truncated")
     if case["model"].startswith("G"):
         if row["completion_tokens"] is None or not 0 < row["completion_tokens"] <= case["max_output_tokens"]:
