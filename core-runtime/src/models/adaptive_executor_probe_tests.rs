@@ -12,7 +12,7 @@ use super::super::support::*;
 use super::super::*;
 use super::{good_high, memory_rig, replace_resident, MemoryRig};
 use crate::models::adaptive_controller::{AdaptiveSignals, Hold, MemoryInputs, SwitchTrigger};
-use crate::models::adaptive_executor::{adaptive_step_signals, StepOutcome};
+use crate::models::adaptive_executor::{adaptive_step_signals_at, StepOutcome};
 use crate::models::adaptive_test_fixtures::with_vram;
 use crate::models::evidence_test_fixtures::fill;
 
@@ -43,7 +43,7 @@ async fn busy(rig: &mut MemoryRig, ms: u64, other_pending: usize, active_work: u
         active_work,
         memory: MemoryInputs::default(),
     };
-    match adaptive_step_signals(&rig.rig.ctx, &mut rig.state, signals, None).await {
+    match adaptive_step_signals_at(&rig.rig.ctx, &mut rig.state, signals, None).await {
         StepOutcome::Held(hold) => hold,
         other => panic!("expected a hold, got {other:?}"),
     }

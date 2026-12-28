@@ -93,7 +93,7 @@ pub(crate) async fn adaptive_step(
     queue_depth: usize,
     now: Instant,
 ) -> StepOutcome {
-    adaptive_step_signals(
+    adaptive_step_signals_at(
         ctx,
         state,
         AdaptiveSignals {
@@ -114,11 +114,39 @@ pub(crate) async fn adaptive_step(
 pub(crate) async fn adaptive_step_signals(
     ctx: &AdaptiveContext,
     state: &mut ExecutorState,
-    mut signals: AdaptiveSignals,
+    signals: AdaptiveSignals,
     queue: Option<&RequestQueue>,
 ) -> StepOutcome {
+    adaptive_step_observing(ctx, state, signals, queue, None).await
+}
+
+// Synthetic observation time for deterministic evaluation tests.
+#[cfg(test)]
+pub(crate) async fn adaptive_step_signals_at(
+    ctx: &AdaptiveContext,
+    state: &mut ExecutorState,
+    signals: AdaptiveSignals,
+    queue: Option<&RequestQueue>,
+) -> StepOutcome {
+    let at = signals.now;
+    adaptive_step_observing(ctx, state, signals, queue, Some(at)).await
+}
+
+async fn adaptive_step_observing(
+    ctx: &AdaptiveContext,
+    state: &mut ExecutorState,
+    mut signals: AdaptiveSignals,
+    queue: Option<&RequestQueue>,
+    observed_at: Option<Instant>,
+) -> StepOutcome {
     let now = signals.now;
-    let (id, handle, source) = match observe_resident(ctx).await {
+    let observation = observe_resident(ctx).await;
+    // Sample after the asynchronous inspection, not before it. Otherwise
+    // waiting for the lifecycle locks could itself count toward residence.
+    let at = observed_at.unwrap_or_else(Instant::now);
+    let handle = observation.as_ref().ok().map(|(_, handle, _)| *handle);
+    state.control.observe_resident(handle, at);
+    let (id, handle, source) = match observation {
         Ok(found) => found,
         Err(hold) => return state.memory.unobserved(hold),
     };

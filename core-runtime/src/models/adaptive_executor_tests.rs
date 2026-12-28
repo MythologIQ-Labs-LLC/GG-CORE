@@ -239,3 +239,6 @@ async fn failed_or_substituted_target_rolls_back_to_the_verified_low_tier() {
 
 #[path = "adaptive_target_custody_tests.rs"]
 mod target_custody_tests;
+
+#[path = "adaptive_dwell_tests.rs"]
+mod dwell_tests;
