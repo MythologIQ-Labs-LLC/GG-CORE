@@ -1,0 +1,161 @@
+name: "Isolated #112 SDK consolidation qualification"
+# Exactly one user-authorized allocation; no tag, release, main, PR, retry trigger.
+on:
+  push:
+    branches: [research/112-sdk-consolidated-qualification]
+    paths:
+      - '.github/workflows/qualify-112-sdk-consolidated.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  c-sdk:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: false
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.97.0"
+          components: rustfmt
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Source, format and native fixture gate
+        run: |
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'source mismatch' }
+          if (git status --porcelain) { throw 'source checkout not clean' }
+          rustc --version
+          cargo --version
+          python --version
+          python scripts/test_audit_windows_c_sdk_archive.py
+          if ($LASTEXITCODE -ne 0) { throw 'archive regression failed' }
+          python -c "import sys, unittest; sys.path.insert(0, 'scripts/packaging'); import test_packaging_ps as t; assert t.PS_OK; suite=unittest.defaultTestLoader.loadTestsFromModule(t); assert suite.countTestCases()==10; result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and not result.skipped and result.testsRun==10"
+          if ($LASTEXITCODE -ne 0) { throw 'PowerShell regression failed or skipped' }
+          Push-Location core-runtime
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { throw 'format gate failed' }
+          Remove-Item include/gg_core.h
+          cargo build --locked --release --features ffi
+          if ($LASTEXITCODE -ne 0) { throw 'C native build failed' }
+          if (!(Test-Path include/gg_core.h -PathType Leaf) -or (Get-Item include/gg_core.h).Length -eq 0) { throw 'header generation failed' }
+          git diff --exit-code -- include/gg_core.h
+          if ($LASTEXITCODE -ne 0) { throw 'generated header drift, separate ABI disposition required' }
+          Pop-Location
+      - name: Exact producer identity and app-local runtime
+        working-directory: core-runtime
+        run: |
+          $dir = (Resolve-Path target/release).Path
+          $id = (& "$dir/gg-core-cli.exe" version --json) | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $id.commit -cne $env:GITHUB_SHA -or $id.target -cne 'windows-x86_64' -or $id.features -notcontains 'ffi' -or $id.features -contains 'gguf') { throw 'wrong producer identity' }
+          $id | ConvertTo-Json -Depth 8
+          New-Item -ItemType Directory "$dir/windows-runtime" | Out-Null
+          & ../scripts/stage-windows-msvc-runtime.ps1 -StageDirectory "$dir/windows-runtime"
+          & ../scripts/verify-windows-msvc-runtime.ps1 -StageDirectory "$dir/windows-runtime"
+          foreach ($file in @('msvcp140.dll','vcomp140.dll','vcruntime140.dll','vcruntime140_1.dll','MSVC_REDISTRIBUTABLES.json')) {
+            Copy-Item "$dir/windows-runtime/$file" "$dir/$file"
+          }
+          "RELEASE_VERSION=v$($id.version)" >> $env:GITHUB_ENV
+      - name: Execute exact portable producer Package step, not release workflow
+        shell: bash
+        working-directory: core-runtime
+        run: |
+          python ../scripts/qualification/sdk112_harness.py portable ../.github/workflows/release.yml target/sdk112-package.sh
+          bash target/sdk112-package.sh
+      - name: Build actual offline dev package and audit both archives
+        run: |
+          $offline = Join-Path $env:RUNNER_TEMP 'sdk112-offline'
+          $portArchives = @(Get-ChildItem core-runtime/dist -Filter '*windows-x86_64.tar.gz' -File)
+          if ($portArchives.Count -ne 1) { throw 'missing exact portable archive' }
+          $release = (Resolve-Path core-runtime/target/release).Path
+          $header = (Resolve-Path core-runtime/include/gg_core.h).Path
+          & scripts/packaging/build-release-package.ps1 -ReleaseDir $release -OutDir $offline -Label dev -Header $header -SourceDateEpoch 1700000000
+          $offlineArchives = @(Get-ChildItem $offline -Filter '*.tar.gz' -File)
+          if ($offlineArchives.Count -ne 1) { throw 'missing exact offline archive' }
+          foreach ($pair in @(@{kind='portable'; archive=$portArchives[0]}, @{kind='offline'; archive=$offlineArchives[0]})) {
+            $extract = Join-Path $env:RUNNER_TEMP "sdk112-$($pair.kind)-extract"
+            New-Item -ItemType Directory $extract | Out-Null
+            tar -xzf $pair.archive.FullName -C $extract
+            if ($LASTEXITCODE -ne 0) { throw 'archive extraction failed' }
+            $roots = @(Get-ChildItem $extract -Directory)
+            if ($roots.Count -ne 1) { throw 'archive root missing' }
+            $pkg = $roots[0].FullName
+            foreach ($entry in @(@{name='gg_core.dll'; source="$release/gg_core.dll"}, @{name='gg_core.dll.lib'; source="$release/gg_core.dll.lib"}, @{name='gg_core.h'; source=$header})) {
+              $expected = (Get-FileHash $entry.source -Algorithm SHA256).Hash
+              $actual = (Get-FileHash (Join-Path $pkg $entry.name) -Algorithm SHA256).Hash
+              if ($expected -cne $actual) { throw "archive SDK bytes differ: $($entry.name)" }
+              Write-Output "$($pair.kind) $($entry.name) SHA256 $actual"
+            }
+            python scripts/qualification/sdk112_harness.py audit $pair.archive.FullName $pkg
+            if ($LASTEXITCODE -ne 0) { throw 'native SDK archive audit failed' }
+            & scripts/verify-windows-msvc-runtime.ps1 -StageDirectory $pkg
+            python scripts/qualification/sdk112_harness.py dev-pe $pkg
+            if ($LASTEXITCODE -ne 0) { throw 'model-free PE dependency check failed' }
+            & scripts/qualification/sdk112_link_and_run.ps1 -Package $pkg -Work (Join-Path $env:RUNNER_TEMP "sdk112-$($pair.kind)-consumer")
+          }
+  python-sdk:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: false
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.97.0"
+          components: rustfmt
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Verify exact source and source contracts
+        run: |
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'source mismatch' }
+          if (git status --porcelain) { throw 'source checkout not clean' }
+          python scripts/qualification/test_python_async_context_contract.py
+          if ($LASTEXITCODE -ne 0) { throw 'source contract failure' }
+          Push-Location core-runtime
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { throw 'format gate failed' }
+          Pop-Location
+      - name: Build exact Windows wheel
+        working-directory: core-runtime/python
+        run: |
+          python -m pip install "maturin>=1.0,<2.0"
+          if ($LASTEXITCODE -ne 0) { throw 'maturin installation failed' }
+          maturin --version
+          $wheels = Join-Path $env:RUNNER_TEMP 'sdk112-wheels'
+          maturin build --locked --release --interpreter python --out $wheels
+          if ($LASTEXITCODE -ne 0) { throw 'native Python build failed' }
+      - name: Install wheel and test outside checkout
+        run: |
+          $consumer = Join-Path $env:RUNNER_TEMP 'sdk112-python-consumer'
+          New-Item -ItemType Directory $consumer | Out-Null
+          $wheels = @(Get-ChildItem (Join-Path $env:RUNNER_TEMP 'sdk112-wheels') -Filter '*.whl' -File)
+          if ($wheels.Count -ne 1) { throw 'expected exactly one wheel' }
+          Get-FileHash $wheels[0].FullName -Algorithm SHA256
+          Copy-Item core-runtime/python/tests/test_async_session_context.py $consumer
+          python -m venv (Join-Path $consumer 'venv')
+          if ($LASTEXITCODE -ne 0) { throw 'venv creation failed' }
+          $py = Join-Path $consumer 'venv/Scripts/python.exe'
+          & $py -m pip install --no-deps $wheels[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw 'wheel install failed' }
+          $env:GG_CORE_REQUIRE_PY_FIXTURES = '1'
+          Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
+          Push-Location $consumer
+          try {
+            & $py -c "import gg_core, sys, pathlib; p=pathlib.Path(gg_core.__file__).resolve(); print(p, gg_core.__version__); assert p.is_relative_to(pathlib.Path(sys.prefix).resolve())"
+            if ($LASTEXITCODE -ne 0) { throw 'wheel import origin check failed' }
+            & $py -m unittest -v test_async_session_context
+            if ($LASTEXITCODE -ne 0) { throw 'installed consumer regression failed' }
+          } finally { Pop-Location }
