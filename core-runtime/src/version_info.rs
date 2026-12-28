@@ -39,7 +39,10 @@ mod tests {
         assert!(doc["features"].is_array());
         assert_eq!(doc["protocol_version"], "V1");
         assert!(doc["target"].as_str().unwrap().contains('-'));
-        assert_eq!(doc["cuda_architectures"], env!("GG_CORE_CUDA_ARCHITECTURES"));
+        assert_eq!(
+            doc["cuda_architectures"],
+            env!("GG_CORE_CUDA_ARCHITECTURES")
+        );
         assert_eq!(
             version_json(),
             gg_core::build_identity::version_json().unwrap()

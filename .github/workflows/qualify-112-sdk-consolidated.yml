@@ -3,7 +3,7 @@ name: "Isolated #112 C SDK identity qualification"
 # until separately authorized. No tag, release, main, PR, retry trigger.
 on:
   push:
-    branches: [research/112-c-sdk-identity-qualification]
+    branches: [research/112-c-sdk-identity-format-qualification]
     paths:
       - '.github/workflows/qualify-112-sdk-consolidated.yml'
 
