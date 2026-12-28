@@ -158,7 +158,16 @@ class TestOutputAndInputCustody(unittest.TestCase):
             for field, filename in (("model", "model.onnx"), ("tokenizer", "tokenizer.json"),
                                     ("manifest", "manifest.json")):
                 path = directory / filename
-                path.write_bytes((task + field).encode())
+                if field == "manifest":
+                    doc = {"model_id": task, "name": task, "version": "1.0", "license": "fixture",
+                           "architecture": "onnx", "sha256": entry["model_sha256"],
+                           "size_bytes": (directory / "model.onnx").stat().st_size,
+                           "capabilities": ["embedding" if task == "embedding" else "text_classification"]}
+                    if task == "classification":
+                        doc["labels"] = ["NEGATIVE", "POSITIVE"]
+                    path.write_text(json.dumps(doc), encoding="utf-8")
+                else:
+                    path.write_bytes((task + field).encode())
                 entry[field] = path.relative_to(root).as_posix()
                 entry[field + "_sha256"] = a.sha256_file(path)
             spec[task] = entry
