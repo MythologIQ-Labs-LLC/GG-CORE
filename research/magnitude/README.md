@@ -52,3 +52,10 @@ See [FILE_TRANSFER_LAB.md](FILE_TRANSFER_LAB.md) for the research-only actual fi
 See [PACKED_ROUTE_LAB.md](PACKED_ROUTE_LAB.md) for actual single-artifact
 offset reads, ordered all-expert consumption, and matched no-lookahead
 prefetch controls. This extends only the synthetic host-side laboratory.
+
+## Adaptive speculation laboratory
+
+See [ADAPTIVE_SPECULATION_LAB.md](ADAPTIVE_SPECULATION_LAB.md) for the
+two-observation prefetch gate, bounded waste escrow, actual packed-range read
+controls, and unfavorable challenge-route results. This is a conservative
+synthetic host-I/O policy experiment, not a qualified performance win.
