@@ -152,6 +152,10 @@ class ExpertTransfers:
         resident = self._resident.get(key)
         return hashlib.sha256(resident[0]).hexdigest() if resident else None
 
+    def _new_transfer(self, key: Key, extent: Extent) -> FileTransfer:
+        """Storage seam; the default remains one regular file per expert."""
+        return FileTransfer(self.root, key, extent, self.chunk)
+
     def _start(self, ticket: Ticket):
         extent = self.extents[ticket.key]
         cap = self.resident_cap if ticket.demand else self.resident_cap - self.demand_reserve
@@ -175,7 +179,7 @@ class ExpertTransfers:
             self.stats.rejected += 1
             return
         try:
-            transfer = FileTransfer(self.root, ticket.key, extent, self.chunk)
+            transfer = self._new_transfer(ticket.key, extent)
         except (OSError, ValueError, MemoryError):
             ticket.status = "failed"
             self.stats.failed += 1

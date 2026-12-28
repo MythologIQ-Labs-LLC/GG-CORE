@@ -46,3 +46,9 @@ Native benefit remains NOT RUN. No models downloaded, native libraries installed
 ## Bounded file-transfer laboratory
 
 See [FILE_TRANSFER_LAB.md](FILE_TRANSFER_LAB.md) for the research-only actual file I/O prototype, resource/verification boundaries and recorded synthetic measurements. No production integration or native performance claim.
+
+## Packed-range route laboratory
+
+See [PACKED_ROUTE_LAB.md](PACKED_ROUTE_LAB.md) for actual single-artifact
+offset reads, ordered all-expert consumption, and matched no-lookahead
+prefetch controls. This extends only the synthetic host-side laboratory.
