@@ -309,7 +309,11 @@ def main(argv=None):
             for key in ("active_cancel", "deadline"):
                 if direct.get(key) != "OBSERVED":
                     receipt["not_proven"].append("typed_" + key)
-            receipt["not_proven"].extend(direct.get("not_proven", []))
+            isolation_key = "active_cross_connection_cancel_isolation"
+            if direct.get(isolation_key) != "OBSERVED":
+                receipt["not_proven"].append(isolation_key)
+            receipt["not_proven"].extend(key for key in direct.get("not_proven", [])
+                                         if key not in receipt["not_proven"])
             # Keep whatever actual checks completed, but fail the acceptance
             # receipt if any stage/package/spec pin changed during execution.
             try:

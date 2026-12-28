@@ -139,6 +139,7 @@ class Custody(unittest.TestCase):
         self.assertIn("approved_baseline_fixtures",receipt["not_proven"])
         self.assertIn("direct_daemon_contract",receipt["not_proven"])
         self.assertIn("typed_active_cancel",receipt["not_proven"])
+        self.assertIn("active_cross_connection_cancel_isolation",receipt["not_proven"])
 
     def test_require_approved_never_launches_custom_fixture(self):
         status,receipt,count=self.call_main("--require-approved-fixtures")
@@ -177,8 +178,21 @@ class Custody(unittest.TestCase):
         status,receipt,_=self.call_main("--stress",effect=result)
         self.assertEqual(status,0)
         self.assertIn("typed_active_cancel",receipt["not_proven"])
+        self.assertIn("active_cross_connection_cancel_isolation",receipt["not_proven"])
         self.assertNotIn("typed_deadline",receipt["not_proven"])
         self.assertIn("native_worker_quiescence",receipt["not_proven"])
+
+
+    def test_receipt_cross_connection_race_explicit_and_deduplicated(self):
+        key="active_cross_connection_cancel_isolation"
+        for verdict in ("OBSERVED","NOT_OBSERVED"):
+            def result(*args):
+                return {"stress":{"daemon_contract":{"active_cancel":"OBSERVED","deadline":"OBSERVED",
+                                                     key:verdict,"not_proven":[key] if verdict!="OBSERVED" else []}}}
+            status,receipt,_=self.call_main("--stress",effect=result)
+            self.assertEqual(status,0)
+            self.assertEqual(receipt["not_proven"].count(key),1 if verdict!="OBSERVED" else 0)
+            self.out.unlink()
 
 
 class Readiness(unittest.TestCase):

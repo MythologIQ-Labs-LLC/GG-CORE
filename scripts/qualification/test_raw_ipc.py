@@ -163,5 +163,130 @@ class StrictTransport(unittest.TestCase):
         self.assertEqual(stream.sent,frame({"type":"a"}))
 
 
+
+class CrossConnection(unittest.TestCase):
+    work = {"type": "typed_inference_request", "request_id": 601,
+            "task": "embedding", "model_id": "embed",
+            "input": {"texts": ["a", "b"]}, "timeout_ms": 60000}
+    duplicate = dict(work, input={"text": ""})
+    owner_recovery = dict(work, request_id=603, input={"text": "a"})
+    foreign_recovery = dict(work, request_id=604, task="text_classification",
+                            model_id="classifier", input={"text": "a"})
+
+    @staticmethod
+    def handshake(s):
+        return {"type": "handshake_ack", "session_id": s,
+                "protocol_version": "V1", "features": ["typed_inference_v1"]}
+
+    @staticmethod
+    def ack(rid, value=False):
+        return {"type": "cancel_response", "request_id": rid, "cancelled": value}
+
+    @staticmethod
+    def terminal(rid):
+        return {"type": "typed_inference_response", "request_id": rid,
+                "result": {"kind": "embedding_batch"}}
+
+    def invoke(self, **kwargs):
+        return raw_ipc.cancel_isolation(ENV, self.work, 602, self.duplicate,
+                                        self.owner_recovery, self.foreign_recovery, **kwargs)
+
+    def streams(self, *, early=False, foreign_ack=None, alias=False):
+        terminal = self.terminal(601)
+        witness = ({"type": "typed_inference_response", "request_id": 601,
+                    "error_code": "input_invalid", "error": "text cannot be empty"} if early
+                   else {"type": "error", "code": 409, "message": "Duplicate active request ID"})
+        owner_replies = ([terminal, self.ack(602), witness] if early else
+                         [self.ack(602), witness, terminal])
+        return (Duplex([frame(x) for x in [self.handshake("A"), *owner_replies,
+                                         self.terminal(603)]]),
+                Duplex([frame(x) for x in [self.handshake("A" if alias else "B"),
+                                          foreign_ack if foreign_ack is not None else self.ack(601),
+                                          self.terminal(604)]]))
+
+    def test_two_ordered_real_frame_transcripts(self):
+        for early in (False, True):
+            owner, foreign = self.streams(early=early)
+            log = []
+            send, receive = raw_ipc.send, raw_ipc.receive
+            def sent(stream, msg):
+                send(stream, msg)
+                log.append(("sent", "owner" if stream is owner else "foreign", msg))
+            def received(stream):
+                msg = receive(stream)
+                log.append(("received", "owner" if stream is owner else "foreign", msg))
+                return msg
+            with self.subTest(early=early), patch.object(raw_ipc, "_connect", side_effect=[owner,foreign]) as connect,                     patch.object(raw_ipc, "send", side_effect=sent),                     patch.object(raw_ipc, "receive", side_effect=received):
+                out = self.invoke()
+                self.assertEqual(connect.call_count,2)
+            self.assertTrue(out["distinct_sessions"])
+            self.assertEqual(out["early_terminal"],early)
+            self.assertEqual(len(out["owner_replies"]),2)
+            order = [
+                ("sent","owner",self.work),
+                ("sent","owner",{"type":"cancel_request","request_id":602}),
+                ("received","owner",self.ack(602)),
+                ("sent","foreign",{"type":"cancel_request","request_id":601}),
+                ("received","foreign",self.ack(601)),
+                ("sent","owner",self.duplicate),
+                ("sent","owner",self.owner_recovery),
+                ("sent","foreign",self.foreign_recovery),
+            ]
+            self.assertEqual(sorted(log.index(event) for event in order),
+                             [log.index(event) for event in order])
+            self.assertTrue(owner.closed and foreign.closed)
+
+    def test_refuse_session_alias_before_work(self):
+        owner, foreign = self.streams(alias=True)
+        with patch.object(raw_ipc,"_connect",side_effect=[owner,foreign]):
+            with self.assertRaisesRegex(raw_ipc.RawIpcError,"isolation-session-alias"):
+                self.invoke()
+        self.assertNotIn(frame(self.work),owner.sent)
+        self.assertNotIn(b"cancel_request",foreign.sent)
+
+    def test_bad_foreign_ack_blocks_duplicate_and_recovery(self):
+        for bad in (self.ack(601,True),self.ack(602),self.ack(True)):
+            owner,foreign=self.streams(foreign_ack=bad)
+            with self.subTest(bad=bad),patch.object(raw_ipc,"_connect",side_effect=[owner,foreign]):
+                with self.assertRaisesRegex(raw_ipc.RawIpcError,"cancel-noop"):
+                    self.invoke()
+            self.assertNotIn(frame(self.duplicate),owner.sent)
+            self.assertNotIn(frame(self.owner_recovery),owner.sent)
+            self.assertNotIn(frame(self.foreign_recovery),foreign.sent)
+
+    def test_timeout_never_submits_duplicate_after_late_ack(self):
+        owner, _ = self.streams()
+        waiting, release, closed = threading.Event(), threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        a = frame(self.handshake("B"))
+        class Delay(Duplex):
+            def read(self,size):
+                if self.tell() >= len(a):
+                    waiting.set()
+                    release.wait(2)
+                return super().read(size)
+            def close(self):
+                closed.set()
+                super().close()
+        foreign=Delay([a,frame(self.ack(601)),frame(self.terminal(604))])
+        with patch.object(raw_ipc,"_connect",side_effect=[owner,foreign]):
+            with self.assertRaisesRegex(raw_ipc.RawIpcError,"raw-ipc-timeout"):
+                self.invoke(timeout=0.1)
+            self.assertTrue(waiting.is_set())
+            release.set()
+            self.assertTrue(closed.wait(2))
+        self.assertNotIn(frame(self.duplicate),owner.sent)
+        self.assertNotIn(frame(self.owner_recovery),owner.sent)
+
+    def test_only_invalid_duplicate_and_distinct_ids_accepted(self):
+        for duplicate, fence in ((self.work,602),(self.duplicate,601),
+                                  (dict(self.duplicate,model_id="other"),602)):
+            with self.subTest(duplicate=duplicate, fence=fence),patch.object(raw_ipc,"_connect") as connect:
+                with self.assertRaisesRegex(raw_ipc.RawIpcError,"invalid-probe"):
+                    raw_ipc.cancel_isolation(ENV,self.work,fence,duplicate,
+                                             self.owner_recovery,self.foreign_recovery)
+                connect.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

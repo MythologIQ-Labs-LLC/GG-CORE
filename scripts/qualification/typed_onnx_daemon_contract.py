@@ -188,6 +188,64 @@ def deadline_verdict(reply, rid, count):
     return "NOT_OBSERVED"
 
 
+def cross_connection_cancel(env, embed_id, classifier_id, vectors):
+    """Prove active foreign-cancel isolation only with an in-order witness.
+
+    A false foreign ACK alone is insufficient: the original may have already
+    completed. An originating-socket ordering fence before the foreign cancel,
+    then the exact duplicate-ID 409 after its false ACK, brackets an active
+    request on that socket. Its original success and ordered vectors must
+    still arrive; another accepted but invalid duplicate means NOT_OBSERVED.
+    """
+    rid, fence_id, owner_recovery_id, foreign_recovery_id = range(601, 605)
+    count = 32
+    texts = [TEXTS[i % len(TEXTS)] for i in range(count)]
+    work = embed(embed_id, {"texts": texts}, rid)
+    duplicate = dict(work, input={"text": ""})
+    try:
+        observed = raw_ipc.cancel_isolation(
+            env, work, fence_id, duplicate,
+            embed(embed_id, {"text": TEXTS[0]}, owner_recovery_id),
+            classify(classifier_id, {"text": "I loved this movie."}, foreign_recovery_id))
+    except raw_ipc.RawIpcError as exc:
+        raise cli.JourneyError(str(exc)) from exc
+    if (not isinstance(observed, dict)
+            or set(observed) != {"distinct_sessions", "early_terminal", "fence", "foreign_ack",
+                                 "owner_replies", "owner_recovery", "foreign_recovery"}
+            or observed["distinct_sessions"] is not True
+            or type(observed["early_terminal"]) is not bool):
+        fail("cross-connection-roster")
+    try:
+        raw_ipc.require_cancel_noop(observed["fence"], fence_id)
+        raw_ipc.require_cancel_noop(observed["foreign_ack"], rid)
+    except (raw_ipc.RawIpcError, AttributeError, TypeError) as exc:
+        fail("foreign-cancel-noop")
+    replies = observed["owner_replies"]
+    if not isinstance(replies, list) or len(replies) != 2:
+        fail("cross-connection-roster")
+    original = [r for r in replies if isinstance(r, dict) and isinstance(r.get("result"), dict)]
+    if len(original) != 1:
+        fail("cross-connection-original-result")
+    result_vectors = batch_vectors(success(original[0], rid), count)
+    if result_vectors != [vectors[i % len(vectors)] for i in range(count)]:
+        fail("cross-connection-original-parity")
+    witness = next(r for r in replies if r is not original[0])
+    if observed["early_terminal"] and replies[0] is not original[0]:
+        fail("cross-connection-contradictory-witness")
+    if isinstance(witness, dict) and witness.get("type") == "error":
+        protocol_error(witness, 409, "duplicate active request id")
+        if observed["early_terminal"]:
+            fail("cross-connection-contradictory-witness")
+        verdict = "OBSERVED"
+    else:
+        refusal(witness, rid, "input_invalid", "text cannot be empty")
+        verdict = "NOT_OBSERVED"
+    if unit_vector(success(observed["owner_recovery"], owner_recovery_id)) != vectors[0]:
+        fail("cross-connection-owner-recovery")
+    expect_label(success(observed["foreign_recovery"], foreign_recovery_id), "POSITIVE")
+    return verdict
+
+
 def exercise(env, embed_id, classifier_id):
     absent_id = "gg171-missing-" + secrets.token_hex(8)
     if absent_id in (embed_id, classifier_id):
@@ -239,11 +297,16 @@ def exercise(env, embed_id, classifier_id):
     if unit_vector(success(unknown[1], 504)) != vectors[0]:
         fail("embedding-recovery-parity")
     expect_label(success(unknown[2], 505), "POSITIVE")
+    isolation = cross_connection_cancel(env, embed_id, classifier_id, vectors)
+    not_proven = ["native_worker_quiescence", "physical_memory_reclamation", "long_run",
+                  "independent_acceptance"]
+    if isolation != "OBSERVED":
+        not_proven.append("active_cross_connection_cancel_isolation")
     return {"scope": "direct-daemon-typed-v1", "typed_refusals": [x[0] for x in typed],
             "decoder_refusals": [x[0] for x in malformed], "anonymous_refusals": 3,
             "negotiated_typed_feature": True, "batch_singleton_order_parity": True,
             "normalized_embeddings": True, "semantic_classification_both_labels": True,
             "same_session_recovery": True, "unknown_cancel_noop": True,
             "active_cancel": cancel, "deadline": deadline, "post_stop_recovery": True,
-            "not_proven": ["active_cross_connection_cancel_isolation", "native_worker_quiescence",
-                           "physical_memory_reclamation", "long_run", "independent_acceptance"]}
+            "active_cross_connection_cancel_isolation": isolation,
+            "not_proven": not_proven}

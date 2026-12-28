@@ -78,12 +78,31 @@ mandatory stress controls exercise:
   stop earns OBSERVED. A valid completion winning either race earns
   NOT_OBSERVED, never a retry and never active-stop proof.
 - Unknown-cancel no-op and post-stop embedding/classification recovery.
+- One bounded, authenticated two-connection foreign-cancel isolation attempt.
+  The owner sends one 32-item embedding batch followed on the *same socket*
+  by a cancel of an unrelated unused ID. Its exact false ACK is an ordering
+  fence: the server has processed the original submission. Only then does
+  a distinct authenticated session cancel the owner's request ID. Require
+  exact false ACK. After that ACK, the owner sends one deliberately invalid
+  empty-text request with the original ID. The owner must still get the
+  original successful batch with exact ordered singleton parity. A specific
+  duplicate-active-ID 409 proves the original remained active through the
+  foreign cancel and earns OBSERVED. If the original completed before the
+  witness, the duplicate is admitted but must yield the exact empty-text
+  input-invalid refusal (no model work), earning NOT_OBSERVED. Either order
+  of owner replies is accepted; an early terminal followed by 409 is a
+  contradiction. Both sessions must recover with valid typed output. Any
+  true foreign ACK, wrong frame/ID, changed output, transport error, or
+  unrelated rejection fails. The helper uses one 150-second watchdog,
+  stops subsequent writes after timeout, and does not retry or amplify the
+  race. Native worker quiescence is not established by this wire witness.
   No prompt, vector, stderr, local path or token belongs in these verdicts.
 
-A functional PASS does **not** imply observed stop controls. Missing
-direct probes, active stop observations and remaining limits are explicit in
-`not_proven`. Direct-client tests are synthetic/mocked transport contract
-tests only; they cannot prove the producer emitted these responses in a
+A functional PASS does **not** imply observed stop controls or active
+cross-connection isolation. Missing direct probes, active stop/isolation
+observations and remaining limits are explicit in `not_proven`.
+A false foreign ACK without a duplicate 409 witness is not active proof.
+Direct-client tests are synthetic/mocked transport contract tests only; they cannot prove the producer emitted these responses in a
 native run. Exact batch parity and 1e-5 norm use the same-model ONNX engine
 test contract; no cross-backend or cross-platform numeric equivalence is
 claimed.
@@ -91,9 +110,11 @@ claimed.
 ## Remaining issue acceptance
 
 Retain the earlier signed Windows candidate evidence at its own exact head.
-Still require native installed Linux/macOS runs and independent C, Python
-and Rust consumers against their own pinned artifacts; active cross-session
-cancellation isolation, worker quiescence, long-run evidence, and actual
+Native installed proof is required for Windows CPU/CUDA v1 support, and
+Linux/macOS only to the extent those platforms are later advertised. C,
+Python and Rust consumers need independently checked pinned artifacts; the new cross-session
+isolation witness still requires a native run that actually observes it.
+Worker quiescence, long-run evidence, and actual
 memory recovery (#137) remain outside this bounded functional harness.
 No automatic promotion, closure, CI allocation, build or release.
 

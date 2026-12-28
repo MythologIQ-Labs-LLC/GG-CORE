@@ -172,3 +172,127 @@ def session(env, messages, authenticate=True, timeout=120, *, require_typed=Fals
     if isinstance(out[0], RawIpcError):
         raise out[0]
     return out[0]
+
+
+def _cancel_message(request_id):
+    return {"type": "cancel_request", "request_id": request_id}
+
+
+def require_cancel_noop(reply, request_id):
+    if (reply != {"type": "cancel_response", "request_id": request_id, "cancelled": False}
+            or type(reply.get("request_id")) is not int or reply.get("cancelled") is not False):
+        raise RawIpcError("raw-ipc-cancel-noop")
+
+
+def _isolation_converse(env, work, fence_id, duplicate, owner_recovery, foreign_recovery, stopped):
+    def check():
+        if stopped.is_set():
+            raise RawIpcError("raw-ipc-timeout")
+
+    def write(stream, message):
+        check()
+        send(stream, message)
+
+    def read(stream):
+        check()
+        reply = receive(stream)
+        check()
+        return reply
+
+    def request(stream, message):
+        write(stream, message)
+        return read(stream)
+
+    def authenticate(stream):
+        ack = request(stream, {"type": "handshake", "token": env["CORE_AUTH_TOKEN"],
+                               "protocol_version": "V1"})
+        require_handshake(ack, True)
+        return ack["session_id"]
+
+    path = env["GG_CORE_SOCKET_PATH"]
+    rid = work["request_id"]
+    with _connect(path) as owner:
+        check()
+        owner_id = authenticate(owner)
+        check()
+        with _connect(path) as foreign:
+            check()
+            foreign_id = authenticate(foreign)
+            if owner_id == foreign_id:
+                raise RawIpcError("raw-ipc-isolation-session-alias")
+
+            # Same originating socket: receiving the unrelated cancel ACK proves
+            # its preceding typed request was handled by the connection loop.
+            write(owner, work)
+            write(owner, _cancel_message(fence_id))
+            first = read(owner)
+            early = []
+            if first.get("type") == "typed_inference_response":
+                if type(first.get("request_id")) is not int or first["request_id"] != rid:
+                    raise RawIpcError("raw-ipc-isolation-owner-identity")
+                early.append(first)
+                fence = read(owner)
+            else:
+                fence = first
+            require_cancel_noop(fence, fence_id)
+
+            # Different authenticated connection, same request ID. Validate
+            # its false ACK *before* issuing the owner's post-foreign witness.
+            foreign_ack = request(foreign, _cancel_message(rid))
+            require_cancel_noop(foreign_ack, rid)
+
+            # Duplicate the ID with an empty text. It cannot start native work
+            # if the original finished before this probe was admitted; the
+            # daemon then owes a specific input_invalid terminal, not a 409.
+            write(owner, duplicate)
+            owner_replies = early + [read(owner) for _ in range(2 - len(early))]
+            owner_reply = request(owner, owner_recovery)
+            foreign_reply = request(foreign, foreign_recovery)
+            return {
+                "distinct_sessions": True, "early_terminal": bool(early),
+                "fence": fence, "foreign_ack": foreign_ack,
+                "owner_replies": owner_replies,
+                "owner_recovery": owner_reply, "foreign_recovery": foreign_reply,
+            }
+
+
+def cancel_isolation(env, work, fence_id, duplicate, owner_recovery, foreign_recovery, timeout=150):
+    """One bounded, ordered two-connection isolation measurement; never retry.
+
+    The duplicate is deliberately invalid, so it cannot add native workload
+    if the original has already finished. Do not infer isolation from a false
+    foreign ACK alone: the consumer validates the actual original terminal and
+    duplicate witness before making an OBSERVED / NOT_OBSERVED decision.
+    """
+    messages = (work, duplicate, owner_recovery, foreign_recovery)
+    if (type(timeout) not in (int, float) or not 0 < timeout <= 900
+            or any(not isinstance(m, dict) or m.get("type") != "typed_inference_request"
+                   or type(m.get("request_id")) is not int or m["request_id"] <= 0
+                   for m in messages)
+            or type(fence_id) is not int or fence_id <= 0
+            or work.get("task") != "embedding"
+            or duplicate != dict(work, input={"text": ""})
+            or len({work["request_id"], fence_id, owner_recovery["request_id"],
+                    foreign_recovery["request_id"]}) != 4):
+        raise RawIpcError("raw-ipc-isolation-invalid-probe")
+    stopped = threading.Event()
+    out = []
+
+    def run():
+        try:
+            out.append(_isolation_converse(env, work, fence_id, duplicate,
+                                           owner_recovery, foreign_recovery, stopped))
+        except RawIpcError as exc:
+            out.append(exc)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, struct.error, OverflowError):
+            out.append(RawIpcError("raw-ipc-isolation-transport"))
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive() or not out:
+        stopped.set()
+        raise RawIpcError("raw-ipc-timeout")
+    if isinstance(out[0], RawIpcError):
+        raise out[0]
+    return out[0]
