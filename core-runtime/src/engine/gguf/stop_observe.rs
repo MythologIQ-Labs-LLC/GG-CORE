@@ -85,6 +85,7 @@ pub(super) fn stopped(
     if !stop_requested(should_stop) {
         return false;
     }
+    crate::telemetry::native_request_trace::stopped(phase.as_str());
     let last = LAST_DECODE.with(|last| last.replace(None));
     tracing::info!(
         target: STOP_TARGET,

@@ -10,6 +10,7 @@ import json
 import math
 import struct
 import os
+import secrets
 from pathlib import Path
 import subprocess
 import sys
@@ -24,7 +25,7 @@ from performance_capture_core import capture_waves, settings_check
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from bench_packaged_ipc_helpers import IpcClient, MAX_FRAME_BYTES  # noqa: E402
 
-SCHEMA="gg-core-m34-m35-capture-v1"
+SCHEMA="gg-core-m34-m35-capture-v2"
 
 
 def strict_wire(raw):
@@ -203,7 +204,8 @@ def main(argv=None):
                 integer(initial.get("qpc")) and initial["qpc"]>=warm["end_qpc"],"warmup clock mismatch")
         a.output_dir.mkdir(exist_ok=False)
         raw_binding=binding(plan,case,cell)
-        producer=dict(schema=SCHEMA,plan_sha256=a.plan_sha256,binding=raw_binding,
+        nonce=secrets.token_hex(16)
+        producer=dict(schema=SCHEMA,plan_sha256=a.plan_sha256,binding=raw_binding,capture_nonce=nonce,
                       daemon_pid=a.daemon_pid,warmup=warm,warmup_sha256=a.warmup_sha256,
                       runtime=runtime,version=version,waves=[],abort="interrupted",post_custody=False)
         hostdoc=dict(schema="gg-core-m34-m35-host-capture-v1",plan_sha256=a.plan_sha256,
@@ -219,7 +221,7 @@ def main(argv=None):
                         stream.flush()
                         os.fsync(stream.fileno())
                 producer["waves"],hostdoc["waves"],producer["abort"]=capture_waves(
-                cell,case,settings,text,token,lambda timeout:StrictIpcClient(a.socket,timeout),host.snap,host.qpc,journal)
+                cell,case,settings,text,token,lambda timeout:StrictIpcClient(a.socket,timeout),host.snap,host.qpc,journal,nonce)
             host.verify()
             verify_file(a.binary,plan["builds"][cell["arm"]]["exe_sha256"])
             verify_model_manifest(pinned(a.model_manifest,case["model_manifest_sha256"]),a.model_root,case)

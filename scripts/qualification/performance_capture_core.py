@@ -56,6 +56,14 @@ def authenticate(client, token, case, deadline):
 
 def wire_failure(response):
     code=response.get("error_code")
+    finish=response.get("finish_reason")
+    # Current V1 stream abort chunks may carry only finish_reason, not the
+    # unary error-code field. Accept only the documented stop enum, never
+    # infer cancellation from untrusted error text.
+    mapped={"cancelled":"cancelled","deadline":"deadline_exceeded"}.get(finish) if isinstance(finish,str) else None
+    if mapped is not None:
+        require(code is None or code==mapped,"conflicting wire stop reason")
+        code=mapped
     if not isinstance(code,str) or code not in ERROR_CODES:
         code="daemon-error"
     outcome={"cancelled":"cancelled","deadline_exceeded":"deadline"}.get(code,"refused")
@@ -105,6 +113,9 @@ def sample(client, case, settings, text, wire_id, slot, rid, qpc, deadline):
                 if reply.get("error") is not None:
                     require(reply["is_final"],"nonterminal error")
                     row["outcome"],row["failure_code"]=wire_failure(reply)
+                    finish=reply.get("finish_reason")
+                    if isinstance(finish,str) and finish in {"cancelled","deadline","error"}:
+                        row["finish_reason"]=finish
                     break
                 if part:
                     if row["first_text_qpc"] is None:
@@ -141,11 +152,28 @@ def sample(client, case, settings, text, wire_id, slot, rid, qpc, deadline):
     return row
 
 
-def capture_waves(cell,case,settings,text,token,client_factory,snapshot,qpc,on_wave=None):
+def request_ids(cell, wave, slot, nonce=None):
+    # v1 receipts used short sequential wire IDs. V2 binds IDs to a unique
+    # fresh campaign capture nonce, without exposing credentials/session IDs.
+    suffix=f'{cell["invocation_id"]}:{wave}:{slot}'
+    rid="req-"+sha256(suffix.encode()).hexdigest()
+    if nonce is None:
+        return rid,(wave-1)*cell["concurrency"]+slot
+    require(isinstance(nonce,str) and len(nonce)==32 and
+            all(c in "0123456789abcdef" for c in nonce),"capture nonce")
+    h=sha256(("gg-core-perf-v2:"+nonce+":"+suffix).encode()).digest()
+    # Range accepted by the V1 u64 wire ID and exact Python receipt schema.
+    return rid,(int.from_bytes(h[:8],"big") & ((1<<63)-1)) or 1
+
+
+def capture_waves(cell,case,settings,text,token,client_factory,snapshot,qpc,on_wave=None,nonce=None):
     """One attempt; authenticated before measured wave. No retries or hidden rows."""
     settings_check(settings,case)
     rows, hosts, abort=[],[],None
     timeout=settings["timeout_ms"]/1000+5
+    roster=[request_ids(cell,w,s,nonce) for w in range(1,cell["waves"]+1)
+            for s in range(1,cell["concurrency"]+1)]
+    require(len({wire for _,wire in roster})==len(roster),"wire ID collision")
     for wave in range(1,cell["waves"]+1):
         ready=threading.Barrier(cell["concurrency"]+1)
         start=threading.Barrier(cell["concurrency"]+1)
@@ -155,8 +183,7 @@ def capture_waves(cell,case,settings,text,token,client_factory,snapshot,qpc,on_w
                     authenticate(client,token,case,time.monotonic()+timeout)
                     ready.wait(timeout=timeout)
                     start.wait(timeout=timeout)
-                    rid="req-"+sha256(f'{cell["invocation_id"]}:{wave}:{slot}'.encode()).hexdigest()
-                    wire_id=(wave-1)*cell["concurrency"]+slot
+                    rid,wire_id=request_ids(cell,wave,slot,nonce)
                     return sample(client,case,settings,text,wire_id,slot,rid,qpc,time.monotonic()+timeout)
             except Exception:
                 # No exception body: it may contain a request, path, or credential.

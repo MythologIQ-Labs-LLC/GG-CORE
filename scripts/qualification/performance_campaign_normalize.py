@@ -8,6 +8,7 @@ import sys
 from performance_campaign import (MAX_RAW,MAX_TOTAL_RAW,binding,digest,pinned,plan_check,
                                   safe_path,same,strict)
 from performance_campaign_metrics import fields,integer,label,require
+from performance_capture_core import request_ids
 
 VERDICTS={"PASS","FAIL","NOT_RUN"}
 CONTROLS=("auth_refusal","cancel","deadline","unload_reload","recovery")
@@ -19,9 +20,16 @@ ANCHORS=("id","slot","wire_id","start_qpc","end_qpc")
 
 def capture_inputs(plan,plan_sha,producer,host):
     cases,cells=plan_check(plan)
-    fields(producer,"schema plan_sha256 binding daemon_pid warmup warmup_sha256 runtime version waves abort post_custody","producer fields")
+    base="schema plan_sha256 binding daemon_pid warmup warmup_sha256 runtime version waves abort post_custody"
+    require(isinstance(producer,dict),"producer fields")
+    v2=producer.get("schema")=="gg-core-m34-m35-capture-v2"
+    fields(producer,base+(" capture_nonce" if v2 else ""),"producer fields")
+    if v2:
+        nonce=producer["capture_nonce"]
+        require(isinstance(nonce,str) and len(nonce)==32 and
+                all(c in "0123456789abcdef" for c in nonce),"capture nonce")
     fields(host,"schema plan_sha256 binding daemon_pid waves","host fields")
-    require(producer["schema"]=="gg-core-m34-m35-capture-v1" and
+    require(producer["schema"] in {"gg-core-m34-m35-capture-v1","gg-core-m34-m35-capture-v2"} and
             host["schema"]=="gg-core-m34-m35-host-capture-v1" and
             producer["plan_sha256"]==host["plan_sha256"]==plan_sha and
             same(producer["binding"],host["binding"]),"capture binding mismatch")
@@ -85,6 +93,7 @@ def normalize(plan,plan_sha,producer,host,fn,bundle,refs):
     pins=supplemental(plan_sha,producer,refs["producer_receipt"]["sha256"],
                       refs["host_counters"]["sha256"],fn,bundle)
     seen=set()
+    wire_seen=set()
     normalized=[]
     for n,(pw,hw) in enumerate(zip(producer["waves"],host["waves"]),1):
         fields(pw,"wave requests","producer wave")
@@ -104,9 +113,12 @@ def normalize(plan,plan_sha,producer,host,fn,bundle,refs):
                      "completion_tokens finish_reason visible_chars","producer request")
             rid=r["id"]
             require(label(rid) and rid not in seen and integer(r["slot"],1,cell["concurrency"]) and
-                    integer(r["wire_id"],1) and r["wire_id"]==(n-1)*cell["concurrency"]+r["slot"],
-                    "capture request identity")
+                    integer(r["wire_id"],1) and r["wire_id"] not in wire_seen,"capture request identity")
+            expected_id,expected_wire=request_ids(cell,n,r["slot"],producer.get("capture_nonce"))
+            require(r["wire_id"]==expected_wire and
+                    ("capture_nonce" not in producer or rid==expected_id),"capture request identity")
             seen.add(rid)
+            wire_seen.add(r["wire_id"])
             base={k:r[k] for k in ("slot","id","start_qpc","end_qpc","first_text_qpc","outcome",
                                     "failure_code","accepted_tokens","completion_tokens")}
             base.update(quality="NOT_RUN",truncated=None,native_method="unmeasured",
