@@ -149,8 +149,17 @@ A period that does not exceed the drain would cut in-flight requests off.
 {{- if not (regexMatch "^[1-9][0-9]*$" $grace) -}}
 {{- fail "terminationGracePeriodSeconds must be a positive integer" -}}
 {{- end -}}
-{{- $drain := int (default 30 .Values.config.shutdownTimeout) -}}
-{{- if le (int $grace) $drain -}}
+{{- if or (gt (len $grace) 19) (and (eq (len $grace) 19) (gt $grace "9223372036854775807")) -}}
+{{- fail "terminationGracePeriodSeconds must fit a signed 64-bit integer" -}}
+{{- end -}}
+{{- $drain := toString .Values.config.shutdownTimeout -}}
+{{- if not (regexMatch "^[1-9][0-9]*$" $drain) -}}
+{{- fail "config.shutdownTimeout must be a positive decimal integer" -}}
+{{- end -}}
+{{- /* Compare canonical decimal strings by length then digits. Never cast invalid
+     text to zero or overflow; the strict runtime expects the same positive
+     decimal drain value that the chart passes through the environment. */ -}}
+{{- if or (lt (len $grace) (len $drain)) (and (eq (len $grace) (len $drain)) (le $grace $drain)) -}}
 {{- fail "terminationGracePeriodSeconds must exceed config.shutdownTimeout" -}}
 {{- end -}}
 {{- $grace -}}

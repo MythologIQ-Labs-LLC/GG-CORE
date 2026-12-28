@@ -112,6 +112,101 @@ if helm template gg-core "$chart" --namespace gg-core \
 fi
 grep -Fq 'mutually exclusive' "$tmp/both.err"
 
+# Termination and confined preload were added after the original render
+# matrix. Assert the effective values in every serving variant, and fail on
+# invalid explicit values rather than accidentally accepting a zero cast.
+assert_stop_budget() {
+    local file="$1" count="$2" grace="$3" drain="$4" actual
+    assert_count "$file" "^      terminationGracePeriodSeconds: $grace$" "$count"
+    actual=$(awk -v wanted="$drain" '
+        /^            - name: GG_CORE_SHUTDOWN_TIMEOUT$/ {
+            if (getline > 0 && $1 == "value:" && $2 == sprintf("%c%s%c", 34, wanted, 34) && NF == 2) n++
+        }
+        END {print n+0}
+    ' "$tmp/$file.yaml")
+    if [[ "$actual" -ne "$count" ]]; then
+        echo "$file: expected $count daemon drain values of $drain, found $actual" >&2
+        exit 1
+    fi
+}
+
+assert_no_preload() {
+    assert_count "$1" '^          workingDir:' 0
+    assert_count "$1" '^            - --model$|^            - --model-id$' 0
+}
+
+assert_preload() {
+    local file="$1" count="$2"
+    assert_count "$file" '^          workingDir: "/var/lib/gg-core"$' "$count"
+    assert_count "$file" '^            - --model$' "$count"
+    assert_count "$file" '^            - "models/fixture.gguf"$' "$count"
+    assert_count "$file" '^            - --model-id$' "$count"
+    assert_count "$file" '^            - "fixture"$' "$count"
+    assert_count "$file" '^              mountPath: /var/lib/gg-core/models$' "$count"
+}
+
+assert_invalid_render() {
+    local message="$1"
+    shift
+    if helm template gg-core "$chart" --namespace gg-core "$@" > "$tmp/invalid-model.yaml" 2>"$tmp/invalid-model.err"; then
+        echo "expected Helm render failure: $message" >&2
+        exit 1
+    fi
+    grep -Fq "$message" "$tmp/invalid-model.err"
+}
+
+preload_flags=(
+    --set-string models.mountPath=/var/lib/gg-core/models
+    --set-string models.preload.file=fixture.gguf
+    --set-string models.preload.id=fixture
+    --set terminationGracePeriodSeconds=46
+    --set config.shutdownTimeout=45
+)
+for mode in default canary bluegreen; do
+    count=2
+    mode_flags=()
+    case "$mode" in
+        default) count=1 ;;
+        canary) mode_flags=(--set canary.enabled=true --set-string canary.canary.version=source-test) ;;
+        bluegreen) mode_flags=(--set bluegreen.enabled=true --set-string bluegreen.blue.version=source-test-blue --set-string bluegreen.green.version=source-test-green) ;;
+    esac
+    assert_stop_budget "$mode" "$count" 45 30
+    assert_no_preload "$mode"
+    render "preload_$mode" "${mode_flags[@]}" "${preload_flags[@]}"
+    assert_stop_budget "preload_$mode" "$count" 46 45
+    assert_preload "preload_$mode" "$count"
+    assert_hardened "preload_$mode" "$count"
+    assert_disjoint "preload_$mode"
+    assert_invalid_render 'terminationGracePeriodSeconds must exceed config.shutdownTimeout' \
+        "${mode_flags[@]}" --set terminationGracePeriodSeconds=30
+    assert_invalid_render 'config.shutdownTimeout must be a positive decimal integer' \
+        "${mode_flags[@]}" --set-string config.shutdownTimeout=invalid
+    assert_invalid_render 'models.preload.id is required with models.preload.file' \
+        "${mode_flags[@]}" --set-string models.preload.file=fixture.gguf
+done
+
+for bad in 0 -1 '' 1.5 30s 01; do
+    assert_invalid_render 'terminationGracePeriodSeconds must be a positive integer' \
+        --set-string "terminationGracePeriodSeconds=$bad"
+    assert_invalid_render 'config.shutdownTimeout must be a positive decimal integer' \
+        --set-string "config.shutdownTimeout=$bad"
+done
+render budget_ten --set-string terminationGracePeriodSeconds=10 --set-string config.shutdownTimeout=9
+assert_stop_budget budget_ten 1 10 9
+assert_invalid_render 'terminationGracePeriodSeconds must fit a signed 64-bit integer' \
+    --set-string terminationGracePeriodSeconds=9223372036854775808
+assert_invalid_render 'terminationGracePeriodSeconds must exceed config.shutdownTimeout' \
+    --set terminationGracePeriodSeconds=9 --set config.shutdownTimeout=10
+assert_invalid_render 'terminationGracePeriodSeconds must exceed config.shutdownTimeout' \
+    --set-string config.shutdownTimeout=18446744073709551615
+assert_invalid_render 'models.preload.file must be a plain file name' \
+    --set-string models.preload.id=fixture
+assert_invalid_render 'models.preload.file must be a plain file name' \
+    --set-string models.preload.id=fixture --set-string models.preload.file=../fixture.gguf
+assert_invalid_render 'models.preload requires models.mountPath' \
+    --set-string models.mountPath=/weights --set-string models.preload.id=fixture \
+    --set-string models.preload.file=fixture.gguf
+
 render monitoring --set monitoring.grafana.dashboard.enabled=true \
     --set monitoring.prometheus.rules.enabled=true
 assert_count monitoring '^kind: PrometheusRule$' 1

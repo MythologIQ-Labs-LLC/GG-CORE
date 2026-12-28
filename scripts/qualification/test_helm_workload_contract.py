@@ -105,16 +105,42 @@ class GracePeriod(unittest.TestCase):
         drain = int(scalar(values, "shutdownTimeout", indent="  "))
         self.assertGreater(grace, drain)
 
-    def test_helper_refuses_a_period_that_does_not_cover_the_drain(self):
+    def test_helper_checks_both_effective_values_before_comparison(self):
         body = read("templates/_helpers.tpl").split(
             'define "gg-core.terminationGracePeriodSeconds"')[1].split("{{- define ")[0]
-        self.assertIn("le (int $grace) $drain", body)
-        self.assertIn(".Values.config.shutdownTimeout", body)
-        self.assertEqual(body.count("{{- fail "), 2)
-        (pattern,) = helper_patterns("gg-core.terminationGracePeriodSeconds")
-        for bad in ("0", "-1", "1.5", "", "30s", "<nil>"):
-            self.assertIsNone(re.search(pattern, bad), bad)
-        self.assertIsNotNone(re.search(pattern, "45"))
+        self.assertIn('$drain := toString .Values.config.shutdownTimeout', body)
+        self.assertIn('regexMatch "^[1-9][0-9]*$" $grace', body)
+        self.assertIn('regexMatch "^[1-9][0-9]*$" $drain', body)
+        self.assertIn('gt (len $grace) 19', body)
+        self.assertIn('and (eq (len $grace) 19) (gt $grace "9223372036854775807")', body)
+        self.assertIn('or (lt (len $grace) (len $drain)) '
+                      '(and (eq (len $grace) (len $drain)) (le $grace $drain))', body)
+        self.assertNotRegex(body, r"\b(?:int|int64|atoi|default|float64)\s")
+        self.assertEqual(body.count("{{- fail "), 4)
+
+    def test_helper_decimal_comparison_boundaries_reference(self):
+        """Reference for canonical decimal length/digit comparison, not Helm."""
+        grace_pattern, drain_pattern = helper_patterns("gg-core.terminationGracePeriodSeconds")
+
+        def accepts(grace, drain):
+            if not re.fullmatch(grace_pattern, grace) or not re.fullmatch(drain_pattern, drain):
+                return False
+            if len(grace) > 19 or (len(grace) == 19 and grace > "9223372036854775807"):
+                return False
+            return len(grace) > len(drain) or (len(grace) == len(drain) and grace > drain)
+
+        for bad in ("0", "-1", "1.5", "", "30s", "<nil>", "01", " 1", "1\n"):
+            with self.subTest(bad=repr(bad)):
+                self.assertFalse(accepts(bad, "1"))
+                self.assertFalse(accepts("45", bad))
+        for grace, drain in (("30", "30"), ("29", "30"), ("9", "10"),
+                             ("9223372036854775808", "1"),
+                             ("999999999999999999999", "1"),
+                             ("9223372036854775807", "18446744073709551615")):
+            self.assertFalse(accepts(grace, drain), (grace, drain))
+        for grace, drain in (("45", "30"), ("10", "9"), ("46", "45"),
+                             ("9223372036854775807", "9223372036854775806")):
+            self.assertTrue(accepts(grace, drain), (grace, drain))
 
     def test_examples_do_not_lower_the_default_below_their_drain(self):
         for path in sorted((CHART / "examples").glob("values-*.yaml")):
