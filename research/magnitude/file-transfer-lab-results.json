@@ -1,0 +1,186 @@
+{
+  "chunk_bytes": 16384,
+  "elapsed_cache_control": "none",
+  "extent_bytes": 262144,
+  "native_gpu_or_model_claim": false,
+  "runs": [
+    {
+      "measurements": {
+        "demand_only": {
+          "counters": {
+            "bytes_copied": 524288,
+            "bytes_discarded": 0,
+            "bytes_read": 524288,
+            "cancelled": 0,
+            "completed_transfers": 2,
+            "copy_hash_ns": 904795,
+            "demand_cache_hits": 0,
+            "evicted_prefetches": 0,
+            "failed": 0,
+            "peak_resident_reserved_bytes": 524288,
+            "peak_stage_bytes": 16384,
+            "preempted": 0,
+            "promoted": 0,
+            "read_calls": 32,
+            "read_ns": 875492,
+            "rejected": 0
+          },
+          "digests": [
+            "b0447294a96b7ef1aec3f61e377992609105cc22db9cb7ee41f6f700df4a3b61",
+            "181d5437d817c935888dc5d78819979af02b20fe5a8462c2a5c21a77bf2006b3"
+          ],
+          "elapsed_ns": 7319675,
+          "final_payload_bytes": {
+            "reservation_bytes": 0,
+            "resident_bytes": 0,
+            "stage_bytes": 0
+          },
+          "route": [
+            [
+              0,
+              0
+            ],
+            [
+              0,
+              1
+            ]
+          ]
+        },
+        "speculative": {
+          "counters": {
+            "bytes_copied": 540672,
+            "bytes_discarded": 16384,
+            "bytes_read": 540672,
+            "cancelled": 0,
+            "completed_transfers": 2,
+            "copy_hash_ns": 862520,
+            "demand_cache_hits": 1,
+            "evicted_prefetches": 0,
+            "failed": 0,
+            "peak_resident_reserved_bytes": 524288,
+            "peak_stage_bytes": 16384,
+            "preempted": 1,
+            "promoted": 0,
+            "read_calls": 33,
+            "read_ns": 164829,
+            "rejected": 0
+          },
+          "digests": [
+            "b0447294a96b7ef1aec3f61e377992609105cc22db9cb7ee41f6f700df4a3b61",
+            "181d5437d817c935888dc5d78819979af02b20fe5a8462c2a5c21a77bf2006b3"
+          ],
+          "elapsed_ns": 5299076,
+          "final_payload_bytes": {
+            "reservation_bytes": 0,
+            "resident_bytes": 0,
+            "stage_bytes": 0
+          },
+          "route": [
+            [
+              0,
+              0
+            ],
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      },
+      "order": [
+        "demand_only",
+        "speculative"
+      ]
+    },
+    {
+      "measurements": {
+        "demand_only": {
+          "counters": {
+            "bytes_copied": 524288,
+            "bytes_discarded": 0,
+            "bytes_read": 524288,
+            "cancelled": 0,
+            "completed_transfers": 2,
+            "copy_hash_ns": 724980,
+            "demand_cache_hits": 0,
+            "evicted_prefetches": 0,
+            "failed": 0,
+            "peak_resident_reserved_bytes": 524288,
+            "peak_stage_bytes": 16384,
+            "preempted": 0,
+            "promoted": 0,
+            "read_calls": 32,
+            "read_ns": 145609,
+            "rejected": 0
+          },
+          "digests": [
+            "b0447294a96b7ef1aec3f61e377992609105cc22db9cb7ee41f6f700df4a3b61",
+            "181d5437d817c935888dc5d78819979af02b20fe5a8462c2a5c21a77bf2006b3"
+          ],
+          "elapsed_ns": 2305870,
+          "final_payload_bytes": {
+            "reservation_bytes": 0,
+            "resident_bytes": 0,
+            "stage_bytes": 0
+          },
+          "route": [
+            [
+              0,
+              0
+            ],
+            [
+              0,
+              1
+            ]
+          ]
+        },
+        "speculative": {
+          "counters": {
+            "bytes_copied": 540672,
+            "bytes_discarded": 16384,
+            "bytes_read": 540672,
+            "cancelled": 0,
+            "completed_transfers": 2,
+            "copy_hash_ns": 1007852,
+            "demand_cache_hits": 1,
+            "evicted_prefetches": 0,
+            "failed": 0,
+            "peak_resident_reserved_bytes": 524288,
+            "peak_stage_bytes": 16384,
+            "preempted": 1,
+            "promoted": 0,
+            "read_calls": 33,
+            "read_ns": 1749754,
+            "rejected": 0
+          },
+          "digests": [
+            "b0447294a96b7ef1aec3f61e377992609105cc22db9cb7ee41f6f700df4a3b61",
+            "181d5437d817c935888dc5d78819979af02b20fe5a8462c2a5c21a77bf2006b3"
+          ],
+          "elapsed_ns": 6401921,
+          "final_payload_bytes": {
+            "reservation_bytes": 0,
+            "resident_bytes": 0,
+            "stage_bytes": 0
+          },
+          "route": [
+            [
+              0,
+              0
+            ],
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      },
+      "order": [
+        "speculative",
+        "demand_only"
+      ]
+    }
+  ],
+  "schema": "ggcore-289-file-transfer-lab-v1",
+  "scope": "synthetic_os_file_read_and_copy_only"
+}

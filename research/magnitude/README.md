@@ -42,3 +42,7 @@ Static placement may beat dynamic LRU under a tight GPU budget and repeated scan
 4. **Only after real evidence:** propose a narrowly scoped allocation/transfer mechanism with immutable hash-bound artifacts, exact offset bounds, bounded RAM/VRAM/staging, prioritization, cancellation, I/O failure/OOM/device loss, completion fences and drain-before-unload; never alter chosen experts, introduce competing scheduler or automatically lower quality. Prefer static placement if faster or sufficient; compare demand-only before any speculative prefetch. Adopt guarded prefetch only with demonstrated end-to-end benefit and independently reviewed exact-artifact receipts.
 
 Native benefit remains NOT RUN. No models downloaded, native libraries installed, runtime files altered, external services invoked by harness, or release triggered.
+
+## Bounded file-transfer laboratory
+
+See [FILE_TRANSFER_LAB.md](FILE_TRANSFER_LAB.md) for the research-only actual file I/O prototype, resource/verification boundaries and recorded synthetic measurements. No production integration or native performance claim.
