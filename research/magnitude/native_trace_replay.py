@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 
 from expert_replay import Step, run
+from capacity_envelope import envelope
 
 SCHEMA = "ggcore-expert-route-v1"
 MAX_BYTES = 32 * 1024 * 1024
@@ -136,8 +137,18 @@ def evaluate(raw, expected_digest, gpu, host, stage, calibration):
     integer(stage, 0, min(gpu, host))
     positions = steps[-1].token + 1
     integer(calibration, 1, positions - 1)
+    # Logical counters alone can describe non-executable traffic. Preserve
+    # them, but bind each policy to its declared necessary payload envelope.
+    envelopes = {
+        "demand_only": envelope(sizes, steps, gpu, host, 0),
+        "speculative_reserved": envelope(sizes, steps, gpu, host, stage),
+    }
     results = {policy: run(sizes, steps, policy, gpu, host, stage, calibration)
                for policy in POLICIES}
+    for policy, result in results.items():
+        result["capacity_envelope"] = ("speculative_reserved" if
+                                       policy.endswith(("prefetch", "guarded"))
+                                       else "demand_only")
     require(len({r["route_sha256"] for r in results.values()}) == 1, "route-parity-failed")
     require(len({r["choices"] for r in results.values()}) == 1, "choice-parity-failed")
     return {"classification": "ROUTE_TRACE_LOGICAL_REPLAY_ONLY",
@@ -149,8 +160,9 @@ def evaluate(raw, expected_digest, gpu, host, stage, calibration):
             "positions": positions, "calibration_positions": calibration,
             "gpu_expert_budget_bytes": gpu, "host_expert_budget_bytes": host,
             "staging_budget_each_domain_bytes": stage, "policies": results,
+            "capacity_envelopes": envelopes,
             "not_proven": ["artifact_custody", "native_route_capture", "numerical_equivalence",
-                           "physical_io", "gpu_execution", "latency", "inference_qualification"]}
+                           "physical_io", "gpu_execution", "latency", "native_fit", "inference_qualification"]}
 
 
 def main(argv=None):
