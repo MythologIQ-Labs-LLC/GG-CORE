@@ -1,6 +1,6 @@
 """Type stubs for gg_core._core native module."""
 
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Awaitable, Dict, List, Optional, Tuple, Union
 
 __version__: str
 
@@ -55,7 +55,7 @@ class Runtime:
         ...
 
     def session_async(self) -> AsyncSession:
-        """Create an async session."""
+        """Create an async session immediately; use it with async with."""
         ...
 
     def model_count(self) -> int:
@@ -150,10 +150,10 @@ class AsyncSession:
         """Async text generation (same secure path as Session.infer)."""
         ...
 
-    def __aenter__(self) -> AsyncSession:
+    def __aenter__(self) -> Awaitable[AsyncSession]:
         ...
 
-    def __aexit__(self, exc_type: object, exc_val: object, exc_tb: object) -> bool:
+    def __aexit__(self, exc_type: object, exc_val: object, exc_tb: object) -> Awaitable[bool]:
         ...
 
 class InferenceParams:

@@ -153,7 +153,7 @@ impl Session {
 ///
 /// Use with async context manager:
 /// ```python
-/// async with await runtime.session_async() as session:
+/// async with runtime.session_async() as session:
 ///     result = await session.infer("model-id", "Hello")
 /// ```
 #[pyclass]
@@ -210,17 +210,35 @@ impl AsyncSession {
         })
     }
 
-    fn __aenter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
-        slf
+    fn __aenter__<'py>(slf: PyRef<'py, Self>, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        if !slf.valid {
+            return Err(AuthenticationError::new_err("session closed"));
+        }
+        let future = context_future(py)?;
+        future.call_method1("set_result", (slf,))?;
+        Ok(future)
     }
 
-    fn __aexit__(
+    fn __aexit__<'py>(
         &mut self,
+        py: Python<'py>,
         _exc_type: Option<Py<PyAny>>,
         _exc_val: Option<Py<PyAny>>,
         _exc_tb: Option<Py<PyAny>>,
-    ) -> bool {
+    ) -> PyResult<Bound<'py, PyAny>> {
         self.valid = false;
-        false
+        let future = context_future(py)?;
+        // Never suppress body exceptions, including asyncio cancellation.
+        future.call_method1("set_result", (false,))?;
+        Ok(future)
     }
+}
+
+// Context entry/exit do no I/O. A resolved asyncio Future provides the
+// required awaitable on the caller's running loop without spawning a task.
+fn context_future<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    py.import("asyncio")?
+        .call_method0("get_running_loop")?
+        .call_method0("create_future")
+}
 }
