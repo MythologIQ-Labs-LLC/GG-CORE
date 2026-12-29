@@ -1,0 +1,520 @@
+# HOLD: only create the trigger ref after one separate owner-authorized allocation.
+# This is an unsigned dev install, no signing, release, merge, or automatic retry.
+name: "Isolated #171 exact Windows installed real ONNX qualification"
+
+on:
+  push:
+    branches: [research/171-windows-installed-run]
+    paths:
+      - '.github/workflows/qualify-171-windows-installed.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qual-171-983c7974-windows-installed
+  cancel-in-progress: false
+
+env:
+  SOURCE_SHA: 983c7974dbfd2db31e19478e08ccf7c0b5421caf
+  RUST_TOOLCHAIN: 1.97.0
+  FEATURES: onnx,gguf,ffi
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  windows-installed-onnx:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out exact qualification successor
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: src
+          persist-credentials: false
+          fetch-depth: 2
+          lfs: false
+      - name: Verify harness-only successor and detach exact source
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REF -cne 'refs/heads/research/171-windows-installed-run') { throw 'wrong trigger ref' }
+          if ($env:GITHUB_RUN_ATTEMPT -cne '1') { throw 'retry not authorized' }
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'wrong harness' }
+          if ((git show -s --format=%P HEAD) -cne $env:SOURCE_SHA) { throw 'wrong parent' }
+          $changes = @(git diff-tree --no-commit-id --name-only -r HEAD)
+          if ($changes.Count -ne 1 -or $changes[0] -cne '.github/workflows/qualify-171-windows-installed.yml') { throw 'not a harness-only change' }
+          if (@(git status --porcelain).Count -ne 0) { throw 'dirty harness' }
+          git checkout --detach $env:SOURCE_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'source detach failed' }
+          if ((git rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'source mismatch' }
+          if (@(git status --porcelain).Count -ne 0) { throw 'dirty source' }
+          if ($env:PROCESSOR_ARCHITECTURE -cne 'AMD64') { throw 'expected x64 host' }
+          $logs = Join-Path $env:GITHUB_WORKSPACE 'logs'
+          New-Item -ItemType Directory $logs | Out-Null
+          @("source=$(git rev-parse HEAD)", "workflow=$env:GITHUB_SHA", "run=$env:GITHUB_RUN_ID", "attempt=$env:GITHUB_RUN_ATTEMPT", "host=$env:ImageOS", "arch=$env:PROCESSOR_ARCHITECTURE") | Tee-Object "$logs/environment.log"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Exact model-free Python acceptance controls (125 no skips)
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          @'
+          import sys, unittest
+          sys.path.insert(0, "scripts/qualification")
+          modules = (
+              "test_daemon_json_contract", "test_installed_runtime_pin",
+              "test_journey_typed", "test_onnx_fixture_pin", "test_raw_ipc",
+              "test_typed_onnx_custody", "test_typed_onnx_daemon_contract",
+              "test_typed_onnx_packaged_acceptance", "test_typed_onnx_python_consumer",
+              "test_typed_onnx_readiness_negative", "test_typed_onnx_stress",
+          )
+          suite = unittest.defaultTestLoader.loadTestsFromNames(modules)
+          result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.testsRun != 125 or result.skipped:
+              raise SystemExit("expected 125 executed tests without skips")
+          '@ | python -W error::ResourceWarning -
+          if ($LASTEXITCODE -ne 0) { throw 'Python acceptance controls failed' }
+      - name: Windows packaging and PE parser regressions
+        working-directory: src/scripts
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $logs = Join-Path $env:GITHUB_WORKSPACE 'logs'
+          # Sanitize at the actual Python -> PowerShell process boundary.
+          # A direct PowerShell child is not a valid preflight for this path.
+          @'
+          import hashlib
+          import os
+          from pathlib import Path
+          import sys
+          import unittest
+
+          for key in tuple(os.environ):
+              if key.upper() == "PSMODULEPATH":
+                  del os.environ[key]
+          if any(key.upper() == "PSMODULEPATH" for key in os.environ):
+              raise SystemExit("child module path sanitization failed")
+          sys.path.insert(0, str(Path("packaging").resolve()))
+          import packaging_test_support as support
+
+          import shutil
+          if not support.IS_WINDOWS:
+              raise SystemExit("Windows test host missing")
+          def quote(path):
+              return "'" + str(path).replace("'", "''") + "'"
+          module = Path("packaging/lib/GgCorePackaging.psm1").resolve()
+          fixture = Path("packaging/test_packaging_ps.py").resolve()
+          acl_probe = Path("packaging/test-windows-acl-compat.ps1").resolve()
+          expected = hashlib.sha256(fixture.read_bytes()).hexdigest()
+          command = (
+              "$ErrorActionPreference = 'Stop'; "
+              "Import-Module " + quote(module) + " -Force -DisableNameChecking; "
+              "Get-GgSha256 " + quote(fixture)
+          )
+          for name in ("powershell.exe", "pwsh.exe"):
+              shell = shutil.which(name)
+              if not shell:
+                  raise SystemExit("required shell missing: " + name)
+              support.POWERSHELL = shell
+              print("test_shell=" + shell, flush=True)
+              result = support.run([shell, "-NoProfile", "-NonInteractive", "-Command", command])
+              if result.returncode or result.stdout.strip() != expected:
+                  print(result.stdout, result.stderr, file=sys.stderr)
+                  raise SystemExit("same-process-chain hash preflight failed: " + name)
+              result = support.run([shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", acl_probe])
+              print(result.stdout, end="", flush=True)
+              if result.stderr:
+                  print(result.stderr, flush=True)
+              expected_major = "5.1." if name == "powershell.exe" else "7."
+              markers = [line for line in result.stdout.splitlines() if line.startswith("PACKAGING_ACL_COMPAT=PASS shell=")]
+              if result.returncode or len(markers) != 1 or not markers[0].startswith("PACKAGING_ACL_COMPAT=PASS shell=" + expected_major):
+                  raise SystemExit("native ACL regression failed: " + name)
+              if result.stdout.splitlines().count("PACKAGING_ACL_DESCRIPTOR_CASES=11") != 1:
+                  raise SystemExit("missing descriptor regression evidence: " + name)
+              suite = unittest.defaultTestLoader.discover("packaging", pattern="test_packaging_ps.py")
+              result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
+              if not result.wasSuccessful() or result.testsRun != 7 or result.skipped:
+                  raise SystemExit("packaging regressions failed: " + name)
+              print("PACKAGING_SHELL_GATE=PASS " + name, flush=True)
+          '@ | python - | Tee-Object "$logs/packaging-tests.log"
+          if ($LASTEXITCODE -ne 0) { throw 'packaging regressions failed' }
+          $report = Get-Content "$logs/packaging-tests.log" -Raw
+          if ([regex]::Matches($report, '(?m)^Ran 7 tests in ').Count -ne 2 -or [regex]::Matches($report, '(?m)^OK\r?$').Count -ne 2) { throw 'seven executed tests per shell required' }
+          foreach ($shell in @('powershell.exe','pwsh.exe')) {
+            if ([regex]::Matches($report, "(?m)^PACKAGING_SHELL_GATE=PASS $([regex]::Escape($shell))\r?$").Count -ne 1) { throw "missing shell gate $shell" }
+          }
+          if ([regex]::Matches($report, '(?m)^PACKAGING_ACL_DESCRIPTOR_CASES=11\r?$').Count -ne 2) { throw 'descriptor cases required per shell' }
+          python test_audit_windows_pe_imports.py 2>&1 | Tee-Object "$logs/pe-parser-tests.log"
+          if ($LASTEXITCODE -ne 0) { throw 'PE parser regressions failed' }
+          $pe = Get-Content "$logs/pe-parser-tests.log" -Raw
+          if ($pe -notmatch '(?m)^Ran 7 tests in ' -or $pe -notmatch '(?m)^OK\r?$') { throw 'seven unskipped PE parser tests required' }
+      - name: Prepare toolchain after regression gates
+        working-directory: src/core-runtime
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $logs = Join-Path $env:GITHUB_WORKSPACE 'logs'
+          $llvm = 'C:/Program Files/LLVM/bin'
+          if (!(Test-Path "$llvm/libclang.dll" -PathType Leaf)) { throw 'libclang missing' }
+          "LIBCLANG_PATH=$llvm" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --component rustfmt
+          if ($LASTEXITCODE -ne 0) { throw 'toolchain install failed' }
+          rustup override set $env:RUST_TOOLCHAIN
+          if ($LASTEXITCODE -ne 0) { throw 'toolchain selection failed' }
+          if (!(Get-Command protoc -ErrorAction SilentlyContinue)) {
+            choco install protoc --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'protoc installation failed' }
+            $env:Path += ";$env:ChocolateyInstall/bin"
+          }
+          $protoc = (Get-Command protoc -ErrorAction Stop).Source
+          "PROTOC=$protoc" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          rustc -Vv | Tee-Object "$logs/environment.log" -Append
+          if ($LASTEXITCODE -ne 0) { throw 'rustc failed' }
+          cargo -V | Tee-Object "$logs/environment.log" -Append
+          & $protoc --version | Tee-Object "$logs/environment.log" -Append
+          if ($LASTEXITCODE -ne 0) { throw 'protoc failed' }
+          python --version | Tee-Object "$logs/environment.log" -Append
+
+      - name: Verify exact Rust source formatting
+        working-directory: src/core-runtime
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo fmt --all --check
+          if ($LASTEXITCODE -ne 0) { throw 'format gate failed' }
+          git diff --exit-code -- Cargo.lock Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw 'dependency inputs changed' }
+      - name: Locked CPU development build
+        working-directory: src/core-runtime
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:GG_CORE_BUILD_COMMIT = $env:SOURCE_SHA
+          if (Test-Path include/gg_core.h) { Remove-Item -LiteralPath include/gg_core.h }
+          cargo build --locked --release --features $env:FEATURES 2>&1 | Tee-Object "$env:GITHUB_WORKSPACE/logs/build.log"
+          if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+          git diff --exit-code -- Cargo.lock Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw 'dependency inputs changed' }
+          if (!(Test-Path include/gg_core.h -PathType Leaf)) { throw 'fresh generated C header missing' }
+          $stage = Join-Path $env:RUNNER_TEMP 'gg-core-dev-stage'
+          if (Test-Path $stage) { throw 'staging path already exists' }
+          New-Item -ItemType Directory $stage | Out-Null
+          Copy-Item -LiteralPath target/release/gg-core-cli.exe,target/release/gg_core.dll,include/gg_core.h -Destination $stage
+          "GG_STAGE=$stage" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Stage and verify genuine MSVC dependencies
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./scripts/stage-windows-msvc-runtime.ps1 -StageDirectory $env:GG_STAGE | Tee-Object "$env:GITHUB_WORKSPACE/logs/msvc-stage.log"
+          & ./scripts/verify-windows-msvc-runtime.ps1 -StageDirectory $env:GG_STAGE | Tee-Object "$env:GITHUB_WORKSPACE/logs/msvc-verify.log"
+          python scripts/audit_windows_pe_imports.py $env:GG_STAGE | Tee-Object "$env:GITHUB_WORKSPACE/logs/pe-stage.json"
+          if ($LASTEXITCODE -ne 0) { throw 'PE closure failed' }
+          $audit = Get-Content "$env:GITHUB_WORKSPACE/logs/pe-stage.json" -Raw | ConvertFrom-Json
+          if ($audit.result -cne 'PASS') { throw 'PE closure not passed' }
+
+      - name: Verify executable identity and build offline dev package
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:GITHUB_WORKSPACE 'packages'
+          $exe = Join-Path $env:GG_STAGE 'gg-core-cli.exe'
+          $json = (& $exe version --json) -join ''
+          if ($LASTEXITCODE -ne 0) { throw 'built executable failed' }
+          $id = $json | ConvertFrom-Json
+          if ($id.name -cne 'GG-CORE' -or $id.commit -cne $env:SOURCE_SHA -or $id.version -cne '1.0.0-rc.1' -or $id.target -cne 'windows-x86_64') { throw 'built identity mismatch' }
+          if (($id.features -join ',') -cne 'gguf,onnx,ffi' -or $id.protocol_version -cne 'V1' -or $id.rust_version -cne $env:RUST_TOOLCHAIN -or $id.cuda_architectures -cne 'not-compiled') { throw 'exact feature/protocol/toolchain identity mismatch' }
+          if ($id.features -ccontains 'gguf-cuda' -or $id.features -ccontains 'gguf-metal') { throw 'unexpected accelerator' }
+          $json | Set-Content "$env:GITHUB_WORKSPACE/logs/built-version.json" -Encoding utf8
+          $epoch = [long](git log -1 --format=%ct)
+          & ./scripts/packaging/build-release-package.ps1 -ReleaseDir $env:GG_STAGE -OutDir $out -Label dev -SourceDateEpoch $epoch | Tee-Object "$env:GITHUB_WORKSPACE/logs/package.log"
+          $archives = @(Get-ChildItem $out -Filter '*.tar.gz' -File)
+          if ($archives.Count -ne 1) { throw 'expected one package archive' }
+          $archive = $archives[0]
+          $hash = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sums = (Get-Content "$($archive.FullName).sha256" -Raw).Trim()
+          if ($sums -cne "$hash  $($archive.Name)") { throw 'archive digest mismatch' }
+          $dir = @(Get-ChildItem $out -Directory)
+          if ($dir.Count -ne 1) { throw 'expected one package directory' }
+          $manifest = Join-Path $dir[0].FullName 'gg-core-package.json'
+          $pin = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash.ToLowerInvariant()
+          "GG_ARCHIVE=$($archive.FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "GG_ARCHIVE_SHA=$hash" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "GG_MANIFEST_SHA=$pin" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "GG_PACKAGE_DIR=$($dir[0].FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "manifest_sha256=$pin" | Set-Content "$env:GITHUB_WORKSPACE/logs/package-identity.log"
+          "archive_sha256=$hash" | Add-Content "$env:GITHUB_WORKSPACE/logs/package-identity.log"
+
+      - name: Install exact archive into disposable prefix and verify identity
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prefix = Join-Path $env:RUNNER_TEMP 'gg-core-isolated-prefix'
+          $data = Join-Path $env:RUNNER_TEMP 'gg-core-isolated-data'
+          if ((Test-Path $prefix) -or (Test-Path $data)) { throw 'installation paths already exist' }
+          if ((Get-FileHash $env:GG_ARCHIVE -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:GG_ARCHIVE_SHA) { throw 'archive changed' }
+          & ./scripts/packaging/install-offline.ps1 -Package $env:GG_ARCHIVE -ManifestSha256 $env:GG_MANIFEST_SHA -Prefix $prefix -DataDir $data | Tee-Object "$env:GITHUB_WORKSPACE/logs/install.log"
+          $root = Join-Path $prefix 'gg-core'
+          $version = (Get-Content (Join-Path $root 'current.txt') -Raw).Trim()
+          if ($version -cne '1.0.0-rc.1') { throw 'wrong version pointer' }
+          $installed = Join-Path $root $version
+          Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
+          $manifest = Test-GgPackage -Directory $installed -ManifestSha256 $env:GG_MANIFEST_SHA
+          if ($manifest.label -cne 'dev' -or $manifest.commit -cne $env:SOURCE_SHA -or $manifest.authenticode -cne 'not-checked' -or ($manifest.features -join ',') -cne 'gguf,onnx,ffi') { throw 'unexpected manifest identity' }
+          & ./scripts/verify-windows-msvc-runtime.ps1 -StageDirectory $installed | Tee-Object "$env:GITHUB_WORKSPACE/logs/msvc-installed.log"
+          python scripts/audit_windows_pe_imports.py $installed | Tee-Object "$env:GITHUB_WORKSPACE/logs/pe-installed.json"
+          if ($LASTEXITCODE -ne 0) { throw 'installed PE closure failed' }
+          foreach ($name in @('gg-core-cli.exe','gg_core.dll','gg_core.h')) {
+            if ((Get-FileHash (Join-Path $installed $name)).Hash -cne (Get-FileHash (Join-Path $env:GG_STAGE $name)).Hash) { throw "installed byte mismatch: $name" }
+          }
+          $json = (& (Join-Path $installed 'gg-core-cli.exe') version --json) -join ''
+          if ($LASTEXITCODE -ne 0) { throw 'installed executable failed' }
+          $built = Get-Content "$env:GITHUB_WORKSPACE/logs/built-version.json" -Raw
+          if ($json.Trim() -cne $built.Trim()) { throw 'installed identity differs from build' }
+          $json | Set-Content "$env:GITHUB_WORKSPACE/logs/installed-version.json" -Encoding utf8
+          & (Join-Path $installed 'gg-core-cli.exe') --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'installed help failed' }
+          if (!(Test-Path (Join-Path $root 'bin/gg-core-cli.cmd') -PathType Leaf)) { throw 'launcher missing' }
+          $recover = Join-Path $installed 'tools/recover-state.ps1'
+          if (!(Test-Path -LiteralPath $recover -PathType Leaf)) { throw 'packaged recovery tool missing' }
+          $state = Join-Path $data 'state'
+          if (!(Test-Path -LiteralPath $state -PathType Container)) { throw 'installed state directory missing' }
+          $account = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+          $shell = (Get-Process -Id $PID).Path
+          $output = @(& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $recover -DataDir $data -ServiceAccount $account)
+          $code = $LASTEXITCODE
+          $output | Tee-Object "$env:GITHUB_WORKSPACE/logs/installed-recovery.log"
+          if ($code -ne 0 -or $output -notcontains 'recover-state: no problems found') { throw 'installed recovery verification failed' }
+          $receipt = [ordered]@{ source_sha=$env:SOURCE_SHA; archive_sha256=$env:GG_ARCHIVE_SHA; manifest_sha256=$env:GG_MANIFEST_SHA; installed_cli_sha256=(Get-FileHash (Join-Path $installed 'gg-core-cli.exe')).Hash.ToLowerInvariant(); scope='hosted_windows_development_install'; recovery_dacl_verified=$true; result='PASS'; clean_image=$false; native_inference=$false; release_qualified=$false }
+          $receipt | ConvertTo-Json | Set-Content "$env:GITHUB_WORKSPACE/logs/install-receipt.json" -Encoding utf8
+
+      - name: Bind new installed package to native acceptance
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'gg171-installed-native'
+          if (Test-Path $work) { throw 'nonfresh native stage' }
+          New-Item -ItemType Directory $work | Out-Null
+          $installed = Join-Path $env:RUNNER_TEMP 'gg-core-isolated-prefix/gg-core/1.0.0-rc.1'
+          $exe = Join-Path $installed 'gg-core-cli.exe'
+          $cliPin = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "GG_WORK=$work" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "GG_INSTALLED=$installed" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "MANIFEST_SHA=$env:GG_MANIFEST_SHA" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "PRODUCER_SHA=$env:SOURCE_SHA" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "GG_CLI_SHA=$cliPin" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Output "A_INTEGRATED_PACKAGE source=$env:SOURCE_SHA manifest=$env:GG_MANIFEST_SHA cli=$cliPin"
+      - name: Acquire exact previously approved ONNX fixture data
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          @'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          work = Path(os.environ["GG_WORK"])
+          root = work / "onnx-inputs"
+          root.mkdir()
+          fixtures = {
+              "embedding": {
+                  "id": "minilm", "repo": "Xenova/all-MiniLM-L6-v2",
+                  "revision": "08a308f628bc9d6774b7922f319eb1b65afa1a82",
+                  "model": ("onnx/model.onnx", 90387606, "759c3cd2b7fe7e93933ad23c4c9181b7396442a2ed746ec7c1d46192c469c46e"),
+                  "tokenizer": ("tokenizer.json", 711661, "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"),
+                  "blob": "c17ed520ed8438736732a54957a69306b8822215",
+              },
+              "classification": {
+                  "id": "distilbert-sst2", "repo": "distilbert/distilbert-base-uncased-finetuned-sst-2-english",
+                  "revision": "4643665f84c6760e3cbf6adaace6c398592270af",
+                  "model": ("onnx/model.onnx", 267955711, "252cf7048af94a1599019fef35961b2bd3d6db13df0b0a4b032b92baeae31939"),
+                  "tokenizer": ("onnx/tokenizer.json", 711396, "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"),
+                  "blob": "688882a79f44442ddc1f60d70334a7ff5df0fb47",
+              },
+          }
+          def sha(path):
+              with path.open("rb") as f:
+                  return hashlib.file_digest(f, "sha256").hexdigest()
+          for task, info in fixtures.items():
+              dest = root / info["id"]
+              dest.mkdir()
+              for kind in ("model", "tokenizer"):
+                  remote, size, digest = info[kind]
+                  target = dest / ("model.onnx" if kind == "model" else "tokenizer.json")
+                  url = "https://huggingface.co/" + info["repo"] + "/resolve/" + info["revision"] + "/" + remote
+                  subprocess.run(["curl.exe","--fail","--silent","--show-error","--location","--proto","=https",
+                                  "--proto-redir","=https","--max-time","300","--max-filesize",str(size),
+                                  url,"-o",str(target)], check=True, timeout=310)
+                  if target.stat().st_size != size or sha(target) != digest:
+                      raise SystemExit("fixture identity mismatch: " + task + "/" + kind)
+                  if kind == "tokenizer":
+                      raw = target.read_bytes()
+                      git_blob = hashlib.sha1(("blob " + str(len(raw)) + "\0").encode() + raw).hexdigest()
+                      if git_blob != info["blob"]:
+                          raise SystemExit("tokenizer git blob mismatch")
+                  print(task + "/" + kind + " verified bytes=" + str(size) + " sha256=" + digest, flush=True)
+          (root / "provenance.json").write_text(json.dumps(fixtures,sort_keys=True),encoding="utf-8")
+          print("APPROVED_ONNX_INPUTS=PASS files=4",flush=True)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'fixture acquisition failed' }
+      - name: Execute typed ONNX functional acceptance on exact newly installed package
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:GG_MANIFEST_FILE = Join-Path $env:GG_INSTALLED 'gg-core-package.json'
+          @'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import shutil
+          import subprocess
+          import sys
+
+          work = Path(os.environ["GG_WORK"])
+          installed = Path(os.environ["GG_INSTALLED"])
+          manifest = Path(os.environ["GG_MANIFEST_FILE"])
+          pin = os.environ["MANIFEST_SHA"]
+          producer = os.environ["PRODUCER_SHA"]
+          cli_pin = os.environ["GG_CLI_SHA"]
+          inputs = work / "onnx-inputs"
+          provenance = json.loads((inputs / "provenance.json").read_text(encoding="utf-8"))
+          root = work / "typed-stage"
+          root.mkdir()
+          sys.path.insert(0,str(Path("scripts/qualification").resolve()))
+          from installed_runtime_pin import verify_runtime
+          from typed_onnx_packaged_acceptance import verified_input_pins
+          def sha(path):
+              with path.open("rb") as f:
+                  return hashlib.file_digest(f,"sha256").hexdigest()
+          for entry in json.loads(manifest.read_bytes())["files"]:
+              name = entry["path"]
+              if name == "gg-core-cli.exe" or name.lower().endswith(".dll"):
+                  if Path(name).name != name:
+                      raise SystemExit("nested runtime entry")
+                  shutil.copyfile(installed / name, root / name)
+          binary = root / "gg-core-cli.exe"
+          expected = verify_runtime(binary,manifest,pin,producer)
+          if sha(binary) != cli_pin:
+              raise SystemExit("CLI mismatch")
+          spec = {"source_commit":producer,"binary":binary.name,"binary_sha256":cli_pin}
+          pinned = {}
+          for task, info in provenance.items():
+              model_id = info["id"]
+              dest = root / "models" / model_id
+              dest.mkdir(parents=True)
+              model, tokenizer = dest / "model.onnx", dest / "tokenizer.json"
+              for kind, target in (("model",model),("tokenizer",tokenizer)):
+                  shutil.copyfile(inputs / model_id / target.name,target)
+                  _, size, digest = info[kind]
+                  if target.stat().st_size != size or sha(target) != digest:
+                      raise SystemExit("staged fixture mismatch")
+                  pinned[target] = digest
+              model_manifest = dest / "model.onnx.manifest.json"
+              doc = {"model_id":model_id,"name":info["repo"],"version":"1.0.0",
+                     "architecture":"onnx","license":"Apache-2.0",
+                     "capabilities":["embedding" if task=="embedding" else "text_classification"],
+                     "sha256":info["model"][2],"size_bytes":info["model"][1]}
+              if task=="classification":
+                  doc["labels"]=["NEGATIVE","POSITIVE"]
+              model_manifest.write_bytes((json.dumps(doc,sort_keys=True)+"\n").encode())
+              pinned[model_manifest]=sha(model_manifest)
+              spec[task]={"id":model_id,"revision":info["revision"],"license":"Apache-2.0"}
+              for kind,target in (("model",model),("tokenizer",tokenizer),("manifest",model_manifest)):
+                  spec[task][kind]=target.relative_to(root).as_posix()
+                  spec[task][kind+"_sha256"]=pinned[target]
+              print(task+" generated_manifest_sha256="+pinned[model_manifest],flush=True)
+          spec_path = root / "spec.json"
+          spec_path.write_bytes((json.dumps(spec,sort_keys=True)+"\n").encode())
+          receipt = work / "typed-receipt.json"
+          env = {k:v for k,v in os.environ.items()
+                 if not k.upper().startswith(("GG_CORE_","ACTIONS_","GITHUB_","GH_"))
+                 and k.upper()!="CORE_AUTH_TOKEN"}
+          result = subprocess.run([sys.executable,str(Path("scripts/qualification/typed_onnx_packaged_acceptance.py").resolve()),
+                                   "--stage",str(root),"--spec",str(spec_path),"--receipt",str(receipt),
+                                   "--installed-manifest",str(manifest),"--installed-manifest-sha256",pin,
+                                   "--stress","--require-approved-fixtures","--daemon-log",str(work / "daemon.log")],
+                                  env=env,timeout=1800,capture_output=True,check=False)
+          if not receipt.is_file():
+              raise SystemExit("typed gate produced no receipt")
+          raw = receipt.read_bytes()
+          data = json.loads(raw)
+          shutil.copyfile(receipt,Path(os.environ["GITHUB_WORKSPACE"]) / "logs" / "typed-receipt.json")
+          print("typed receipt_sha256="+hashlib.sha256(raw).hexdigest(),flush=True)
+          print(json.dumps(data,sort_keys=True),flush=True)
+          checks={"typed_embedding","similarity_order","typed_classification","wrong_task","wrong_auth","missing_auth"}
+          if (result.returncode!=0 or data.get("status")!="PASS"
+              or data.get("runtime_custody")!={"custody":"pinned-installed-package",**expected}
+              or data.get("source_commit")!=producer or data.get("binary_sha256")!=cli_pin
+              or data.get("platform")!="Windows"
+              or data.get("model_sha256")!={t:spec[t]["model_sha256"] for t in provenance}
+              or data.get("scope")!="hosted_or_local_packaged_typed_onnx_bounded_stress"
+              or data.get("fixture_profile")!="historical-approved-baseline"
+              or data.get("post_run_custody")!="PASS"
+              or data.get("inputs")!=verified_input_pins(spec,spec_path.read_bytes())
+              or set(data.get("checks",{}))!=checks | {"stress"}
+              or any(data["checks"][k]!="pass" for k in checks)):
+              raise SystemExit("typed acceptance failed")
+          if any(sha(p)!=h for p,h in pinned.items()) or verify_runtime(binary,manifest,pin,producer)!=expected:
+              raise SystemExit("post-use fixture/runtime mutation")
+          stress = data["checks"]["stress"]
+          for key, value in {"concurrent_mixed":24,"workers":2,"batch_items":32,"specific_refusals":5,
+                             "daemon_side_batch_refusal":1,"recovery":2,"status_contract":2,"daemon_alive":True}.items():
+              if stress.get(key) != value or type(stress[key]) is not type(value):
+                  raise SystemExit("missing stress evidence: " + key)
+          direct = stress["daemon_contract"]
+          for key in ("negotiated_typed_feature","batch_singleton_order_parity","normalized_embeddings",
+                      "semantic_classification_both_labels","same_session_recovery","unknown_cancel_noop",
+                      "post_stop_recovery"):
+              if direct.get(key) is not True:
+                  raise SystemExit("missing direct daemon evidence: " + key)
+          if direct.get("scope")!="direct-daemon-typed-v1" or direct.get("anonymous_refusals")!=3:
+              raise SystemExit("wrong direct-daemon contract")
+          typed_refusals = ["empty-text","ascii-over-limit","utf8-over-limit","empty-batch",
+                            "empty-batch-item","oversized-batch","zero-timeout","out-of-range-timeout",
+                            "wrong-classifier-task","wrong-embedder-task","missing-model",
+                            "classification-batch","injection-single","injection-batch-item"]
+          decoder_refusals = ["ambiguous-input","null-input","missing-input-shape","unknown-task",
+                              "unknown-field","negative-timeout"]
+          if direct.get("typed_refusals") != typed_refusals or direct.get("decoder_refusals") != decoder_refusals:
+              raise SystemExit("missing typed/decoder refusal roster")
+          latencies = stress.get("mixed_elapsed_ms")
+          import math
+          if (not isinstance(latencies,list) or len(latencies)!=24
+              or any(type(v) not in (float,int) or not math.isfinite(v) or v<0 for v in latencies)):
+              raise SystemExit("missing latency observations")
+          for key in ("active_cancel","deadline","active_cross_connection_cancel_isolation"):
+              verdict = direct.get(key)
+              evidence_key = "typed_" + key if key != "active_cross_connection_cancel_isolation" else key
+              if verdict not in ("OBSERVED","NOT_OBSERVED") or (verdict == "NOT_OBSERVED" and evidence_key not in data["not_proven"]):
+                  raise SystemExit("missing or overstated bounded verdict: " + key)
+          print("TYPED_ONNX_INSTALLED_BOUNDED=PASS checks=6 stress=1",flush=True)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'typed ONNX acceptance failed' }
+          Import-Module ./scripts/packaging/lib/GgCorePackaging.psm1 -Force
+          Test-GgPackage -Directory $env:GG_INSTALLED -ManifestSha256 $env:MANIFEST_SHA | Out-Null
+          if ((Get-FileHash $env:GG_ARCHIVE -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:GG_ARCHIVE_SHA) { throw 'archive changed after inference' }
+          if ((git rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'source moved' }
+          Write-Output 'PASS scoped hosted Windows real typed ONNX functional and bounded stress gate'
+          Write-Output 'NOT PROVEN: signed clean offline host, unobserved race cases, long-run stress, resource reclamation, load/unload or cross-backend switching, full SDK conformance, independent acceptance, release'
+      - name: Retain sanitized receipts only (not model weights or daemon log)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: qual171-windows-installed-receipts-${{ github.run_id }}
+          path: |
+            logs/environment.log
+            logs/package-identity.log
+            logs/built-version.json
+            logs/installed-version.json
+            logs/install-receipt.json
+            logs/pe-stage.json
+            logs/pe-installed.json
+            logs/typed-receipt.json
+          if-no-files-found: error
+          retention-days: 7
