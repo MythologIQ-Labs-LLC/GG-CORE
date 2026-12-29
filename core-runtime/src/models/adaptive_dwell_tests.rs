@@ -36,9 +36,8 @@ async fn dwell_starts_at_first_resident_not_controller_start() {
     )
     .await;
     assert_eq!(rig.lc.get_handle("low").await, Some(low));
-    let high = switched(
-        adaptive_step(&rig.ctx, &mut state, 0, observed + Duration::from_secs(1)).await,
-    );
+    let high =
+        switched(adaptive_step(&rig.ctx, &mut state, 0, observed + Duration::from_secs(1)).await);
     rig.fake.release(HIGH);
     assert_eq!(rig.lc.get_handle("high").await.map(|h| h.id()), Some(high));
 }
@@ -87,9 +86,7 @@ async fn replacement_handle_restarts_dwell_with_or_without_observation_gap() {
         )
         .await;
         assert_eq!(rig.lc.get_handle("low").await, Some(replacement));
-        switched(
-            adaptive_step(&rig.ctx, &mut state, 0, observed + Duration::from_secs(1)).await,
-        );
+        switched(adaptive_step(&rig.ctx, &mut state, 0, observed + Duration::from_secs(1)).await);
         rig.fake.release(HIGH);
     }
 }
@@ -103,9 +100,8 @@ async fn switch_duration_is_not_counted_as_dwell_on_new_tier() {
     let start = Instant::now();
     let mut state = ExecutorState::new(start);
     held_at(&rig, &mut state, 0, start, Hold::Dwell).await;
-    let high = switched(
-        adaptive_step(&rig.ctx, &mut state, 0, start + Duration::from_secs(1)).await,
-    );
+    let high =
+        switched(adaptive_step(&rig.ctx, &mut state, 0, start + Duration::from_secs(1)).await);
     rig.fake.release(HIGH);
 
     // The next observation is delayed beyond the former attempt-based dwell
@@ -136,9 +132,8 @@ async fn new_resident_dwell_keeps_attempt_cooldown_and_window_budget() {
     let start = Instant::now();
     let mut state = ExecutorState::new(start);
     held_at(&rig, &mut state, 0, start, Hold::Dwell).await;
-    let high = switched(
-        adaptive_step(&rig.ctx, &mut state, 0, start + Duration::from_secs(1)).await,
-    );
+    let high =
+        switched(adaptive_step(&rig.ctx, &mut state, 0, start + Duration::from_secs(1)).await);
     rig.fake.release(HIGH);
     held_at(
         &rig,
@@ -216,7 +211,9 @@ async fn rollback_does_not_inherit_elapsed_time_from_failed_attempt() {
     held_at(&rig, &mut state, 0, start, Hold::Dwell).await;
     let outcome = adaptive_step(&rig.ctx, &mut state, 0, start + Duration::from_secs(1)).await;
     let StepOutcome::Attempted {
-        outcome: SwitchOutcome::RolledBack { restored_handle, .. },
+        outcome: SwitchOutcome::RolledBack {
+            restored_handle, ..
+        },
         ..
     } = outcome
     else {
