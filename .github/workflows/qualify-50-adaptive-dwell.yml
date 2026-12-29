@@ -1,0 +1,86 @@
+name: "Isolated #50 adaptive target custody and resident dwell qualification"
+
+# HOLD branch is not a trigger. Only an owner-authorized single push to
+# the dedicated run branch can schedule this model-free qualification.
+on:
+  push:
+    branches: [research/50-native-dwell-qualification-run]
+    paths:
+      - '.github/workflows/qualify-50-adaptive-dwell.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  model-free:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SOURCE: 19ed44748dce84a275a6dc3403e9dbf7b397d87f
+      CARGO_TERM_COLOR: never
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      CARGO_INCREMENTAL: "0"
+    defaults:
+      run:
+        shell: bash
+        working-directory: core-runtime
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          lfs: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.97.0"
+          components: rustfmt, clippy
+      - name: Confirm exact harness and detach exact runtime source
+        id: provenance
+        working-directory: .
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/research/50-native-dwell-qualification-run
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$SOURCE"
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = .github/workflows/qualify-50-adaptive-dwell.yml
+          test -z "$(git status --porcelain)"
+          git checkout --detach "$SOURCE"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test -z "$(git status --porcelain)"
+          printf 'Harness=%s\nSource=%s\n' "$GITHUB_SHA" "$SOURCE"
+          rustc --version
+          cargo --version
+      - name: Runtime adaptive transition tests (no model/backend features)
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib models::transition::adaptive 2>&1 | tee "$RUNNER_TEMP/50-transition.log"
+          grep -F 'test result: ok. 45 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/50-transition.log"
+          for name in \
+            dwell_starts_at_first_resident_not_controller_start \
+            replacement_handle_restarts_dwell_with_or_without_observation_gap \
+            switch_duration_is_not_counted_as_dwell_on_new_tier \
+            new_resident_dwell_keeps_attempt_cooldown_and_window_budget \
+            ambiguous_resident_gap_restarts_dwell_even_for_same_handle \
+            rollback_does_not_inherit_elapsed_time_from_failed_attempt; do
+            grep -Fx "test models::transition::adaptive_tests::dwell_tests::$name ... ok" "$RUNNER_TEMP/50-transition.log"
+          done
+      - name: Independent runtime adaptive tests (no model/backend features)
+        if: always() && steps.provenance.conclusion == 'success'
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib models::adaptive 2>&1 | tee "$RUNNER_TEMP/50-adaptive.log"
+          grep -F 'test result: ok. 72 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/50-adaptive.log"
+      - name: Formatting check
+        if: always() && steps.provenance.conclusion == 'success'
+        run: cargo fmt --all -- --check
+      - name: Locked default-feature native lint
+        if: always() && steps.provenance.conclusion == 'success'
+        run: |
+          set -euo pipefail
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Verify dependency and source custody after the gates
+        if: always() && steps.provenance.conclusion == 'success'
+        run: |
+          set -euo pipefail
+          git diff --exit-code HEAD -- Cargo.toml Cargo.lock
+          test "$(git rev-parse HEAD)" = "$SOURCE"
