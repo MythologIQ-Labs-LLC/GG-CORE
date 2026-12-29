@@ -203,10 +203,14 @@ def main(argv=None):
     parser.add_argument("--manifest", type=Path, default=Path(__file__).with_name("conformance_inventory.json"))
     parser.add_argument("--platform-matrix", action="store_true",
                         help="expand generic cases by OS and require installed Rust and IPC cases")
+    parser.add_argument("--v1-windows-scope", action="store_true",
+                        help="explicit Windows-only v1 scope (2026-12-23 owner decision); retain full matrix")
     parser.add_argument("--evidence", type=Path, help="JSON list of caller-provided evidence assertions")
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--fail-on-incomplete", action="store_true")
     args = parser.parse_args(argv)
+    if args.v1_windows_scope and not args.platform_matrix:
+        parser.error("--v1-windows-scope requires --platform-matrix")
     try:
         manifest = read_json(args.manifest)
         if args.platform_matrix:
@@ -215,8 +219,22 @@ def main(argv=None):
         output = report(manifest, evidence, args.source_sha)
     except (ValueError, OSError, RecursionError) as exc:
         parser.error(str(exc))
+    required = output["cases"]
+    if args.v1_windows_scope:
+        required = [row for row in output["cases"] if row["platform"] == "windows"]
+        deferred = [row for row in output["cases"] if row["platform"] != "windows"]
+        for row in required:
+            row["v1_scope"] = "REQUIRED"
+        for row in deferred:
+            row["v1_scope"] = "DEFERRED_PLATFORM"
+        output["v1_scope"] = {
+            "required_platform": "windows",
+            "policy_ref": "docs/release/V1_MILESTONE_GATES.md#linux-and-kubernetes-owner-decision-2026-12-23",
+            "required_counts": {k: sum(row["status"] == k for row in required) for k in output["counts"]},
+            "deferred_counts": {k: sum(row["status"] == k for row in deferred) for k in output["counts"]},
+        }
     print(json.dumps(output, indent=2, sort_keys=True, allow_nan=False))
-    if args.fail_on_incomplete and output["counts"]["RECORDED_PASS"] != len(output["cases"]):
+    if args.fail_on_incomplete and not all(row["status"] == "RECORDED_PASS" for row in required):
         return 1
     return 0
 
