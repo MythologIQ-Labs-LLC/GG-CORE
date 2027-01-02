@@ -10,11 +10,11 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import stat
 import sys
 
 import panel as fixture
 import paired_report as report
+import evidence_io
 
 SHA = re.compile(r"[0-9a-f]{64}\Z")
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
@@ -71,9 +71,7 @@ def exact_json(raw):
 
 def pinned(path, expected):
     require(digest(expected), "invalid SHA-256 pin")
-    require(not path.is_symlink() and stat.S_ISREG(path.stat().st_mode), "not regular evidence file")
-    with path.open("rb") as stream:
-        raw = stream.read(MAX_BYTES + 1)
+    raw = evidence_io.read_file(path, MAX_BYTES)
     require(len(raw) <= MAX_BYTES and hash_bytes(raw) == expected, "evidence size/digest mismatch")
     return raw
 

@@ -111,3 +111,13 @@ python3 -B -I -m unittest discover -s research/321 -p 'test_*.py'
 
 Use isolated research only; do not add this to the product CI or integration
 branch as a product release gate.
+
+**Input file boundary update (2027-01-02):** pinned panel/profile/plan/capture
+and collector settings reads now use the shared bounded evidence reader.
+Use ordinary single-link local files and ordinary parent directories, with
+no parent traversal, symlink/reparse/UNC/device paths or unavailable file IDs.
+The POSIX descriptor-relative path anchors directory traversal; on Windows
+the fallback performs before/open/after metadata and component checks and
+still requires operator-owned ACLs. See the evidence custody hardening
+section in [COLLECTOR.md](COLLECTOR.md). No native or independent acceptance
+is implied by these checks.

@@ -189,3 +189,58 @@ or execute a model. They cover pinned preflight, roster drift,
 auth refusal, malformed and mismatched frames, output cap, credential echo,
 missing usage, token mismatch, cancellation, disconnect/deadline, capture
 custody, and no retry. This is research tooling only; no source promotion.
+
+## Evidence file custody hardening — 2027-01-02
+
+This isolated research successor does not change IPC, collection scheduling,
+model execution, report schemas, receipt-index hashes, acceptance or release
+gates. Exact parent `11eed6aad03e698ed039f2e3af47b4f8f206978e`. Both the
+previous pinned-input reader and per-file collection reader accepted a
+synthetic external hard link with exactly the pinned bytes. This was
+reproduced without any private data or host daemon.
+
+The shared `evidence_io.py` reader now:
+
+- Rejects symlinks/reparse points (including parent components), multi-linked
+  regular files, unavailable file identities, unsafe basenames, parent
+  traversal, device/stream aliases and non-local Windows path namespaces.
+  Use ordinary local drive paths on Windows, not UNC or extended-device
+  paths; evidence files need one link and observable file IDs.
+- On platforms with the requisite POSIX primitives, opens directory
+  components with no-follow flags, holds one directory descriptor for the
+  entire seal or verifier snapshot, scans and opens children relative to
+  that descriptor, and uses nonblocking/no-follow file opens. A raced FIFO,
+  symlink, hard link or replaced directory must not yield payload bytes.
+- Checks ordinary type, identity, link count, size, modification and change
+  metadata before/open/after each bounded read; checks original raw pins as
+  before. At seal/snapshot completion, rechecks the roster and every read
+  file's observed metadata so an earlier-read entry replaced under the same
+  name cannot silently pass at the final check. No automatic retry.
+- On hosts without descriptor-relative scanning/open (including Windows),
+  checks every path component and its identity around path-based opens,
+  with regular-file checks before reading. This fallback is **NOT a
+  race-free containment primitive**; the existing operator-owned,
+  access-controlled local evidence directory/parent requirement remains.
+  Windows actual filesystem and named-pipe qualification are NOT_RUN.
+  Unavailable file identity fails closed; some filesystems may be unsupported.
+
+The verification is a bounded in-memory snapshot of the bytes read from the
+authorized file set; it is not an atomic filesystem snapshot, post-verification
+immutability, proof against a privileged hostile host, evidence attestation,
+or an authorization to read arbitrary paths. The collector's existing
+exclusive path-based writer is unchanged and still depends on controlled
+parent ownership/ACLs. Independent external SHA-256 pins remain mandatory.
+
+Model-free cloud Linux verification, Python 3.12.16:
+84 discovered, 82 passed, 2 platform skips (executor-denied addressable
+AF_UNIX socket and native Windows named-pipe round-trip). 15 new adversarial
+tests with actual ordinary files, hard links, symlinks, a raced FIFO, an
+in-place change, parent/path replacement before or during open, a same-bytes
+replacement after an earlier snapshot read, late link creation, roster drift,
+and portable fallback plus simulated reparse/unknown-identity checks.
+Seven isolated guard-removal mutations were rejected (allow hard links,
+remove nonblocking open, remove no-follow, ignore read metadata drift,
+ignore replaced directory, skip final file readback, skip final seal roster).
+Python compileall passed. Existing synthetic complete/stopped V1 collections
+and unchanged receipt schemas pass; no model, daemon, Windows native test,
+new hosted qualification or external comparator run.

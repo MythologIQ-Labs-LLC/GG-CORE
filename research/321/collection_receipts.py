@@ -6,13 +6,12 @@ the planned cache labels, claimed host/model identity, and synthetic results
 remain unqualified. No IPC connections, subprocesses, or model execution.
 """
 import argparse
-import os
 from pathlib import Path
 import re
-import stat
 import sys
 
 import paired_custody as c
+from evidence_io import DirectoryReader
 
 INDEX = "receipt-index.json"
 ROOT = {"collection.json", "captures.json", "report.json", "result.json"}
@@ -24,43 +23,17 @@ CACHE = "PLANNED_LABELS_ONLY_NOT_OBSERVED"
 TRANSPORTS = ("AF_UNIX", "WINDOWS_NAMED_PIPE_BROKER")
 
 
-def ordinary(info, directory=False):
-    mode_ok = stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)
-    # Refuse Windows junctions and other reparse points as well as POSIX links.
-    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
-    return mode_ok and not getattr(info, "st_file_attributes", 0) & reparse
-
-
-def inventory(root):
-    c.require(ordinary(root.lstat(), directory=True), "not an ordinary evidence directory")
-    names = set()
-    with os.scandir(root) as entries:
-        for entry in entries:
-            name = entry.name
-            c.require(len(names) <= MAX_FILES and (name == INDEX or name in ROOT or CELL.fullmatch(name)),
-                      "unexpected or excessive evidence entries")
-            c.require(ordinary(entry.stat(follow_symlinks=False)), "not an ordinary evidence file")
-            names.add(name)
+def inventory(reader):
+    names = reader.inventory(lambda name: name == INDEX or name in ROOT or CELL.fullmatch(name),
+                             MAX_FILES+1)
     c.require(ROOT <= names, "missing root evidence files")
     return names
 
 
 def read_file(root, name, limit):
-    path = root / name
-    before = path.lstat()
-    c.require(ordinary(before) and before.st_size <= limit, "invalid evidence file type or size")
-    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    # NONBLOCK prevents a raced replacement with a FIFO causing an open stall.
-    flags |= getattr(os, "O_NONBLOCK", 0)
-    with os.fdopen(os.open(path, flags), "rb") as f:
-        opened = os.fstat(f.fileno())
-        c.require(ordinary(opened) and os.path.samestat(before, opened), "evidence file identity changed")
-        raw = f.read(limit+1)
-        after = os.fstat(f.fileno())
-        c.require(len(raw) <= limit and len(raw) == opened.st_size == after.st_size
-                  and opened.st_mtime_ns == after.st_mtime_ns, "evidence file changed during read")
-    c.require(os.path.samestat(after, path.lstat()), "evidence file replaced during read")
-    return raw
+    # Kept as the narrow public helper for the collector's final index read.
+    with DirectoryReader(root) as reader:
+        return reader.read(name, limit)
 
 
 def file_limit(name):
@@ -69,16 +42,19 @@ def file_limit(name):
 
 def seal(root, written):
     """Generate the index contents from digests recorded at actual writes."""
-    names = inventory(root)
-    c.require(INDEX not in names and names == set(written), "unsealed file roster mismatch")
-    records, total = {}, 0
-    for name in sorted(names):
-        raw = read_file(root, name, min(file_limit(name), MAX_TOTAL-total))
-        total += len(raw)
-        sha = c.hash_bytes(raw)
-        c.require(sha == written[name], "file changed before sealing")
-        records[name] = {"bytes": len(raw), "sha256": sha}
-    return {"schema": "gg-core-321-receipt-index-v1", "files": records}
+    with DirectoryReader(root) as reader:
+        names = inventory(reader)
+        c.require(INDEX not in names and names == set(written), "unsealed file roster mismatch")
+        records, total = {}, 0
+        for name in sorted(names):
+            raw = reader.read(name, min(file_limit(name), MAX_TOTAL-total))
+            total += len(raw)
+            sha = c.hash_bytes(raw)
+            c.require(sha == written[name], "file changed before sealing")
+            records[name] = {"bytes": len(raw), "sha256": sha}
+        c.require(inventory(reader) == names, "evidence roster changed during sealing")
+        reader.verify_readback()
+        return {"schema": "gg-core-321-receipt-index-v1", "files": records}
 
 
 def strict(raw):
@@ -89,28 +65,30 @@ def strict(raw):
 
 def snapshot(root, index_sha):
     c.require(c.digest(index_sha), "independent receipt index pin required")
-    names = inventory(root)
-    c.require(INDEX in names, "unsealed collection")
-    raw = read_file(root, INDEX, MAX_CELL_FILE*2)
-    c.require(c.hash_bytes(raw) == index_sha, "receipt index digest mismatch")
-    index = strict(raw)
-    c.require(isinstance(index, dict) and set(index) == {"schema", "files"}
-              and index["schema"] == "gg-core-321-receipt-index-v1"
-              and isinstance(index["files"], dict) and set(index["files"]) == names-{INDEX},
-              "receipt index roster mismatch")
-    files, total = {}, 0
-    for name, record in index["files"].items():
-        c.require(isinstance(record, dict) and set(record) == {"bytes", "sha256"}
-                  and c.integer(record["bytes"], 1, file_limit(name))
-                  and c.digest(record["sha256"]), "invalid receipt file record")
-        total += record["bytes"]
-        c.require(total <= MAX_TOTAL, "evidence bundle exceeds byte limit")
-        file_bytes = read_file(root, name, record["bytes"])
-        c.require(len(file_bytes) == record["bytes"] and c.hash_bytes(file_bytes) == record["sha256"],
-                  "receipt file digest mismatch")
-        files[name] = file_bytes
-    c.require(inventory(root) == names, "evidence roster changed during verification")
-    return files
+    with DirectoryReader(root) as reader:
+        names = inventory(reader)
+        c.require(INDEX in names, "unsealed collection")
+        raw = reader.read(INDEX, MAX_CELL_FILE*2)
+        c.require(c.hash_bytes(raw) == index_sha, "receipt index digest mismatch")
+        index = strict(raw)
+        c.require(isinstance(index, dict) and set(index) == {"schema", "files"}
+                  and index["schema"] == "gg-core-321-receipt-index-v1"
+                  and isinstance(index["files"], dict) and set(index["files"]) == names-{INDEX},
+                  "receipt index roster mismatch")
+        files, total = {}, 0
+        for name, record in index["files"].items():
+            c.require(isinstance(record, dict) and set(record) == {"bytes", "sha256"}
+                      and c.integer(record["bytes"], 1, file_limit(name))
+                      and c.digest(record["sha256"]), "invalid receipt file record")
+            total += record["bytes"]
+            c.require(total <= MAX_TOTAL, "evidence bundle exceeds byte limit")
+            file_bytes = reader.read(name, record["bytes"])
+            c.require(len(file_bytes) == record["bytes"] and c.hash_bytes(file_bytes) == record["sha256"],
+                      "receipt file digest mismatch")
+            files[name] = file_bytes
+        c.require(inventory(reader) == names, "evidence roster changed during verification")
+        reader.verify_readback()
+        return files
 
 
 def manifest(plan_sha, profile_sha, spec_sha, transport):
