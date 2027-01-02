@@ -167,7 +167,8 @@ class CleanJsonl(unittest.TestCase):
         self.assertIn("$line = ConvertTo-JsonLine $h; Add-JsonLine $jsonl $line.json", HARNESS)
         self.assertLess(HARNESS.index("$ompEnv = @(Get-OmpEnvironment)"),
                         HARNESS.index("$proc = Start-Process -FilePath"))
-        self.assertIn("ompEnvironment = $ompEnv; ompPolicyLine = (Get-OmpPolicyLine", HARNESS)
+        self.assertIn('$ompPolicy = Get-OmpPolicyLine "$Out\\$tag.err"', HARNESS)
+        self.assertIn("ompEnvironment = $ompEnv; ompPolicyLine = $ompPolicy", HARNESS)
         self.assertIn("kind = 'invocation'", HARNESS)
 
     def test_powershell_helpers(self):

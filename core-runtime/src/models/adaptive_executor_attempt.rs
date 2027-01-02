@@ -63,9 +63,14 @@ async fn attempt(
             }
         },
     };
+    // The proposal's evidence was keyed to the boot-verified target set.
+    // Carry that same set into the coordinator, never load a bare digest.
+    let Some(preparer) = super::target_custody::for_target(ctx, to_tier) else {
+        return StepOutcome::Held(Hold::MissingEvidence);
+    };
     state.control.record_attempt(now);
     let to_id = &policy.tiers[to_tier].id;
-    let outcome = execute(ctx, request, id, to_id, guard).await;
+    let outcome = execute(ctx, request, preparer, id, to_id, guard).await;
     let step = (from, to_tier, trigger);
     state.memory.after_attempt(policy, step, &outcome, now);
     StepOutcome::Attempted {

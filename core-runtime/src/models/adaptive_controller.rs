@@ -30,6 +30,7 @@ const MAX_REMEMBERED_ATTEMPTS: usize = 256;
 #[derive(Debug, Clone)]
 pub(crate) struct AdaptiveState {
     entered: Instant,
+    observed_resident: Option<ModelHandle>,
     attempts: VecDeque<Instant>,
     deferred: Option<(ModelHandle, Instant)>,
 }
@@ -38,8 +39,22 @@ impl AdaptiveState {
     pub(crate) fn new(now: Instant) -> Self {
         Self {
             entered: now,
+            observed_resident: None,
             attempts: VecDeque::new(),
             deferred: None,
+        }
+    }
+
+    /// Dwell is a lower bound on time spent with an observed instance. A late
+    /// first load, manual reload, or completed cold switch must not inherit time
+    /// before the newly observed handle was serving. An observation gap also
+    /// invalidates the previous residence; attempt history is kept separately.
+    pub(crate) fn observe_resident(&mut self, handle: Option<ModelHandle>, at: Instant) {
+        if self.observed_resident != handle {
+            self.observed_resident = handle;
+            if handle.is_some() {
+                self.entered = at;
+            }
         }
     }
 

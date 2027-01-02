@@ -52,6 +52,8 @@ impl TokenStream {
             sender,
             bound,
             failure: AtomicU8::new(NO_FAILURE),
+            #[cfg(feature = "gguf")]
+            trace_id: None,
         };
         (sender, Self { receiver })
     }
@@ -90,11 +92,27 @@ pub struct TokenStreamSender {
     sender: mpsc::Sender<StreamItem>,
     bound: StreamBound,
     failure: AtomicU8,
+    #[cfg(feature = "gguf")]
+    trace_id: Option<u64>,
 }
 
 const NO_FAILURE: u8 = 0;
 
 impl TokenStreamSender {
+    /// Attach an authenticated IPC request ID only for the opt-in trace.
+    #[cfg(feature = "gguf")]
+    pub(crate) fn with_performance_trace(mut self, request_id: u64) -> Self {
+        if crate::telemetry::stop_trace::performance_active() {
+            self.trace_id = Some(request_id);
+        }
+        self
+    }
+
+    #[cfg(feature = "gguf")]
+    pub(crate) fn performance_trace_id(&self) -> Option<u64> {
+        self.trace_id
+    }
+
     /// Send a generated token.
     pub async fn token(&self, token: u32) -> Result<(), StreamSendError> {
         self.send(StreamItem::Token(token)).await

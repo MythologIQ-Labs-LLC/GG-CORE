@@ -7,6 +7,8 @@ pub mod buckets;
 pub mod load_phase;
 mod logging;
 mod metrics;
+#[cfg(feature = "gguf")]
+pub(crate) mod native_request_trace;
 pub mod omp_policy;
 pub mod prometheus;
 pub mod security_log;

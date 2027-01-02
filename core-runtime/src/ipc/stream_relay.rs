@@ -49,6 +49,8 @@ impl IpcHandler {
         let timeout = Duration::from_millis(config.timeout_ms);
         let bound = StreamBound::for_request(self.config.stream_stall, timeout);
         let (token_sender, mut stream) = TokenStream::new(STREAM_CAPACITY, bound);
+        #[cfg(feature = "gguf")]
+        let token_sender = token_sender.with_performance_trace(request_id.0);
         let scope = Some(crate::ipc::reuse_scope::session_scope(session));
         self.queue
             .enqueue_streaming_scoped(

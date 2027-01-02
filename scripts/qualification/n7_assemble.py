@@ -26,6 +26,8 @@ import json
 import pathlib
 import sys
 
+# -I excludes the script directory; resolve only our checked-out sibling modules.
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import host_load_sampler as load
 import n7_stop_stage_report as gate
 
@@ -55,7 +57,7 @@ def read_clean_jsonl(path):
         raise gate.BadInput(f"{path.name}: byte-order mark, CR, escape byte or missing final LF")
     try:
         lines = data.decode("utf-8").split("\n")[:-1]
-        rows = [json.loads(line) for line in lines]
+        rows = [gate.strict_json(line) for line in lines]
     except ValueError as exc:
         raise gate.BadInput(f"{path.name}: not UTF-8 JSONL ({exc})") from exc
     for row in rows:
@@ -118,8 +120,9 @@ def host_load_pct(row, exclude):
     if exclude is None:
         return None, ["no host-load definition supplied (--exclude)"]
     sample = row.get("hostLoadSample")
-    if not isinstance(sample, dict) or sample.get("valid") is not True:
-        return None, ["no valid raw host-load sample"]
+    if (not isinstance(sample, dict) or sample.get("valid") is not True
+            or sample.get("sampler") != "system-times-v1"):
+        return None, ["no valid system-times-v1 raw host-load sample"]
     roles = [f"daemon:{row['tag']}" if role == "daemon" else role for role in exclude]
     required = [role for role in roles if role.startswith("daemon:")]
     result = load.external_load(sample.get("begin"), sample.get("end"), roles, required)
@@ -168,9 +171,11 @@ def build_cells(runs, exclude):
 
 def _write(path, text):
     path = pathlib.Path(path)
-    if path.exists():
-        raise gate.BadInput(f"refusing existing output: {path}")
-    path.write_bytes(text.encode("utf-8"))
+    try:
+        with path.open("xb") as stream:
+            stream.write(text.encode("utf-8"))
+    except OSError as exc:
+        raise gate.BadInput("refusing unavailable or existing output") from exc
 
 
 def _labelled(arg):

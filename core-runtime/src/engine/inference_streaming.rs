@@ -63,6 +63,8 @@ impl InferenceEngine {
         // Emit exactly one terminal frame for every outcome — including the
         // lookup/downcast failures below — so a client can always distinguish a
         // completed stream from an errored one (B-24a).
+        let trace =
+            crate::telemetry::native_request_trace::Scope::enter(sender.performance_trace_id());
         let result = self.stream_tokens(model_id, prompt, config, &sender, run);
         // A cooperative cancellation/timeout must never be reported as a
         // successful complete generation, even if the backend returned Ok.
@@ -70,6 +72,9 @@ impl InferenceEngine {
             stop_or_send_failure(&sender, should_stop)?;
             Ok(usage)
         });
+        if let Some(trace) = trace {
+            trace.finish(result.as_ref().ok());
+        }
         let terminal = match &result {
             Ok(usage) => StreamTerminal::Complete(usage.clone()),
             Err(e) => StreamTerminal::Error(e.to_string()),

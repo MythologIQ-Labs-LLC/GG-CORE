@@ -21,7 +21,9 @@ param(
     [switch]$CollectStopCpuObserver, # optional #184 R3 separately timed observer (cancellation only)
     [string]$HostLoadFile = '',              # optional host-side load log; its last line is recorded per throughput row
     [switch]$CollectHostLoad,   # #184: bracket each row with raw external-load snapshots (host_load_sampler.py)
-    [int]$RepOffset = 0         # #184: first repetition index of this invocation, so invocations can be combined
+    [int]$RepOffset = 0,        # #184: first repetition index of this invocation, so invocations can be combined
+    [switch]$V1Campaign,         # explicit OD-14/OD-17 campaign; legacy diagnostics unchanged
+    [switch]$ConfirmIdlePhysicalHost # operator attests no build/download/VM/game or competing work
 )
 $ErrorActionPreference = 'Stop'
 # PowerShell -File accepts a comma-separated array as a single argument.
@@ -48,6 +50,16 @@ if ($Reps -lt 1 -or $Threads.Count -eq 0 -or $Contexts.Count -eq 0) {
 }
 if ($Daemons.Count -eq 0) { throw 'No packaged daemons specified' }
 if ($RepOffset -lt 0 -or $RepOffset -gt 1000000) { throw 'RepOffset must be between 0 and 1000000' }
+if ($V1Campaign) {
+    if ($AllowUnpinnedHistorical -or -not $CollectHostLoad -or -not $CollectStopCpuObserver -or -not $ConfirmIdlePhysicalHost) {
+        throw 'V1Campaign requires pinned install, raw host load, stop observer and explicit idle physical-host confirmation'
+    }
+    if ($env:OMP_WAIT_POLICY -cne 'PASSIVE') { throw 'V1Campaign requires inherited OMP_WAIT_POLICY=PASSIVE before launch' }
+    if (@($Contexts | Where-Object { $_ -notin @(8192,16384) }).Count -or @($Threads | Where-Object { $_ -notin @(0,1,2) }).Count -or
+        @($Contexts | Select-Object -Unique).Count -ne $Contexts.Count -or @($Threads | Select-Object -Unique).Count -ne $Threads.Count) {
+        throw 'V1Campaign requires distinct supported contexts and thread settings'
+    }
+}
 if ($AllowUnpinnedHistorical) {
     if ($ManifestSha256) { throw 'Historical mode cannot be combined with an installed manifest pin' }
 } else {
@@ -107,7 +119,14 @@ function Rec($h) {
     Note ('RESULT ' + $line.json)
 }
 $script:invocationId = [guid]::NewGuid().ToString('N')
-Rec @{ kind = 'invocation'; invocationId = $script:invocationId; repOffset = $RepOffset; reps = $Reps; psVersion = [string]$PSVersionTable.PSVersion; collectHostLoad = [bool]$CollectHostLoad; ompEnvironment = @(Get-OmpEnvironment) }
+$invocation = @{ kind = 'invocation'; invocationId = $script:invocationId; repOffset = $RepOffset; reps = $Reps; psVersion = [string]$PSVersionTable.PSVersion; collectHostLoad = [bool]$CollectHostLoad; ompEnvironment = @(Get-OmpEnvironment) }
+if ($V1Campaign) {
+    $invocation.campaignPlan = @{ schema = 'n7-v1-campaign-v1'; warmupKind = 'prefillCancel'; warmupCount = 1; warmupAfterMs = 1500
+        idlePhysicalHostAttested = $true; externalCpuDefinition = 'all-except-measured-daemon'; contexts = @($Contexts); threads = @($Threads)
+        collectStopCpuObserver = [bool]$CollectStopCpuObserver }
+}
+Rec $invocation
+$campaignWarmupDone = $false
 
 $bytes = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
 $token = [Convert]::ToBase64String($bytes)
@@ -451,24 +470,42 @@ foreach ($ctx in $Contexts) { foreach ($t in $Threads) {
         foreach ($k in 'CORE_AUTH_TOKEN', 'GG_CORE_SOCKET_PATH', 'GG_CORE_N_CTX', 'GG_CORE_MAX_CONTEXT', 'GG_CORE_MAX_CONTEXT_TOKENS', 'GG_CORE_N_THREADS', 'GG_CORE_MAX_CONCURRENT', 'GG_CORE_STOP_TRACE') { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
         $null = $proc.Handle; $ready = $false
         for ($i = 0; $i -lt 480; $i++) { Start-Sleep -Milliseconds 250; if ((Get-Content "$Out\$tag.err" -Raw -ErrorAction SilentlyContinue) -match 'IPC server listening') { $ready = $true; break }; if ($proc.HasExited) { break } }
-        Rec @{ kind = 'daemon'; tag = $tag; ready = $ready; invocationId = $script:invocationId; ompEnvironment = $ompEnv; ompPolicyLine = (Get-OmpPolicyLine "$Out\$tag.err") }
-        if (-not $ready) {
+        $ompPolicy = Get-OmpPolicyLine "$Out\$tag.err"
+        Rec @{ kind = 'daemon'; tag = $tag; ready = $ready; invocationId = $script:invocationId; ompEnvironment = $ompEnv; ompPolicyLine = $ompPolicy }
+        if (-not $ready -or ($V1Campaign -and ($ompPolicy.policy -cne 'passive' -or $ompPolicy.origin -cne 'inherited'))) {
             if (-not $proc.HasExited) { $proc.Kill() }
             foreach ($dm in $live) { if (-not $dm.proc.HasExited) { $dm.proc.Kill() } }
-            throw "Native daemon not ready for $tag"
+            Stop-HostLoadSampler; throw "Native daemon readiness or V1Campaign inherited PASSIVE policy missing for $tag"
         }
         $live += , @{ tag = $tag; pipe = $pipe; proc = $proc }
         Add-HostLoadTarget "daemon:$tag" $proc.Id
     }
     for ($r = 0; $r -lt $Reps; $r++) { foreach ($dm in $live) {
         $tag = $dm.tag; $script:pipeName = $dm.pipe; $script:d = $dm.proc; $rep = $RepOffset + $r
+        if ($V1Campaign -and -not $campaignWarmupDone) {
+            # First cancel of this invocation, declared before launch. Retain it under a distinct kind.
+            $warm = Observe { Prefill-Cancel 1500 }
+            $warm.kind = 'warmupCancel'; $warm.warmupKind = 'prefillCancel'; $warm.discardFromTiming = $true
+            Rec $warm
+            if ($warm.cancelIndexInvocation -ne 0 -or $warm.ack -ne $true -or $warm.errorCode -cne 'cancelled' -or
+                $warm.frames -cne 'cancel_response,inference_response' -or $warm.quiesced -ne $true -or $warm.postTerminalRead -cne 'TIMEOUT') {
+                foreach ($active in $live) { if (-not $active.proc.HasExited) { $active.proc.Kill() } }
+                Stop-HostLoadSampler; throw 'Predeclared warm-up functional failure; evidence retained'
+            }
+            $campaignWarmupDone = $true
+        }
         Rec (Observe { Measure-Throughput })
         Rec (Observe { Prefill-Cancel (1500 + 500 * ($rep % 3)) })
         Rec (Observe { Prefill-Deadline (2000 + 500 * ($rep % 3)) })
         Rec (Observe { Decode-Cancel (2500 + 500 * ($rep % 3)) })
         Rec (Observe { Stream-Cancel })
         Rec (Observe { Queued-Cancel })
-        $rc = Infer 'Reply with one word: ok' 4; Rec (@{ kind = 'recover'; ok = (-not $rc.r.error); ms = $rc.ms; alive = (-not $script:d.HasExited) } + (Get-RowContext $tag $rep $r))
+        if ($V1Campaign) {
+            $recovery = Observe { $rc = Infer 'Reply with one word: ok' 4; @{ kind = 'recover'; ok = (-not $rc.r.error); ms = $rc.ms; alive = (-not $script:d.HasExited) } }
+            Rec $recovery
+        } else {
+            $rc = Infer 'Reply with one word: ok' 4; Rec (@{ kind = 'recover'; ok = (-not $rc.r.error); ms = $rc.ms; alive = (-not $script:d.HasExited) } + (Get-RowContext $tag $rep $r))
+        }
     } }
     foreach ($dm in $live) { if (-not $dm.proc.HasExited) { $dm.proc.Kill() } }; Start-Sleep 1
 } }
