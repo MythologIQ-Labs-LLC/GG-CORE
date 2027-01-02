@@ -111,6 +111,8 @@ async fn low_high_low_uses_new_handles_and_returns_budget() {
     let mut state = ExecutorState::new(Instant::now());
     let high = switched(step(&rig, &mut state, 0).await);
     rig.fake.release(HIGH);
+    let source = rig.lc.source(ModelHandle::new(high)).expect("high source");
+    assert_eq!(source.artifact_set, rig.ctx.loaded.tier_sets[1]);
     assert!(!rig.lc.is_loaded("low").await);
     assert_eq!(rig.lc.get_handle("high").await.map(|h| h.id()), Some(high));
     assert_eq!(rig.limits.current_memory(), 500, "low's budget returned");
@@ -125,6 +127,7 @@ async fn low_high_low_uses_new_handles_and_returns_budget() {
         .source(ModelHandle::new(back))
         .expect("verified source");
     assert_eq!(source.sha256, fill('1'));
+    assert_eq!(source.artifact_set, rig.ctx.loaded.tier_sets[0]);
 }
 
 #[tokio::test]
@@ -233,3 +236,9 @@ async fn failed_or_substituted_target_rolls_back_to_the_verified_low_tier() {
         assert_eq!(rig.limits.current_memory(), 300, "only low is charged");
     }
 }
+
+#[path = "adaptive_target_custody_tests.rs"]
+mod target_custody_tests;
+
+#[path = "adaptive_dwell_tests.rs"]
+mod dwell_tests;

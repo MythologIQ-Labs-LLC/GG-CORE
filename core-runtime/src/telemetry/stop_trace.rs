@@ -26,6 +26,17 @@ const CHANNEL_LINES: usize = 1024;
 
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(feature = "gguf")]
+static PERFORMANCE_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Request timings use this subscriber only when both switches were enabled
+/// at successful daemon initialization (not merely set in an embedder).
+#[cfg(feature = "gguf")]
+pub(crate) fn performance_active() -> bool {
+    PERFORMANCE_ACTIVE.load(Ordering::Acquire)
+}
+
 /// Lines dropped so far because the writer fell behind.
 pub fn dropped() -> u64 {
     DROPPED.load(Ordering::Relaxed)
@@ -86,7 +97,18 @@ pub fn init_from_env() -> bool {
     if !enabled(std::env::var(ENV).ok().as_deref()) {
         return false;
     }
-    install_with(io::stderr())
+    if !install_with(io::stderr()) {
+        return false;
+    }
+    #[cfg(feature = "gguf")]
+    if enabled(std::env::var("GG_CORE_PERF_TRACE").ok().as_deref()) {
+        tracing::info!(
+            target: STOP_TARGET, schema = 1u64, pid = std::process::id(),
+            dropped = dropped(), "performance trace started"
+        );
+        PERFORMANCE_ACTIVE.store(true, Ordering::Release);
+    }
+    true
 }
 
 fn install_with<S: Write + Send + 'static>(mut sink: S) -> bool {

@@ -51,19 +51,28 @@ public static class GgJobSample {
 $job = [GgJobSample]::Open($ProcessId)
 $proc = Get-Process -Id $ProcessId
 $epoch = [DateTime]::new(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+$processStarted = [long]($proc.StartTime.ToUniversalTime() - $epoch).TotalMilliseconds
 $tick = 0
 while (-not $proc.HasExited) {
     $proc.Refresh()
     # The daemon creates its job after preload; keep looking until it exists.
     if ($job -eq [IntPtr]::Zero -and ($tick++ % 8) -eq 0) { $job = [GgJobSample]::Open($ProcessId) }
     $limit, $peak = if ($job -ne [IntPtr]::Zero) { ([GgJobSample]::Read($job)).Split('|') } else { '', '' }
+    try {
     $row = [ordered]@{
         t_ms = [long]([DateTime]::UtcNow - $epoch).TotalMilliseconds
+        pid = $proc.Id
+        process_started_ms = $processStarted
+        handle_count = $proc.HandleCount
         private_bytes = $proc.PrivateMemorySize64
         working_set_bytes = $proc.WorkingSet64
         job_found = ($job -ne [IntPtr]::Zero)
         job_limit_bytes = $limit
         job_peak_bytes = $peak
+    }
+    } catch {
+        if ($proc.HasExited) { break }
+        throw
     }
     [Console]::Out.WriteLine(($row | ConvertTo-Json -Compress))
     [Console]::Out.Flush()

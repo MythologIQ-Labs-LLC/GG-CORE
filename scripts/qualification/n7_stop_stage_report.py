@@ -75,6 +75,29 @@ class BadInput(Exception):
 
 
 
+def strict_json(text):
+    """Refuse ambiguous evidence rather than silently retaining the last value."""
+    def pairs(items):
+        obj = {}
+        for key, value in items:
+            if key in obj:
+                raise ValueError("duplicate JSON key")
+            obj[key] = value
+        return obj
+
+    def finite(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("nonfinite JSON number")
+        return number
+
+    def constant(_):
+        raise ValueError("non-JSON numeric constant")
+
+    return json.loads(text, object_pairs_hook=pairs, parse_float=finite,
+                      parse_constant=constant)
+
+
 def validate_trace_fields(event):
     """Reject untrusted stage payloads that could corrupt acceptance arithmetic."""
     for field in ("request_id", "queue_id", "last_decode_tokens", "dropped", "unix_ms"):
@@ -98,8 +121,10 @@ def parse_err(path):
         if not line.startswith("{"):
             continue
         try:
-            e = json.loads(line)
-        except ValueError:
+            e = strict_json(line)
+        except ValueError as exc:
+            if "gg_core::stop" in line:
+                raise BadInput(f"{path.name}: ambiguous or malformed stop trace") from exc
             continue  # native / eprintln lines are not stop-trace evidence
         if e.get("target") != "gg_core::stop":
             continue
@@ -124,7 +149,7 @@ def load_jsonl(path, what):
         if not line.strip():
             continue
         try:
-            rows.append(json.loads(line))
+            rows.append(strict_json(line))
         except ValueError as e:
             raise BadInput(f"{path.name}:{n}: not JSON ({e})") from e
     if not rows:
@@ -204,7 +229,7 @@ def verify_installed(rows, a):
             raw = pathlib.Path(path).read_bytes()
             if hashlib.sha256(raw).hexdigest() != digest:
                 raise BadInput("manifest pin mismatch")
-            doc = json.loads(raw)
+            doc = strict_json(raw)
         except (OSError, ValueError) as exc:
             raise BadInput("invalid manifest input") from exc
         if (not isinstance(doc, dict) or doc.get("schema") != "gg-core-offline-package/v1"

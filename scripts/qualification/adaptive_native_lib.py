@@ -51,15 +51,19 @@ class Daemon:
         return self.cpu_clock(self.proc.pid) if self.proc else None
 
     def start(self, model_path, model_id, out_dir):
-        log = open(Path(out_dir) / f"daemon-{self.tag}.log", "wb")
         self.started = time.time()
-        self.proc = subprocess.Popen([self.exe, "serve", "--model", model_path, "--model-id", model_id],
-                                     cwd=self.run, env=self.env, stdout=log, stderr=subprocess.STDOUT,
-                                     creationflags=subprocess.CREATE_NEW_CONSOLE)
-        samples = open(Path(out_dir) / f"memory-{self.tag}.jsonl", "wb")
-        self.sampler = subprocess.Popen(
-            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-             str(HERE / "job_memory_sampler.ps1"), "-ProcessId", str(self.proc.pid)], stdout=samples)
+        args = [self.exe, "serve"]
+        if model_path is not None and model_id is not None:
+            args += ["--model", model_path, "--model-id", model_id]
+        elif model_path is not None or model_id is not None:
+            raise ValueError("empty daemon requires both model arguments absent")
+        with open(Path(out_dir) / f"daemon-{self.tag}.log", "wb") as log:
+            self.proc = subprocess.Popen(args, cwd=self.run, env=self.env, stdout=log,
+                                         stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NEW_CONSOLE)
+        with open(Path(out_dir) / f"memory-{self.tag}.jsonl", "wb") as samples:
+            self.sampler = subprocess.Popen(
+                ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                 str(HERE / "job_memory_sampler.ps1"), "-ProcessId", str(self.proc.pid)], stdout=samples)
         return self.proc.pid
 
     def cli(self, *args, timeout=300):
@@ -85,14 +89,26 @@ class Daemon:
 
     def stop(self):
         t = time.monotonic()
-        subprocess.run([sys.executable, "-c", CTRL_C, str(self.proc.pid)])
+        if self.proc.poll() is None:
+            try:
+                subprocess.run([sys.executable, "-c", CTRL_C, str(self.proc.pid)], timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                pass  # Wait for exit, then force cleanup if graceful stop failed.
         try:
             code = self.proc.wait(timeout=120)
         except subprocess.TimeoutExpired:
             self.proc.kill()
+            self.proc.wait(timeout=30)
             code = "killed"
-        self.sampler.wait(timeout=30)
-        return {"exit": code, "seconds": round(time.monotonic() - t, 2)}
+        sampler_code = None
+        if self.sampler is not None:
+            try:
+                sampler_code = self.sampler.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                self.sampler.kill()
+                self.sampler.wait(timeout=10)
+                sampler_code = "killed"
+        return {"exit": code, "sampler_exit": sampler_code, "seconds": round(time.monotonic() - t, 2)}
 
 
 def daemon_env(pipe_tag, total_bytes, gpu_layers=0):

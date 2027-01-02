@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use crate::models::lifecycle::ArtifactSetBinding;
+use crate::models::lifecycle::{ArtifactSetBinding, ModelBackend};
 
 use super::{
     AdaptiveContext, BackendKind, EvidenceRecord, ExecutionTarget, ExecutorState, HardwareProfile,
@@ -29,7 +29,7 @@ pub(super) async fn ensure_bound(
     let prebound = source.artifact_set.is_some();
     if prebound {
         let tier_set = tier.as_ref().and_then(Option::as_ref);
-        if tier_set.map(|b| b.sha256.as_str()) == source.artifact_set_sha256() {
+        if tier_set == source.artifact_set.as_ref() {
             return Some(source);
         }
         source.artifact_set = None;
@@ -41,6 +41,7 @@ pub(super) async fn ensure_bound(
         }
         return Some(source);
     };
+    let expected = binding.clone();
     let (prep, mut candidate) = (Arc::clone(&ctx.preparer), source.clone());
     let verified = tokio::task::spawn_blocking(move || {
         prep.rebind_artifact_set(&mut candidate, &binding)
@@ -48,7 +49,10 @@ pub(super) async fn ensure_bound(
     })
     .await;
     if let Ok(Ok(bound)) = verified {
-        if ctx.lifecycle.record_source(handle, bound.clone()).await {
+        if bound.artifact_set.as_ref() == Some(&expected)
+            && tier_of(ctx, id, &bound).is_some()
+            && ctx.lifecycle.record_source(handle, bound.clone()).await
+        {
             return Some(bound);
         }
     }
@@ -57,7 +61,7 @@ pub(super) async fn ensure_bound(
 }
 
 /// The boot-verified inventory (if any) of the policy tier named `id`;
-/// `None` unless `source` is that tier's exact path and digest.
+/// `None` unless `source` is that tier's exact backend, path and digest.
 fn tier_of(
     ctx: &AdaptiveContext,
     id: &str,
@@ -66,10 +70,13 @@ fn tier_of(
     let tiers = &ctx.loaded.policy.tiers;
     let index = tiers.iter().position(|tier| tier.id == id)?;
     let tier = &tiers[index];
-    if source.relative_path != tier.path || source.sha256 != tier.sha256 {
+    if source.backend != ModelBackend::Gguf
+        || source.relative_path != tier.path
+        || source.sha256 != tier.sha256
+    {
         return None;
     }
-    Some(ctx.loaded.tier_sets[index].clone())
+    ctx.loaded.tier_sets.get(index).cloned()
 }
 
 fn unbound_warning(id: &str) {
@@ -96,7 +103,13 @@ pub(super) fn tier_evidence<'c>(
         .zip(&loaded.tier_sets)
         .map(|(tier, set)| {
             let artifact_set_sha256 = if tier.id == resident_id {
-                source.and_then(ModelSource::artifact_set_sha256)
+                source
+                    .filter(|source| {
+                        tier_of(ctx, resident_id, source).is_some()
+                            && set.is_some()
+                            && source.artifact_set.as_ref() == set.as_ref()
+                    })
+                    .and_then(ModelSource::artifact_set_sha256)
             } else {
                 set.as_ref().map(|binding| binding.sha256.as_str())
             };

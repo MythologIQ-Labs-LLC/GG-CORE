@@ -12,7 +12,7 @@ use super::{good_high, host_policy, memory_rig, MemoryRig};
 use crate::engine::gpu_admission::lock_gpu_allocation;
 use crate::models::adaptive_controller::{AdaptiveSignals, Hold, MemoryInputs, SwitchTrigger};
 use crate::models::adaptive_executor::readings::host_readings;
-use crate::models::adaptive_executor::{adaptive_step_signals, StepOutcome};
+use crate::models::adaptive_executor::{adaptive_step_signals_at, StepOutcome};
 use crate::models::adaptive_test_fixtures::with_vram;
 use crate::scheduler::{RequestQueue, RequestQueueConfig};
 
@@ -26,7 +26,7 @@ async fn queued(rig: &mut MemoryRig, queue: &RequestQueue, depth: usize, ms: u64
         active_work: 0,
         memory: MemoryInputs::default(),
     };
-    adaptive_step_signals(&rig.rig.ctx, &mut rig.state, signals, Some(queue)).await
+    adaptive_step_signals_at(&rig.rig.ctx, &mut rig.state, signals, Some(queue)).await
 }
 
 fn hold(outcome: StepOutcome) -> Hold {

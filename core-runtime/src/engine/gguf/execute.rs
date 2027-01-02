@@ -95,11 +95,15 @@ impl LlamaBackendInner {
                 break;
             }
             let tok = sampler.sample(ctx, -1); // also accepts it (#289)
+            let is_eog = self.model.vocab().is_eog(tok);
+            if sender.performance_trace_id().is_some() {
+                crate::telemetry::native_request_trace::sampled(!is_eog);
+            }
             if !self.emit_token(sender, sanitizer.as_deref_mut(), tok, &mut acc)? {
                 output_open = false;
                 break;
             }
-            (emitted, eog) = (offset + 1, self.model.vocab().is_eog(tok));
+            (emitted, eog) = (offset + 1, is_eog);
             if eog || offset + 1 == limit {
                 break;
             }

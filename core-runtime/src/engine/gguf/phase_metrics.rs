@@ -27,6 +27,7 @@ pub(super) fn prefilled(ctx: &LlamaContext<'_>, elapsed: Duration, total: usize,
     let Some(fresh) = total.checked_sub(reused) else {
         return;
     };
+    crate::telemetry::native_request_trace::prefilled(elapsed, total, reused);
     metrics::counter!("core_gguf_prefill_tokens_total").increment(fresh as u64);
     metrics::counter!("core_gguf_prefix_reused_tokens_total").increment(reused as u64);
     metrics::counter!("core_gguf_prefill_ns_total").increment(nanos(elapsed));
@@ -60,6 +61,7 @@ impl Decode {
 
 impl Drop for Decode {
     fn drop(&mut self) {
+        crate::telemetry::native_request_trace::decoded(self.commits, self.elapsed);
         if self.commits != 0 {
             metrics::counter!("core_gguf_decode_commits_total").increment(self.commits);
             metrics::counter!("core_gguf_decode_ns_total").increment(nanos(self.elapsed));
