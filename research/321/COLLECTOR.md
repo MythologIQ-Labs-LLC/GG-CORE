@@ -244,3 +244,5 @@ ignore replaced directory, skip final file readback, skip final seal roster).
 Python compileall passed. Existing synthetic complete/stopped V1 collections
 and unchanged receipt schemas pass; no model, daemon, Windows native test,
 new hosted qualification or external comparator run.
+
+See [EXTERNAL_EVAL.md](EXTERNAL_EVAL.md) for the synthetic-only blinded external-score exchange.

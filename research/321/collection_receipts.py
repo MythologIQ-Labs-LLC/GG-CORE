@@ -113,7 +113,7 @@ def report_for(panel, ps, profile, fs, plan, plan_sha, bundle, transport):
     return checked
 
 
-def verify(panel, ps, profile, fs, plan, plan_sha, spec, spec_sha, root, index_sha):
+def verified_snapshot(panel, ps, profile, fs, plan, plan_sha, spec, spec_sha, root, index_sha):
     # Import at verification time, not at collector import time. Reuse exact
     # collector limits and input validation rather than a second plan grammar.
     import paired_collect as collector
@@ -197,12 +197,17 @@ def verify(panel, ps, profile, fs, plan, plan_sha, spec, spec_sha, root, index_s
                                     len(captures), len(ids))), "collection result mismatch")
     c.require(outcome["outcome"] != "complete" or (not stopped and len(captures) == len(ids)),
               "complete claim with missing or stopped cells")
-    return {"schema": "gg-core-321-receipt-verification-v1", "status": "HOLD",
+    verification = {"schema": "gg-core-321-receipt-verification-v1", "status": "HOLD",
             "receipt_index_sha256": index_sha, "integrity_verified": True,
             "campaign_outcome": outcome["outcome"], "observed_cells": len(captures),
             "scheduled_cells": len(ids), "files": len(files), "transport": transport,
             "cache_conditions": CACHE, "native_identity": "NOT_ATTESTED",
             "external_comparator": "NOT_RUN", "evidence_attested": False, "release_authorized": False}
+    return verification, files
+
+
+def verify(panel, ps, profile, fs, plan, plan_sha, spec, spec_sha, root, index_sha):
+    return verified_snapshot(panel, ps, profile, fs, plan, plan_sha, spec, spec_sha, root, index_sha)[0]
 
 
 def main(argv=None):

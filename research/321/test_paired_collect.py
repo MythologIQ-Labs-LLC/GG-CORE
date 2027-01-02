@@ -121,6 +121,12 @@ class Peer:
                              "is_final": False, "text": str(case["expected"]), "error": None}
                     if self.fault == "wrong-id":
                         chunk["request_id"] += 1
+                    if self.fault == "incorrect":
+                        chunk["text"] = str(11 if case["expected"] != 11 else 12)
+                    if self.fault == "non-numeric-answer":
+                        chunk["text"] = "synthetic private-looking response"
+                    if self.fault == "out-of-domain-answer":
+                        chunk["text"] = "867530901234"
                     if self.fault == "raw-token":
                         chunk["token"] = 14
                     if self.fault == "echo":
@@ -144,6 +150,8 @@ class Peer:
                         return
                     final = dict(chunk, is_final=True, text="", finish_reason="stop",
                                  prompt_tokens=cell["expected_prompt_tokens"], completion_tokens=2)
+                    if self.fault == "length-answer":
+                        final["finish_reason"] = "length"
                     if self.fault == "missing":
                         final.pop("prompt_tokens")
                     if self.fault == "count":
