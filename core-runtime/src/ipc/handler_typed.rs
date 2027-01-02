@@ -58,38 +58,45 @@ impl IpcHandler {
         };
         let flag = Arc::new(AtomicBool::new(false));
         let _stop_on_drop = CancelOnDrop(Arc::clone(&flag));
-        let enqueued = self
-            .queue
-            .enqueue_typed_controlled(
-                request.model_id,
-                input,
-                request.task.capability(),
-                params.clone(),
-                Arc::clone(&flag),
-            )
-            .await;
-        let rx = match enqueued {
-            Ok((_queue_id, rx)) => rx,
-            Err(e) => return fail(e.to_string(), enqueue_failure_code(&e)),
-        };
         let stop = |error: InferenceError| {
             flag.store(true, Ordering::Release);
             fail(error.to_string(), stop_code(&error))
         };
-        let expiry = async {
+        let timeout_ms = params.timeout_ms.unwrap_or(0);
+        let expiry = || async move {
             match deadline {
                 Some(d) => tokio::time::sleep_until(d).await,
                 None => std::future::pending().await,
             }
+        };
+        let deadline_error = || InferenceError::DeadlineExceeded { timeout_ms };
+
+        // Admission itself can wait on the shared queue locks. Stop before
+        // committing a new queued request if the caller has already stopped.
+        // The same absolute deadline then bounds waiting for the worker.
+        let enqueue = self.queue.enqueue_typed_controlled(
+            request.model_id,
+            input,
+            request.task.capability(),
+            params,
+            Arc::clone(&flag),
+        );
+        let enqueued = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return stop(InferenceError::Cancelled),
+            () = expiry() => return stop(deadline_error()),
+            result = enqueue => result,
+        };
+        let rx = match enqueued {
+            Ok((_queue_id, rx)) => rx,
+            Err(e) => return fail(e.to_string(), enqueue_failure_code(&e)),
         };
         tokio::select! {
             // A result that is already available wins over a racing stop.
             biased;
             outcome = rx => typed_outcome(id, outcome),
             () = cancel.cancelled() => stop(InferenceError::Cancelled),
-            () = expiry => stop(InferenceError::DeadlineExceeded {
-                timeout_ms: params.timeout_ms.unwrap_or(0),
-            }),
+            () = expiry() => stop(deadline_error()),
         }
     }
 }
@@ -123,3 +130,7 @@ fn typed_error_code(message: &str) -> InferenceErrorCode {
         classify_worker_error(message)
     }
 }
+
+#[cfg(test)]
+#[path = "handler_typed_tests.rs"]
+mod tests;

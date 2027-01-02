@@ -112,6 +112,7 @@ pub fn load_onnx_classifier(
     labels: Vec<String>,
     _config: &OnnxConfig,
 ) -> Result<Arc<dyn Model>, InferenceError> {
+    dispatch::validate_classifier_labels(&labels)?;
     let model = candle_onnx::read_file(path)
         .map_err(|e| InferenceError::ModelError(format!("load {path:?}: {e}")))?;
     let tok = tokenizer::OnnxTokenizer::for_model(path)?;

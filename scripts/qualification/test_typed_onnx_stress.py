@@ -83,10 +83,13 @@ class StressControls(unittest.TestCase):
         self.enterContext(patch.object(stress, "invoke_json", return_value={"label": "POSITIVE"}))
         self.enterContext(patch.object(cli, "invoke", return_value=ok))
         spec = {"embedding": {"id": "e"}, "classification": {"id": "c"}}
-        with patch.object(stress, "daemon_batch_limit", return_value=1) as proof:
+        with patch.object(stress, "daemon_batch_limit", return_value=1) as proof, \
+                patch.object(stress.daemon_contract, "exercise", return_value={"active_cancel": "NOT_OBSERVED"}) as direct:
             checks = stress.exercise(None, {"k": "v"}, spec, Mock(poll=lambda: None))
         proof.assert_called_once_with({"k": "v"}, "e")
+        direct.assert_called_once_with({"k": "v"}, "e", "c")
         self.assertEqual(checks["daemon_side_batch_refusal"], 1)
+        self.assertEqual(checks["daemon_contract"], {"active_cancel": "NOT_OBSERVED"})
 
     def test_raw_transport_failure_is_a_failure_not_a_refusal(self):
         from unittest.mock import patch

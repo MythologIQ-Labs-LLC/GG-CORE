@@ -109,6 +109,14 @@ impl RequestQueue {
         Ok((id, rx))
     }
 
+    /// Hold the real enqueue lock to exercise caller stops under contention.
+    #[cfg(test)]
+    pub(crate) async fn hold_typed_enqueue_lock(
+        &self,
+    ) -> tokio::sync::MutexGuard<'_, std::collections::VecDeque<TypedQueuedRequest>> {
+        self.typed.lock().await
+    }
+
     /// Dequeue typed work, including cancelled or expired requests (the
     /// worker answers those explicitly instead of dropping them silently).
     pub async fn dequeue_typed(&self) -> Option<TypedQueuedRequest> {

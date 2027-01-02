@@ -6,7 +6,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 PACKAGING = ROOT / "scripts/packaging/lib/GgCorePackaging.psm1"
 STRICT = ROOT / "scripts/verify-windows-msvc-runtime.ps1"
 DEV = ROOT / "scripts/qualification/sdk112_verify_msvc_dev.ps1"
-WORKFLOW = ROOT / ".github/workflows/qualify-112-sdk-consolidated.yml"
+WORKFLOW = ROOT / "scripts/qualification/fixtures/sdk112/qualify-112-sdk-consolidated.yml"
 
 
 class HashContract(unittest.TestCase):

@@ -12,7 +12,7 @@ import sdk112_header_compile_probe as probe
 import sdk112_harness as harness
 
 ROOT = gate.ROOT
-WORKFLOW = ROOT / ".github/workflows/qualify-112-sdk-consolidated.yml"
+WORKFLOW = ROOT / "scripts/qualification/fixtures/sdk112/qualify-112-sdk-consolidated.yml"
 LINK = ROOT / "scripts/qualification/sdk112_link_and_run.ps1"
 
 

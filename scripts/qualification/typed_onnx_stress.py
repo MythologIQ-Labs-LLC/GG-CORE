@@ -13,6 +13,7 @@ import time
 
 import journey_cli as cli
 import raw_ipc
+import typed_onnx_daemon_contract as daemon_contract
 from journey_typed import validate_classification, validate_embedding
 
 
@@ -53,26 +54,25 @@ def typed_request(model, count, request_id):
 
 def validate_daemon_batch_limit(over, within, anonymous):
     """Replies to 33 texts, then 32 texts, then 33 texts on an unauthenticated connection."""
-    if (over.get("type") != "typed_inference_response" or over.get("request_id") != 1
-            or over.get("result") is not None or over.get("error_code") != "input_invalid"
-            or "batch exceeds maximum size" not in str(over.get("error")).lower()):
-        raise cli.JourneyError("daemon-batch-limit-not-refused")
     try:
-        if (within.get("type") != "typed_inference_response" or within.get("request_id") != 2
-                or within.get("error") is not None or within.get("error_code") is not None):
-            raise cli.JourneyError("recovery-not-a-clean-success")
-        require_batch(within.get("result"))
+        daemon_contract.refusal(over, 1, "input_invalid", "batch exceeds maximum size: 33 > 32")
+    except cli.JourneyError as exc:
+        raise cli.JourneyError("daemon-batch-limit-not-refused") from exc
+    try:
+        require_batch(daemon_contract.success(within, 2))
     except cli.JourneyError as exc:
         raise cli.JourneyError("daemon-batch-limit-no-recovery") from exc
-    if anonymous.get("type") != "error" or anonymous.get("code") != 401:
-        raise cli.JourneyError("daemon-unauthenticated-typed-not-refused")
+    try:
+        daemon_contract.protocol_error(anonymous, 401, "not authenticated")
+    except cli.JourneyError as exc:
+        raise cli.JourneyError("daemon-unauthenticated-typed-not-refused") from exc
 
 
 def daemon_batch_limit(env, model):
     """The daemon itself refuses a batch the CLI would never send, then keeps serving."""
     try:
         over, within = raw_ipc.session(env, [typed_request(model, 33, 1),
-                                             typed_request(model, 32, 2)])
+                                             typed_request(model, 32, 2)], require_typed=True)
         anonymous = raw_ipc.session(env, [typed_request(model, 33, 3)], authenticate=False)[0]
     except raw_ipc.RawIpcError as exc:
         raise cli.JourneyError(str(exc)) from exc
@@ -158,12 +158,14 @@ def exercise(binary, env, spec, daemon):
     require_batch(call("embed", embed, ["A cat rests."] * 32))
     specific_refusals(binary, env, embed, classify)
     daemon_refusals = daemon_batch_limit(env, embed)
+    direct = daemon_contract.exercise(env, embed, classify)
     one(0)
     one(1)
     status()
     if daemon.poll() is not None:
         raise cli.JourneyError("typed-daemon-exited")
     return {"concurrent_mixed": 24, "workers": 2, "batch_items": 32,
-            "specific_refusals": 5, "daemon_side_batch_refusal": daemon_refusals, "recovery": 2,
+            "specific_refusals": 5, "daemon_side_batch_refusal": daemon_refusals,
+            "daemon_contract": direct, "recovery": 2,
             "status_contract": 2,
             "daemon_alive": True, "mixed_elapsed_ms": latencies}
