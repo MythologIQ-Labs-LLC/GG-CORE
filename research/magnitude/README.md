@@ -59,3 +59,10 @@ See [ADAPTIVE_SPECULATION_LAB.md](ADAPTIVE_SPECULATION_LAB.md) for the
 two-observation prefetch gate, bounded waste escrow, actual packed-range read
 controls, and unfavorable challenge-route results. This is a conservative
 synthetic host-I/O policy experiment, not a qualified performance win.
+
+### Demand retention follow-up
+
+[RETAINED_ROUTE_LAB.md](RETAINED_ROUTE_LAB.md) records an executable
+demand-only, byte-bounded LRU retention experiment on the existing pinned
+packed-range path. This is synthetic host file-I/O research, not a native
+performance or production cache claim.
